@@ -1,21 +1,27 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(3, {
-  "read": 2,
+  "read": 3,
   "blocks": [
     {
-      "p": "Line up the model cards from the past two years and something strange jumps out: dozens of teams, training behind closed doors, converged on the <em>same</em> architecture. Pre-norm, RMSNorm, SwiGLU, RoPE, GQA. The 2017 Transformer was quietly rebuilt part by part — and everyone landed on the same answer."
+      "p": "Line up the model cards from the past few years and something strange jumps out: dozens of teams, training behind closed doors, converged on the <em>same</em> LLaMA-like decoder. Pre-norm, RMSNorm, no biases, SwiGLU, RoPE, GQA. The 2017 Transformer was quietly rebuilt part by part — and everyone landed on almost the same answer."
     },
     {
-      "p": "Each delta has a reason. <strong>Pre-norm</strong> moves the norm inside the block so the residual path stays a clean identity — gradients flow undistorted, so you raise the LR and skip warmup. <strong>RMSNorm</strong> drops mean-centering and bias: equal quality, fewer ops. <strong>SwiGLU</strong> gates the FFN for a small, steady gain. <strong>RoPE</strong> rotates Q/K so attention sees only the relative offset \\(i-j\\). <strong>GQA</strong> shares KV heads to shrink the cache that throttles decoding."
+      "p": "Start with normalization, where <strong>FLOPs ≠ runtime</strong>. <strong>Pre-norm</strong> moves the norm inside each sublayer so the residual highway stays an unnormalized identity — gradients flow without attenuation, letting you raise learning rates and stabilize deep runs (even Gemma 2 and Grok's \"double norm\" stays off the residual path). <strong>RMSNorm</strong> drops mean-centering and additive biases; norms are only <strong>~0.17% of FLOPs</strong>, yet because they are memory-bandwidth-bound they consumed <strong>~25% of wall-clock runtime</strong> in small-model profiles. Cutting cheap-looking memory traffic beats shaving FLOPs."
     },
     {
-      "p": "Notice what justifies none of it: theory. The skeleton — attention, residual, FFN — never moved; every delta sits in normalization, positions, or the FFN. Asked <em>why</em> SwiGLU works, Shazeer answered 'divine benevolence.' These choices didn't win arguments. They won by surviving — across scales, teams, and budgets no academic can rerun."
+      "p": "The other three edits answer capacity, position, and serving physics. <strong>SwiGLU</strong> adds a third gating matrix to the FFN, shrinking hidden width from \\(4d_{\\text{model}}\\) to <strong>\\(\\frac{8}{3}d_{\\text{model}}\\)</strong> to hold parameter count constant for a small, steady gain. <strong>RoPE</strong> rotates 2-D coordinate pairs of \\(Q\\) and \\(K\\) at <em>every</em> attention layer so the inner product sees only the relative offset \\(i-j\\), with no additive cross-terms. And <strong>GQA</strong> (generalizing MQA) shares \\(G\\) KV heads across \\(H\\) query heads to cut the memory-bound decoding KV cache by \\(H/G\\times\\) — an 8× drop on Llama-2 70B (~10.7&nbsp;GB down to ~1.34&nbsp;GB at 4K context in bf16) with negligible quality loss."
     },
     {
-      "p": "But not every survivor is load-bearing. Pre-norm is genuine consensus with a mechanism behind it; GQA is a hard inference win, forced by the KV-cache bottleneck, not quality. RMSNorm and dropping biases are cheap, safe efficiency. SwiGLU and the exact \\(\\tfrac{8}{3}d_{model}\\) ratio are small gains, half of it cargo cult. Copy the first kind with confidence; treat the rest as a wide basin."
+      "math": "d_{\\text{ff}} = \\frac{8}{3} d_{\\text{model}}, \\qquad (R_i q)^{\\top}(R_j k) = q^{\\top} R_{j-i} k"
     },
     {
-      "callout": "Convergence across independent teams is strong evidence — but some of it is imitation, not validation. The lesson cuts deeper than any one block: your intuitions about what <em>should</em> work don't transfer. The survivors do. The frontier architecture isn't a derivation — it's a graveyard of ablations with the winners left standing.",
+      "p": "Scale also introduces a quieter killer: <strong>exploding softmaxes</strong>. Modern runs tame logit blow-ups with <strong>QK-norm</strong> (normalizing \\(Q\\) and \\(K\\) before the attention softmax), <strong>output z-loss</strong> (penalizing \\((\\log Z)^2\\) so logits don't drift), or logit soft-capping. Meanwhile, single-epoch pretraining over trillions of tokens drops dropout to 0 while keeping weight decay (~0.1) — not to fight overfitting, but to regulate optimization dynamics alongside cosine learning-rate decay."
+    },
+    {
+      "p": "Notice what justifies almost none of it: theory. Asked <em>why</em> SwiGLU works, Shazeer answered \"divine benevolence.\" Separate what is truly load-bearing — pre-norm stability, GQA's hard KV-cache win, QK-norm/z-loss — from wide, flat basins like exact \\(d_{\\text{ff}}\\) or aspect ratios (100–200), where convergence is half validation and half safe imitation."
+    },
+    {
+      "callout": "Convergence across independent teams is strong evidence — but not a derivation. Your intuitions about what <em>should</em> work rarely transfer across budgets you cannot rerun. The frontier architecture isn't a theorem; it's a graveyard of ablations with the survivors left standing.",
       "kind": "insight"
     }
   ]

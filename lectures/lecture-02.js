@@ -100,7 +100,7 @@ registerLecture({
           "math": "\\text{bytes} = \\text{numel} \\times \\text{(bytes/element)}"
         },
         {
-          "p": "Scale intuition: one feed-forward matrix in GPT-3 is \\((4 \\cdot 12288,\\, 12288)\\) — about \\(6.0\\times10^{8}\\) params, so ≈2.3 GB in fp32. <em>One</em> matrix. This is why dtype choice and sharding aren't optional at scale."
+          "p": "Scale intuition: one feed-forward matrix in GPT-3 is \\((4 \\cdot 12288,\\, 12288)\\) — about \\(6.0\\times10^{8}\\) params, so <strong>2.25 GiB</strong> (<strong>2.42 GB</strong> decimal) in fp32. <em>One</em> matrix. This is why dtype choice and sharding aren't optional at scale."
         },
         {
           "h": "Views are free; copies are not"
@@ -308,7 +308,7 @@ registerLecture({
           "kind": "insight"
         },
         {
-          "code": "num_parameters       = (D*D*num_layers) + D\nnum_gradients        = num_parameters\nnum_optimizer_states = 2 * num_parameters      # Adam: m and v\nnum_activations      = B * D * num_layers       # batch x seq x layers\n\n# naive float32: 4 bytes each\ntotal_bytes = 4 * (num_parameters + num_gradients +\n                   num_optimizer_states + num_activations)",
+          "code": "num_parameters       = (D*D*num_layers) + D\nnum_gradients        = num_parameters\nnum_optimizer_states = 2 * num_parameters      # Adam: m and v\nnum_activations      = B * D * num_layers       # batch x dim x layers\n\n# naive float32: 4 bytes each\ntotal_bytes = 4 * (num_parameters + num_gradients +\n                   num_optimizer_states + num_activations)",
           "lang": "python"
         },
         {
@@ -411,10 +411,10 @@ registerLecture({
         "150 MB",
         "600 MB",
         "19 GB",
-        "2.3 GB"
+        "2.25 GiB (2.42 GB)"
       ],
       "answer": 3,
-      "explain": "numel = 49152 × 12288 ≈ 6.0e8; × 4 bytes ≈ 2.3 GB. memory = numel × element_size — for a single matrix."
+      "explain": "numel = 49152 × 12288 = 603,979,776; × 4 bytes = 2,415,919,104 bytes = 2.25 GiB (2.42 GB decimal) — for a single matrix (lecture_02.py informally rounds this to ~2.3 GB)."
     },
     {
       "id": 5,

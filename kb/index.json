@@ -1,0 +1,526 @@
+{
+  "name": "CS336 Companion notes",
+  "root": "kb/",
+  "files": [
+    {
+      "path": "README.md",
+      "title": "CS336 Knowledge Base",
+      "type": "readme",
+      "unit": null,
+      "lecture_id": null,
+      "key_topics": [
+        "Start Here",
+        "Reading Paths",
+        "Complete Catalog: 5 Units & 19 Lectures",
+        "How to Read the Citations",
+        "Editing",
+        "Credits & License"
+      ]
+    },
+    {
+      "path": "assignments.md",
+      "title": "CS336 Assignments Guide (Spring 2025)",
+      "type": "reference",
+      "unit": null,
+      "lecture_id": null,
+      "key_topics": [
+        "Master Schedule & Official Links",
+        "Assignment 1: Basics",
+        "Assignment 2: Systems",
+        "Assignment 3: Scaling",
+        "Assignment 4: Data",
+        "Assignment 5: Alignment & Reasoning RL (+ Optional Part 2: Safety & RLHF)",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "big-picture.md",
+      "title": "CS336 Big Picture: End-to-End LLM Stack & Cross-Cutting Themes",
+      "type": "reference",
+      "unit": null,
+      "lecture_id": null,
+      "key_topics": [
+        "End-to-End LLM Lifecycle Diagram",
+        "Six Cross-Cutting Themes",
+        "Cross-Unit Tradeoff Matrix"
+      ]
+    },
+    {
+      "path": "concepts.md",
+      "title": "CS336 Concepts Glossary (A–Z)",
+      "type": "reference",
+      "unit": null,
+      "lecture_id": null,
+      "key_topics": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "J–K",
+        "L",
+        "M",
+        "N–O",
+        "P",
+        "R",
+        "S–T",
+        "V–Z"
+      ]
+    },
+    {
+      "path": "dependency-graph.md",
+      "title": "CS336 Prerequisite & Dependency Graph (L01–L18 + A1–A5)",
+      "type": "reference",
+      "unit": null,
+      "lecture_id": null,
+      "key_topics": [
+        "Visual DAG Grouped by Unit",
+        "Unit-Level Handoff Summary",
+        "Complete Lecture-by-Lecture Dependency Table",
+        "Assignment Dependency Path"
+      ]
+    },
+    {
+      "path": "editions-2025-vs-2026.md",
+      "title": "CS336 Edition Comparison: Spring 2025 vs. Spring 2026",
+      "type": "reference",
+      "unit": null,
+      "lecture_id": null,
+      "key_topics": [
+        "High-Level Summary",
+        "Key Structural Change: L07 / L08 Executable ↔ PDF Swap",
+        "Topic-by-Topic Evolution & Video Crosswalk",
+        "Helper Scripts & Execution Infrastructure Delta",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "formulas.md",
+      "title": "CS336 Master Formulas & Numbers Cheat Sheet",
+      "type": "reference",
+      "unit": null,
+      "lecture_id": null,
+      "key_topics": [
+        "Unit 1: Basics ([Overview](units/01-basics.md))",
+        "Unit 2: Systems ([Overview](units/02-systems.md))",
+        "Unit 3: Scaling Laws ([Overview](units/03-scaling-laws.md))",
+        "Unit 4: Evaluation & Data ([Overview](units/04-data.md))",
+        "Unit 5: Alignment ([Overview](units/05-alignment.md))"
+      ]
+    },
+    {
+      "path": "lectures/01-overview-tokenization.md",
+      "title": "Lecture 01: Overview, Tokenization",
+      "type": "lecture",
+      "unit": "01-basics",
+      "lecture_id": 1,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/02-pytorch-resource-accounting.md",
+      "title": "Lecture 02: PyTorch, Resource Accounting",
+      "type": "lecture",
+      "unit": "01-basics",
+      "lecture_id": 2,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/03-architectures-hyperparameters.md",
+      "title": "Lecture 03: Architectures, Hyperparameters",
+      "type": "lecture",
+      "unit": "01-basics",
+      "lecture_id": 3,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/04-mixture-of-experts.md",
+      "title": "Lecture 04: Mixture of Experts",
+      "type": "lecture",
+      "unit": "01-basics",
+      "lecture_id": 4,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/05-gpus.md",
+      "title": "Lecture 5: GPUs (Spring 2026: GPUs, TPUs)",
+      "type": "lecture",
+      "unit": "02-systems",
+      "lecture_id": 5,
+      "key_topics": [
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/06-kernels-triton.md",
+      "title": "Lecture 6: Kernels, Triton (Spring 2026: Kernels, Triton, XLA)",
+      "type": "lecture",
+      "unit": "02-systems",
+      "lecture_id": 6,
+      "key_topics": [
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/07-parallelism-basics.md",
+      "title": "Lecture 7: Parallelism (Basics) *(Spring 2026: Parallelism I — Executable)*",
+      "type": "lecture",
+      "unit": "02-systems",
+      "lecture_id": 7,
+      "key_topics": [
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/08-parallelism-implementation.md",
+      "title": "Lecture 8: Parallelism (Implementation) *(Spring 2026: Parallelism II — Slides)*",
+      "type": "lecture",
+      "unit": "02-systems",
+      "lecture_id": 8,
+      "key_topics": [
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/09-scaling-laws-basics.md",
+      "title": "Lecture 9: Scaling Laws — Basics",
+      "type": "lecture",
+      "unit": "03-scaling-laws",
+      "lecture_id": 9,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 -> Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/10-inference.md",
+      "title": "Lecture 10: Inference",
+      "type": "lecture",
+      "unit": "02-systems",
+      "lecture_id": 10,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 -> Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/11-scaling-laws-details.md",
+      "title": "Lecture 11: Scaling Laws — Details & Practice",
+      "type": "lecture",
+      "unit": "03-scaling-laws",
+      "lecture_id": 11,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 -> Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/12-evaluation.md",
+      "title": "Lecture 12 — Evaluation",
+      "type": "lecture",
+      "unit": "04-data",
+      "lecture_id": 12,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/13-data-curation.md",
+      "title": "Lecture 13 — Data I: Curation, Sources & Copyright",
+      "type": "lecture",
+      "unit": "04-data",
+      "lecture_id": 13,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/14-data-processing.md",
+      "title": "Lecture 14 — Data II: Processing, Deduplication, Mixing & Synthetic Data",
+      "type": "lecture",
+      "unit": "04-data",
+      "lecture_id": 14,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/15-alignment-sft-rlhf.md",
+      "title": "Lecture 15: Alignment — SFT and RLHF",
+      "type": "lecture",
+      "unit": "05-alignment",
+      "lecture_id": 15,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/16-alignment-rlvr.md",
+      "title": "Lecture 16: Alignment — RL and Verifiable Rewards (RLVR)",
+      "type": "lecture",
+      "unit": "05-alignment",
+      "lecture_id": 16,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/17-alignment-policy-gradients.md",
+      "title": "Lecture 17: Alignment — RL (Policy Gradients)",
+      "type": "lecture",
+      "unit": "05-alignment",
+      "lecture_id": 17,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/18-guest-dan-fu-inference-2026.md",
+      "title": "Lecture 18 (Spring 2026 Guest Lecture): Full-Stack Innovation for Language-Model Inference",
+      "type": "lecture",
+      "unit": null,
+      "lecture_id": 18,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "Spring 2025 → Spring 2026 Delta",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Sources & References"
+      ]
+    },
+    {
+      "path": "lectures/19-guest-qwen-llama-status.md",
+      "title": "Spring 2025 Guest Lectures: Qwen (L18) & Llama (L19)",
+      "type": "lecture",
+      "unit": null,
+      "lecture_id": 19,
+      "key_topics": [
+        "Not to be confused with",
+        "Related pages"
+      ]
+    },
+    {
+      "path": "units/01-basics.md",
+      "title": "Unit 1: Basics — Synthesis (Lectures 01–04)",
+      "type": "unit",
+      "unit": "01-basics",
+      "lecture_id": null,
+      "key_topics": [
+        "Unit Scope & Guiding Thesis",
+        "How L01–L04 Connect: The Efficiency Chain",
+        "Master Cheat Sheet: Unit 1 Numbers & Equations",
+        "Spring 2025 → Spring 2026 Unit Evolution *(see [Editions 2025 vs 2026](../editions-2025-vs-2026.md))*",
+        "Cross-Unit Links & Holistic Maps"
+      ]
+    },
+    {
+      "path": "units/02-systems.md",
+      "title": "Unit 2: Systems — Synthesis (Lectures 05–08 & 10)",
+      "type": "unit",
+      "unit": "02-systems",
+      "lecture_id": null,
+      "key_topics": [
+        "Lectures in This Unit",
+        "The Unifying Systems Arc: Data Movement Dominates Everything",
+        "Quick Equations & Numbers Table",
+        "Errata in the Official Materials",
+        "Assignments & Companion Lectures"
+      ]
+    },
+    {
+      "path": "units/03-scaling-laws.md",
+      "title": "Unit 3: Scaling Laws",
+      "type": "unit",
+      "unit": "03-scaling-laws",
+      "lecture_id": null,
+      "key_topics": [
+        "Core Mental Model: From Small Runs to Big Decisions",
+        "Quick Comparison Matrix",
+        "Cross-Unit Connections"
+      ]
+    },
+    {
+      "path": "units/04-data.md",
+      "title": "Unit 4: Evaluation & Data (Lectures 12–14)",
+      "type": "unit",
+      "unit": "04-data",
+      "lecture_id": null,
+      "key_topics": [
+        "Overview",
+        "Core Conceptual Arc",
+        "Key Equations Reference",
+        "Spring 2025 → Spring 2026 Curriculum Shift",
+        "Errata in the Official Materials",
+        "Assignments & Cross-Unit Connections"
+      ]
+    },
+    {
+      "path": "units/05-alignment.md",
+      "title": "Unit 5: Alignment — SFT, RLHF, DPO, RLVR, and Policy Gradients",
+      "type": "unit",
+      "unit": "05-alignment",
+      "lecture_id": null,
+      "key_topics": [
+        "Lectures in This Unit",
+        "The Unifying Progression",
+        "Algorithm Comparison Matrix",
+        "Two Roles of KL Divergence (Recurring Across L15–L17)",
+        "Five Core Principles to Remember",
+        "Spring 2025 → Spring 2026 Summary Delta",
+        "Related Assignment & Cross-Unit Connections"
+      ]
+    }
+  ]
+}

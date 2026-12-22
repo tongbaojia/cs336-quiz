@@ -231,7 +231,7 @@ registerLecture({
           "math": "D' = U_D + U_D\\,R_D^{*}\\left(1 - e^{-R_D / R_D^{*}}\\right), \\qquad R_D^{*} \\approx 15"
         },
         {
-          "p": "Here \\(U_D\\) is unique tokens, \\(R_D\\) the number of repetitions, and $D'$ the <em>effective</em> data that goes into the Chinchilla formula. As \\(R_D \\to \\infty\\), $D'$ saturates at \\(U_D(1+R_D^{*})\\) — a hard ceiling on what a fixed corpus can buy, no matter how long you train."
+          "p": "Here \\(U_D\\) is unique tokens, \\(R_D\\) the number of repetitions, and \\(D'\\) the <em>effective</em> data that goes into the Chinchilla formula. As \\(R_D \\to \\infty\\), \\(D'\\) saturates at \\(U_D(1+R_D^{*})\\) — a hard ceiling on what a fixed corpus can buy, no matter how long you train."
         },
         {
           "table": {
@@ -260,7 +260,7 @@ registerLecture({
           "kind": "connection"
         },
         {
-          "callout": "Standard Chinchilla over-predicts in the data-constrained regime because it counts every repeated token as fresh. Always swap in effective data $D'$ once you cross ~1 epoch — otherwise your scaling extrapolation is optimistic.",
+          "callout": "Standard Chinchilla over-predicts in the data-constrained regime because it counts every repeated token as fresh. Always swap in effective data \\(D'\\) once you cross ~1 epoch — otherwise your scaling extrapolation is optimistic.",
           "kind": "pitfall"
         }
       ]
@@ -319,6 +319,11 @@ registerLecture({
         {
           "callout": "When you report a model as “Chinchilla-optimal” or “over-trained,” state the objective. 20:1 minimizes training FLOPs for a target loss; if you care about serving cost or on-device size, the optimum is a much higher ratio and depends on your inference forecast.",
           "kind": "note"
+        },
+        {
+          "callout": "<strong>Spring 2026 evolution:</strong> Adds optimizer scaling with <strong>Muon</strong> — orthogonalizing momentum matrix updates (\\(B_t = USV^\\top \\to UV^\\top\\)) via 5 Newton–Schulz iterations on tensor cores (with AdamW for vectors) — highlighting <strong>Kimi K2</strong>'s large-scale Muon training and MoE sparsity scaling (sparsity ratio \\(s = E/k = 48\\)), alongside StepFun's empirical \\((B^*, \\eta^*)\\) laws and strict optimizer-comparison hygiene across both compute \\(C\\) and \\(D/N\\).",
+          "kind": "connection",
+          "title": "Spring 2026 update"
         }
       ]
     }
@@ -329,13 +334,13 @@ registerLecture({
     "μP only covers width: SwiGLU and batch size transfer, but RMSNorm learnable gains and strong weight decay break it.",
     "Critical batch size (McCandlish 2018) = \\(E_{\\min}/S_{\\min}\\); it grows as loss falls, so larger, better-trained models usefully absorb bigger batches.",
     "WSD (warmup–stable–decay) lets you branch one stable backbone and pay only short decays per scaling point — collapsing the \\(O(n^2)\\) Chinchilla sweep.",
-    "Data-constrained scaling (Muennighoff 2023): repeating up to ~4 epochs ≈ fresh tokens; effective data $D'$ saturates, so use $D'$ not raw tokens past one epoch.",
+    "Data-constrained scaling (Muennighoff 2023): repeating up to ~4 epochs ≈ fresh tokens; effective data \\(D'\\) saturates, so use \\(D'\\) not raw tokens past one epoch.",
     "Over-train small models when inference dominates — Llama-3 8B at ~1875 tokens/param is rational once you minimize total (train + inference) cost."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 11 trace (Tatsu Hashimoto)",
-      "url": "https://cs336.stanford.edu/lectures/?trace=lecture_11"
+      "label": "CS336 Lecture 11 slides — Scaling details (Tatsu Hashimoto)",
+      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/00191bba00d6d64621dc46ccaed9122681413a24/nonexecutable/2025%20Lecture%2011%20-%20Scaling%20details.pdf"
     },
     {
       "label": "Yang et al. 2022 — Tensor Programs V: μTransfer (zero-shot HP transfer)",
@@ -500,7 +505,7 @@ registerLecture({
     {
       "id": 11,
       "section": "Data",
-      "q": "In the data-constrained law, effective data $D'$ as repetitions \\(R_D \\to \\infty\\):",
+      "q": "In the data-constrained law, effective data \\(D'\\) as repetitions \\(R_D \\to \\infty\\):",
       "options": [
         "Grows without bound",
         "Goes to zero",
@@ -508,7 +513,7 @@ registerLecture({
         "Equals the parameter count"
       ],
       "answer": 2,
-      "explain": "$D'$ saturates: repeated tokens are worth progressively less, capping what a fixed corpus can buy no matter how long you train."
+      "explain": "\\(D'\\) saturates: repeated tokens are worth progressively less, capping what a fixed corpus can buy no matter how long you train."
     },
     {
       "id": 12,

@@ -182,7 +182,7 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "Concrete: Llama-2-13B (40 layers, 40 KV heads, \\(d_{\\text{head}}{=}128\\), bf16) costs \\(\\approx 0.8\\) MB per token, \\(\\approx 0.8\\) GB for a 1024-token sequence. At batch 64 that is \\(\\approx 52\\) GB of KV — more than the \\(\\approx 26\\) GB of weights. <strong>KV cache, not parameters, is what blows up decode memory.</strong>",
+          "callout": "Concrete: Llama-2-13B (40 layers, 40 KV heads, \\(d_{\\text{head}}{=}128\\), bf16) costs \\(\\approx 0.84\\) MB decimal (\\(0.80\\) MiB) per token, or \\(0.84\\) GB for a 1024-token sequence. At batch 64 that is <strong>53.69 GB</strong> decimal (<strong>50.00 GiB</strong> binary) of KV — more than double the \\(\\approx 26\\) GB of weights. <strong>KV cache, not parameters, is what blows up decode memory.</strong>",
           "kind": "key"
         },
         {
@@ -373,7 +373,7 @@ registerLecture({
           }
         },
         {
-          "callout": "Naive max-abs quantization dies on the <em>outlier features</em> that emerge in large models. <strong>LLM.int8()</strong> keeps the ~0.1% outlier dimensions in fp16 and the rest in int8 (works, but ~15-23% slower than fp16). <strong>AWQ</strong> keeps the 0.1-1% salient weights (chosen by activation magnitude) in high precision: fp16&rarr;int3, ~4&times; less memory, ~3.2&times; speedup.",
+          "callout": "Naive max-abs quantization dies on the <em>outlier features</em> that emerge in large models. <strong>LLM.int8()</strong> keeps outlier dimensions in fp16 (~0.1% of features in Dettmers et al. 2022, added as paper context beyond <code>lecture_10.py</code>) and the rest in int8 (works, but ~15-23% slower than fp16). <strong>AWQ</strong> keeps the 0.1-1% salient weights (chosen by activation magnitude) in high precision: fp16&rarr;int3, ~4&times; less memory, ~3.2&times; speedup.",
           "kind": "pitfall"
         },
         {
@@ -494,7 +494,7 @@ registerLecture({
       "section": "KV cache",
       "q": "At serving batch sizes, why does the KV cache — not the parameters — dominate decode memory?",
       "options": [
-        "KV grows with batch * seq_len while parameters are fixed; e.g. Llama-2-13B at batch 64, 1k ctx is ~52 GB KV vs ~26 GB weights",
+        "KV grows with batch * seq_len while parameters are fixed; e.g. Llama-2-13B at batch 64, 1k ctx is ~53.69 GB decimal (50.00 GiB binary) KV vs ~26 GB weights",
         "Parameters are kept on the CPU during decode",
         "The KV cache is stored in fp32 while weights are int4",
         "Parameters are recomputed each step, so they are not counted as memory"

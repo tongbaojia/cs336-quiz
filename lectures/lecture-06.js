@@ -359,6 +359,10 @@ registerLecture({
         {
           "callout": "FlashAttention is both <strong>faster and more memory-efficient</strong> precisely because it is <em>IO-aware</em>: it does <em>more</em> FLOPs (recomputation) yet fewer HBM accesses, and HBM is the bottleneck. FlashAttention-2 (2023) rebalanced the work partitioning for ~2× more throughput (50–73% of A100 fp16 peak); FlashAttention-3 (2024) exploits Hopper async + FP8. This kernel is what makes long-context training/inference (Llama, etc.) practical.",
           "kind": "connection"
+        },
+        {
+          "callout": "<strong>Syllabus scope note:</strong> In the official Spring 2025 course materials, FlashAttention is introduced conceptually in the <strong>Lecture 5</strong> slides, while the <strong>Lecture 6</strong> executable (<code>lecture_06.py</code>) focuses on benchmarking/profiling, inline CUDA (<code>gelu.cu</code>), and Triton kernels (GeLU, fused softmax, and matmul — with Triton FlashAttention-2 implemented in Assignment 2). In Spring 2026, Lecture 6 also expanded to cover <strong>XLA</strong> compilation and B200 hardware.",
+          "kind": "note"
         }
       ]
     }
@@ -566,7 +570,7 @@ registerLecture({
     {
       "id": 13,
       "section": "Online softmax",
-      "q": "Streaming (online) softmax tracks a running max \\(m\\) and denominator \\(d\\). When a new value pushes the max to $m'$, you must:",
+      "q": "Streaming (online) softmax tracks a running max \\(m\\) and denominator \\(d\\). When a new value pushes the max to \\(m'\\), you must:",
       "options": [
         "rescale the old denominator by \\(e^{m-m'}\\) before adding the new \\(e^{x-m'}\\) term",
         "reset \\(d\\) to 0 and start over",

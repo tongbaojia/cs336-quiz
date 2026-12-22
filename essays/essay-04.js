@@ -1,21 +1,27 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(4, {
-  "read": 2,
+  "read": 3,
   "blocks": [
     {
-      "p": "Every parameter in a dense transformer is a parameter every token pays for. Mixture-of-Experts tears up that contract. Swap the single feedforward block for \\(N\\) experts plus a tiny router that fires only the top \\(k\\) per token, and capacity scales with \\(N\\) while per-token FLOPs scale with \\(k\\). Mixtral stores 47B parameters and bills each token for 13B — roughly Llama-2-70B quality at a fifth of the active compute."
+      "p": "Every parameter in a dense Transformer is a parameter every token pays for. <strong>Mixture-of-Experts (MoE)</strong> tears up that contract: replace the single FFN with \\(N\\) parallel experts plus a tiny router that activates only the top \\(k\\) per token, decoupling total capacity (\\(N\\)) from per-token FLOPs (\\(k\\)). Mixtral's 47B/13B opened the wave; <strong>DeepSeek-V3</strong> pushes the ratio to an extreme — <strong>671B total parameters, only 37B active</strong> (~5.5% per token) — by splitting the FFN into <strong>256 fine-grained routed experts</strong> (top-8) plus <strong>1 always-on shared expert</strong> for common knowledge, multiplying routing combinations per FLOP."
     },
     {
-      "p": "The bet is simple: <strong>capacity is cheap, compute is expensive</strong>. Parameters cost memory, and memory you buy by the rack. FLOPs cost wall-clock on the critical path of every forward pass. MoE spends the cheap resource to spare the expensive one — knowledge a token can look up without every token paying to run it."
+      "p": "The bet is simple: <strong>capacity is cheap, compute is expensive</strong>. Parameters cost memory, and memory you buy by the rack; FLOPs sit on the critical path of every forward pass. MoE spends the cheap resource to spare the expensive one — knowledge a token can look up without forcing every token to execute it."
     },
     {
-      "p": "Nothing is free. The top-\\(k\\) choice is non-differentiable, and left alone the router collapses onto a few favorite experts while the rest starve. So you bolt on a heuristic: an auxiliary loss that multiplies each expert's hard load by its soft probability and pushes the over-chosen down. RL is the principled fix; gradient variance kills it. The frontier runs on a load-balancing hack, the same way it runs on a tokenizer hack."
+      "p": "Nothing is free. Discrete top-\\(k\\) selection is non-differentiable, and left alone the router collapses onto a few favorite experts while the rest starve (RL solves it in principle; gradient variance kills it in practice). Switch Transformer bolted on an auxiliary load-balancing loss \\(\\mathcal{L}_{\\text{bal}} = \\alpha N \\sum_i f_i P_i\\) that pushes overused experts down — at the cost of fighting your language-modeling objective. DeepSeek-V3's <strong>aux-loss-free balancing</strong> sidesteps most of that tug-of-war: add an online per-expert bias \\(b_i\\) to the routing <em>selection</em> score only (not the final gate weight), keep the tiny router in fp32 for stability, and pair it with a light sequence-wise balance term."
     },
     {
-      "p": "And the experts scatter across GPUs. Every layer now ships each token to its expert's device and gathers the output back — two all-to-all collectives, bandwidth-bound, that stall the instant one expert is overloaded. Memory never shrinks either: all \\(N\\) experts stay resident, so a '47B' MoE still demands 47B-worth of HBM. You save FLOPs, never footprint."
+      "math": "\\mathcal{T}(x) = \\mathrm{TopK}_k\\big(s(x) + b\\big), \\qquad b_i \\leftarrow b_i + \\gamma\\,\\mathrm{sign}(\\bar{c} - c_i)"
     },
     {
-      "callout": "MoE is a free lunch with a systems bill. The FLOPs you stop paying come back as communication, memory, and a training objective that fights your loss for balance. Frontier labs pay it anyway — DeepSeek-V3 carries 671B parameters and computes like 37B. The cheapest parameter is the one you never have to run.",
+      "p": "And the experts scatter across GPUs under expert parallelism. Every layer ships each token to its expert's device and gathers the result back — two bandwidth-bound <strong>all-to-all</strong> collectives that stall on overloaded experts (and can trigger batch-dependent token drops). Memory never shrinks either: all \\(N\\) experts must stay resident in VRAM, so a 671B MoE still demands 671B-worth of HBM. You save FLOPs, never footprint."
+    },
+    {
+      "p": "FFN sparsity is only half the frontier. As CS336's Spring 2026 edition highlights, the same decoupling mindset now targets attention's \\(O(N^2)\\) cost and growing KV cache: <strong>linear attention</strong> exploits associativity to rewrite \\((QK^{\\top})V\\) as recurrent state \\(Q(K^{\\top}V)\\), gated SSMs like <strong>Mamba-2</strong> and <strong>Gated DeltaNet</strong> add input-dependent decay and write/erase gates, and <strong>DeepSeek Sparse Attention</strong> indexes only top-\\(k\\) past tokens. Pure fixed-state recurrence still hurts sharp long-context retrieval, so frontier designs bet on <strong>hybrids</strong> — interleaving linear/SSM layers with periodic full softmax attention."
+    },
+    {
+      "callout": "MoE is a free lunch with a systems bill — and paired with linear/SSM attention hybrids, it marks the shift from uniform dense blocks to conditional, budgeted computation. Frontier labs pay the systems tax anyway: the cheapest parameter is the one you never have to run.",
       "kind": "insight"
     }
   ]

@@ -9,13 +9,23 @@
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 </head>
-<body>
-<div class="wrap" style="max-width:var(--maxw)">
+<body data-progress="1">
+<header class="sitebar-wrap">
   <div class="sitebar">
-    <a class="home-link" href="index.html"><span class="logo-mark">336</span> CS336 Companion</a>
-    <div class="right"><a href="index.html">All lectures</a></div>
+    <a class="home-link" href="index.html"><span class="logo-mark">336</span><span>CS336 Companion</span></a>
+    <nav class="right" aria-label="Primary navigation">
+      <a class="nav-pill nav-active" href="index.html">Lectures</a>
+      <a class="nav-pill" href="book.html">The Why</a>
+      <a class="nav-pill" href="kb.html#doc=big-picture.md">Knowledge Base</a>
+      <button type="button" class="cmd-trigger" id="cmdTrigger" aria-label="Quick search (⌘K)">
+        <span class="cmd-ico" aria-hidden="true">&#8981;</span>
+        <span class="cmd-lbl">Jump&hellip;</span>
+        <kbd>&#8984;K</kbd>
+      </button>
+    </nav>
   </div>
-</div>
+</header>
+
 <div class="lecwrap" id="lec"></div>
 
 <script src="assets/core.js"></script>

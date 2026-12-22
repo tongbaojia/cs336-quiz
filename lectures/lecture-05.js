@@ -323,7 +323,7 @@ registerLecture({
           "p": "Attention is \\(\\text{softmax}(QK^\\top/\\sqrt{d})\\,V\\) — three matmuls with a softmax in between. The naive kernel materializes the full \\(N\\times N\\) score matrix \\(S\\) in HBM (write it, read it back for softmax, read again for the \\(V\\) matmul). That is \\(O(N^2)\\) memory and \\(O(N^2)\\) HBM traffic — memory-bound, and the reason long context is expensive."
         },
         {
-          "p": "<strong>FlashAttention</strong> (Dao et al. 2022) is this entire lecture applied to attention: <em>tile</em> the \\(Q/K/V\\) matmuls so blocks of \\(S\\) live only in SRAM, <em>fuse</em> the exponential/softmax into the same kernel, and never write the full \\(S\\) to HBM. The result is \\(O(N)\\) HBM traffic instead of \\(O(N^2)\\) — a big wall-clock and memory win — and it is <strong>exact</strong>, not an approximation."
+          "p": "<strong>FlashAttention</strong> (Dao et al. 2022) is this entire lecture applied to attention: <em>tile</em> the \\(Q/K/V\\) matmuls so blocks of \\(S\\) live only in SRAM, <em>fuse</em> the exponential/softmax into the same kernel, and never write the full \\(S\\) to HBM. The result is \\(O(N)\\) memory and \\(O(N^2 d^2 / M)\\) HBM IO instead of \\(O(N^2)\\) — a big wall-clock and memory win — and it is <strong>exact</strong>, not an approximation."
         },
         {
           "h": "The one hard part — online softmax"
@@ -341,6 +341,11 @@ registerLecture({
         {
           "callout": "FlashAttention is the canonical proof that <strong>GPU performance = matmul + data movement</strong>: tiling, fusion, online recurrence, and backward recomputation, all aimed at the memory hierarchy. Lecture 6 generalizes this to writing your own CUDA/Triton kernels — the same four tricks are the whole toolkit.",
           "kind": "connection"
+        },
+        {
+          "callout": "<strong>Spring 2026 evolution:</strong> Retitled <em>GPUs, TPUs, and Hardware-Aware Performance</em> — adding <strong>TPU systolic-array MXUs</strong> vs. GPU Tensor Cores, explicit roofline equations, and low-precision <strong>FP8</strong> (E4M3/E5M2) plus microscaling <strong>MXFP8 / MXFP4</strong> (shared block scales per 32 or 16 elements, with the transpose scale-grouping pitfall and ~20–30% real training speedups).",
+          "kind": "note",
+          "title": "Spring 2026 update"
         }
       ]
     }
@@ -351,7 +356,7 @@ registerLecture({
     "Arithmetic intensity (FLOP/byte) vs the ridge point (~300 on H100 bf16) decides compute- vs memory-bound: elementwise ops are always memory-bound, big matmuls compute-bound.",
     "Tensor cores make matmul &gt;10× faster and reward low precision — dense bf16 ~990 TFLOP/s ≈ 1e15, fp8 ~2e15; cast work as matmul, and check dense-vs-sparse before quoting peaks.",
     "Fusion and recomputation cut bytes moved; tiling raises SRAM reuse for ~T× fewer global reads — mind tile/wave quantization against the SM count.",
-    "FlashAttention = tiling + online softmax + fusion + recomputation → O(N) HBM traffic and exact attention; it's the template for the Lecture 6 kernels."
+    "FlashAttention = tiling + online softmax + fusion + recomputation → O(N) memory and O(N²d²/M) HBM IO with exact attention; it's the template for the Lecture 6 kernels."
   ],
   "references": [
     {
@@ -372,7 +377,7 @@ registerLecture({
     },
     {
       "label": "What Shapes Do Matrix Multiplications Like? (thonking.ai)",
-      "url": "https://www.thonking.ai/p/what-shapes-do-matrix-multiplications-like"
+      "url": "https://www.thonking.ai/p/what-shapes-do-matrix-multiplications"
     },
     {
       "label": "Gholami et al. 2024 — AI and Memory Wall",
@@ -573,11 +578,11 @@ registerLecture({
       "options": [
         "Approximates softmax to save compute",
         "Uses fp8 to halve the memory",
-        "Tiles QKV and fuses softmax so the N×N score matrix never hits HBM → O(N) instead of O(N²) HBM traffic, exactly",
+        "Tiles QKV and fuses softmax so the N×N score matrix never hits HBM → O(N) memory and O(N²d²/M) HBM IO instead of O(N²), exact attention",
         "Replaces attention with a single matmul"
       ],
       "answer": 2,
-      "explain": "Naive attention materializes S in HBM (O(N²) traffic). FlashAttention keeps tiles in SRAM and fuses the softmax, giving O(N) traffic with an exact result."
+      "explain": "Naive attention materializes S in HBM (O(N²) memory and IO). FlashAttention keeps tiles in SRAM and fuses the softmax, reducing memory to O(N) and HBM IO to O(N²d²/M) with an exact result."
     },
     {
       "id": 16,

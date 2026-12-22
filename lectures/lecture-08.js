@@ -122,6 +122,10 @@ registerLecture({
         {
           "callout": "Measure intra-node first (<code>world_size=4</code> on one box). A &ldquo;slow all-reduce&rdquo; is usually a topology problem &mdash; traffic crossing PCIe or Ethernet instead of NVLink. Always sanity-check achieved GB/s against the NVLink ceiling before blaming your model.",
           "kind": "pitfall"
+        },
+        {
+          "callout": "<strong>Captured stdout gotcha:</strong> The Spring 2025 captured output (<code>lecture_08_stdout.txt</code>) prints <code>reduce_scatter</code> bandwidth as <strong>72–75 GB/s</strong> vs. 272–278 GB/s for <code>all_reduce</code> — a <strong>4&times; undercount bug</strong> (missing a <code>world_size</code> factor on the input size; true achieved bandwidth was ~306 GB/s). Fixed in Spring 2026 (<code>lecture_07_stdout.txt</code>), which reports <strong>450–490 GB/s</strong> for <code>reduce_scatter</code>.",
+          "kind": "note"
         }
       ]
     },
@@ -212,6 +216,11 @@ registerLecture({
         {
           "callout": "Two all-gathers + one reduce-scatter = \\(3\\times\\) #params, exactly the Lecture-7 number. PyTorch ships this as <code>FullyShardedDataParallel</code>; on Jax/TPU you'd just declare the sharding and let the compiler emit these collectives. Building it from primitives is how you understand what those one-liners actually cost.",
           "kind": "key"
+        },
+        {
+          "callout": "<strong>Spring 2026 evolution:</strong> Lectures 7 and 8 <strong>swapped order</strong> — this executable <code>torch.distributed</code> walkthrough moved to <strong>Lecture 7</strong> (<code>lecture_07.py</code>), while Lecture 8 became the theory slides covering modern multi-node clusters like <strong>GB200 NVL72</strong> (72 GPUs in one 1.8 TB/s NVLink 5.0 domain).",
+          "kind": "connection",
+          "title": "Spring 2026 update"
         }
       ]
     }
@@ -226,8 +235,12 @@ registerLecture({
   ],
   "references": [
     {
-      "label": "CS336 Lecture 8 — Parallelism Implementation (Liang)",
-      "url": "https://cs336.stanford.edu/"
+      "label": "CS336 Lecture 8 code — lecture_08.py (Percy Liang)",
+      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/main/lecture_08.py"
+    },
+    {
+      "label": "CS336 Lecture 8 interactive trace (Percy Liang)",
+      "url": "https://stanford-cs336.github.io/spring2025-lectures/?trace=var/traces/lecture_08.json"
     },
     {
       "label": "PyTorch torch.distributed documentation",

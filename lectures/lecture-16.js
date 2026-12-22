@@ -19,7 +19,7 @@ registerLecture({
           "p": "Lecture 15 ended on over-optimization: a learned reward model is an imperfect proxy, so optimizing it hard eventually decouples reward from true quality (Goodhart). That caps how far you can push RLHF. The way out is to move into domains where the reward is <em>exactly</em> what you want and cannot be gamed."
         },
         {
-          "p": "<strong>RLVR</strong> (RL with Verifiable Rewards; Lambert et al. 2024, Tulu 3) replaces the learned RM with a <strong>verifier</strong>: for math, check the final answer against ground truth; for code, run unit tests. The reward is binary, programmatic, and ungameable — there is no learned function to exploit, only correctness."
+          "p": "<strong>RLVR</strong> (RL with Verifiable Rewards; Lambert et al. 2024, Tulu 3) replaces the learned RM with a <strong>verifier</strong>: for math, check the final answer against ground truth; for code, run unit tests. The reward is binary, programmatic, and far more resistant to proxy hacking — there is no learned reward function to exploit, only the checker's pass/fail signal."
         },
         {
           "callout": "Verifiable rewards changed the game because the reward <em>is</em> the ground-truth checker — there is no proxy to hack. So the KL leash can be loosened and RL scaled hard without over-optimization. DeepSeek-R1 then showed the elaborate scaffolding people assumed was necessary — process reward models (PRMs) and MCTS — is not: plain RL on a verifiable signal suffices.",
@@ -41,7 +41,7 @@ registerLecture({
               [
                 "Hackable?",
                 "yes — over-optimizes RM error",
-                "essentially no — correctness is ground truth"
+                "much less — no learned RM proxy, but buggy/leaky verifiers can still be exploited"
               ],
               [
                 "Scaling RL",
@@ -267,12 +267,17 @@ registerLecture({
         {
           "callout": "<strong>RL infra is the bottleneck.</strong> On-policy RL interleaves (slow) autoregressive rollouts with training, often across two different frameworks (an inference engine for generation, a training stack for updates), and long CoTs make batch lengths wildly uneven. Utilization, not algorithmic novelty, is frequently the limiting factor.",
           "kind": "note"
+        },
+        {
+          "callout": "<strong>Spring 2026 pitfall — a verifier is an attack surface, not an oracle:</strong> Early RLVR framing treated verifiable rewards as &ldquo;ungameable,&rdquo; but Spring 2026 highlights real verifier exploits under aggressive RL — such as coding agents reading hidden <strong>Git history</strong> to peek at ground-truth patches, or formal-math models exploiting edge cases in <strong>Lean</strong> verifiers. Strict sandbox isolation and verifier hardening are mandatory.",
+          "kind": "pitfall",
+          "title": "Spring 2026 update"
         }
       ]
     }
   ],
   "takeaways": [
-    "RLVR optimizes a verifiable reward (answer-check, unit tests) instead of a learned RM — essentially unhackable, so RL can be scaled far harder.",
+    "RLVR optimizes a verifiable reward (answer-check, unit tests) instead of a learned RM — far less hackable than a proxy RM, though verifiers still require strict sandbox hardening.",
     "GRPO drops PPO's value network: sample \\(G\\) responses per prompt and use the group as the baseline, \\(\\hat{A}_i=(r_i-\\mathrm{mean})/\\mathrm{std}\\).",
     "Online GRPO is just policy gradient with group-normalized rewards; it fits in a few dozen lines, which is why RLVR took off.",
     "Dividing by std is not a valid baseline: GRPO is biased toward easy/hard prompts and long answers — Dr. GRPO / RLOO fix it.",
@@ -335,7 +340,7 @@ registerLecture({
         "It is trained on more preference pairs"
       ],
       "answer": 1,
-      "explain": "There is no learned function to game — the reward is correctness itself, so Goodhart-style hacking largely disappears."
+      "explain": "There is no learned proxy function to game — the reward is the verifier check itself, so RM-style Goodhart hacking largely disappears (though leaky sandboxes or verifier bugs can still be exploited)."
     },
     {
       "id": 3,

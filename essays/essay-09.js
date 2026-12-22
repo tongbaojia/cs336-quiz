@@ -1,21 +1,27 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(9, {
-  "read": 2,
+  "read": 3,
   "blocks": [
     {
-      "p": "Loss falls as a <strong>power law</strong> in compute — a straight line on a log–log plot. That single empirical fact is worth more than it looks, because a straight line is something you can <em>extrapolate</em>. Fit it on a handful of cheap small runs and you can predict the loss of a model you have not trained, and cannot afford to train twice."
+      "p": "Handed 10,000 GPUs for a month, you cannot afford to tune your final model directly. Loss falls as a <strong>power law</strong> in compute — a straight line on log–log axes — and a straight line is something you can <em>extrapolate</em>. Fit it across a handful of cheap small runs spanning orders of magnitude, and you can predict the loss of a frontier model before burning a single megawatt-hour on it."
     },
     {
-      "p": "The honest form keeps a floor: \\(L(X) = L_{\\infty} + (X_0/X)^{\\alpha}\\), where \\(L_{\\infty}\\) is the irreducible loss — the entropy the model can never beat. Omit it and you read a too-optimistic slope off the high-resource tail. The exponent \\(\\alpha\\) is small (slopes like \\(-0.05\\)), far gentler than the \\(1/n\\) rate of a textbook estimator; it likely tracks the data's intrinsic dimension."
+      "p": "The honest form keeps an irreducible floor: \\(L(X) = L_{\\infty} + (X_0/X)^{\\alpha}\\), where \\(L_{\\infty}\\) is the data entropy no model can beat; omit it and you read an overly optimistic slope off the tail. Neural exponents \\(\\alpha\\) are tiny (~0.05 to 0.1), far gentler than a textbook parametric estimator's \\(1/n\\) rate — intuitively echoing nonparametric \\(n^{-1/d}\\) estimation in a high intrinsic dimension."
     },
     {
-      "p": "Now spend the curve. The identity \\(C \\approx 6ND\\) ties compute to parameters and tokens, so a fixed budget forces a choice: one big undertrained model, or a smaller one fed more data? Kaplan said pour compute into size. Chinchilla refit — after fixing a learning-rate-schedule bug that had quietly handicapped the short runs — and found you must grow both together."
+      "p": "Tie compute to parameters and tokens with \\(C \\approx 6ND\\), and a fixed budget forces a trade: one huge undertrained model, or a smaller one fed more data? The most reliable measurement is <strong>IsoFLOP profiles</strong> (Chinchilla Method 2): fix several compute budgets \\(C_k\\), sweep model size \\(N\\) with \\(D = C_k/(6N)\\), locate the bottom of each U-shaped valley \\(N^{*}(C_k)\\), and fit power laws to the minima. Unlike fragile joint parametric fits — Besiroglu et al. (2024) caught numerical fitting flaws in Chinchilla's published Method 3 — IsoFLOPs are hard to fool."
     },
     {
-      "p": "The result is the most-quoted number in the field: with \\(N^{*}\\) and \\(D^{*}\\) both scaling as \\(C^{0.5}\\), the optimal tokens-per-parameter ratio is <em>scale-invariant</em> — about 20, across three orders of magnitude. Hence <strong>\\(D^{*} \\approx 20\\,N^{*}\\)</strong>: balance the model and the data, don't starve either one."
+      "math": "L(X) = L_{\\infty} + \\left(\\frac{X_0}{X}\\right)^{\\alpha}, \\qquad C \\approx 6ND \\implies D^{*} \\approx 20\\,N^{*}"
     },
     {
-      "callout": "The deeper move is economic. Scaling laws don't make the big run cheaper — they make it <em>predictable</em>, converting an irreversible one-shot bet into a regression you derisk for the price of a few small runs. You buy the prediction before you spend the money — just don't trust the line past where you measured it.",
+      "p": "Why did Kaplan (2020) urge pouring compute into model size (\\(N^{*} \\propto C^{0.73}\\)) while Chinchilla (2022) proved both must scale equally (\\(N^{*}, D^{*} \\propto C^{0.5}\\), a scale-invariant <strong>\\(D^{*} \\approx 20\\,N^{*}\\)</strong>)? <strong>Confounders.</strong> Kaplan truncated runs on a fixed cosine LR horizon, quietly penalizing shorter runs that hadn't decayed yet — and Porian et al. (2024) showed that excluding embedding parameters, holding batch size fixed, and mismatched warmup fractions all tilted the slope toward larger models. Repeat data past ~4 epochs (where marginal returns decay) or confuse smooth perplexity with noisy downstream accuracy, and a sloppy fit will mislead you just as badly."
+    },
+    {
+      "p": "And once you nail the law, production immediately breaks it — on purpose. Chinchilla minimizes <strong>training</strong> FLOPs while ignoring <strong>inference</strong>. A deployed model spends far more compute answering users than it ever spent training, so labs deliberately <strong>over-train</strong> smaller models to make serving cheap: from GPT-3 (~2 tokens/param) and Chinchilla (20) to Llama 2 70B (29), Mistral 7B (110), and <strong>Llama 3 70B at ~215 tokens/param</strong>."
+    },
+    {
+      "callout": "Scaling laws are empirical regularities, not laws of nature — and their deepest move is economic. They don't make the big run cheaper; they turn an irreversible one-shot bet into a derisked regression, as long as your experimental hygiene is airtight and you never trust the line past the regime you actually measured.",
       "kind": "insight"
     }
   ]

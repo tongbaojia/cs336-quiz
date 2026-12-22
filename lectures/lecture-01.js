@@ -235,6 +235,11 @@ registerLecture({
         {
           "callout": "This \\(6ND\\) estimate counts only parameter matmuls. It ignores the non-parameter attention FLOPs (\\(QK^\\top\\), attention·\\(V\\)), which scale with sequence length squared — fine for modest context, an undercount for long context.",
           "kind": "note"
+        },
+        {
+          "callout": "<strong>Spring 2026 evolution:</strong> The tokenizer demo switched from GPT-2's <code>gpt2</code> encoding to <code>o200k_base</code> (200k-vocab multilingual BPE), the Assignment 1 leaderboard moved from 90 min on H100 to <strong>45 min on B200</strong> (2.25 PFLOP/s bf16, 8 TB/s HBM via Modal), and <code>lecture_01.py</code> added an explicit \\(6ND\\) syllabus preview alongside 2026 agentic models and architectures (QK-norm, Mamba-2/3, Gated DeltaNet, MTP, aux-free MoE).",
+          "kind": "connection",
+          "title": "Spring 2026 update"
         }
       ]
     }

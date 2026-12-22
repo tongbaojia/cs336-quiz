@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Knowledge Base — CS336 Companion</title>
+<meta name="description" content="Knowledge base for Stanford CS336: big picture, dependency graph, concepts A–Z, formulas, assignments, 2025 vs 2026 delta, and all 19 lectures." />
+<link rel="stylesheet" href="assets/app.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+</head>
+<body data-progress="1">
+<header class="sitebar-wrap">
+  <div class="sitebar sitebar-wide">
+    <a class="home-link" href="index.html"><span class="logo-mark">336</span><span>CS336 Companion</span></a>
+    <nav class="right" aria-label="Primary navigation">
+      <a class="nav-pill" href="index.html">Lectures</a>
+      <a class="nav-pill" href="book.html">The Why</a>
+      <a class="nav-pill nav-active" href="kb.html#doc=big-picture.md">Knowledge Base</a>
+      <button type="button" class="cmd-trigger" id="cmdTrigger" aria-label="Quick search (⌘K)">
+        <span class="cmd-ico" aria-hidden="true">&#8981;</span>
+        <span class="cmd-lbl">Jump&hellip;</span>
+        <kbd>&#8984;K</kbd>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<div class="kb-wrap" id="kbRoot">
+  <aside class="kb-side" id="kbSide">
+    <div class="kb-search-box">
+      <input type="search" id="kbSearch" placeholder="Filter KB docs &amp; content&hellip;" aria-label="Filter knowledge base" />
+    </div>
+    <nav id="kbNav" aria-label="Knowledge Base documents"></nav>
+  </aside>
+  <main class="kb-main">
+    <div class="kb-mobile-bar" id="kbMobileBar">
+      <label class="kb-mobile-lbl" for="kbMobileSelect">Doc</label>
+      <select class="kb-mobile-select" id="kbMobileSelect" aria-label="Select Knowledge Base document"></select>
+      <button type="button" class="btn kb-mobile-filter-btn" id="kbMobileToggle" aria-expanded="false">Search</button>
+    </div>
+    <div id="kbView"></div>
+  </main>
+  <aside class="kb-toc" id="kbToc" aria-label="On this page"></aside>
+</div>
+
+<script src="assets/core.js"></script>
+<script src="assets/ui.js"></script>
+<script src="assets/kb-data.js"></script>
+<script src="assets/kb.js"></script>
+</body>
+</html>

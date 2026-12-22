@@ -173,7 +173,7 @@ registerLecture({
       "title": "Copyright, fair use, and licensing",
       "blocks": [
         {
-          "p": "Generative AI has triggered a wave of copyright suits, and the uncomfortable baseline is: <strong>most things on the Internet are copyrighted.</strong> Protection is automatic on <em>fixation</em> (no registration needed), the threshold is trivially low (your website counts), and it lasts ~75 years before entering the public domain."
+          "p": "Generative AI has triggered a wave of copyright suits, and the uncomfortable baseline is: <strong>most things on the Internet are copyrighted.</strong> Protection is automatic on <em>fixation</em> (no registration needed), the threshold is trivially low (your website counts), and the US statutory term lasts <strong>life of the author + 70 years</strong> (or for works made for hire, <strong>95 years from publication / 120 years from creation</strong>; note <code>lecture_13.py</code> informally says &ldquo;~75 years&rdquo;) before entering the public domain."
         },
         {
           "p": "Crucially, copyright protects <strong>expression, not ideas</strong>. You may reimplement quicksort (the idea); you may not copy someone's code (the expression). Mere collections (a phone directory) aren't protected unless there is creativity in selection or arrangement."
@@ -447,7 +447,7 @@ registerLecture({
       "q": "There are two lawful ways to use a copyrighted work for training. They are:",
       "options": [
         "Obtain a license, or rely on the fair-use clause",
-        "Register it, or wait 75 years",
+        "Register it, or wait life + 70 years (US)",
         "Anonymize it, or deduplicate it",
         "Cite the author, or pay a flat fee"
       ],

@@ -20,7 +20,7 @@ registerLecture({
         },
         {
           "list": [
-            "<strong>Generalize</strong> from \\(T\\): you want $T'$ broader than \\(T\\), not a memorized copy of it.",
+            "<strong>Generalize</strong> from \\(T\\): you want \\(T'\\) broader than \\(T\\), not a memorized copy of it.",
             "<strong>Be extremely fast</strong>: the scorer runs over all of \\(R\\), which is enormous — so it must be a cheap proxy, not a transformer."
           ]
         },
@@ -86,7 +86,7 @@ registerLecture({
           "math": "\\mathrm{perplexity}(x) = \\exp\\!\\left(-\\frac{\\log p(x)}{N_{\\text{tok}}}\\right)"
         },
         {
-          "code": "import math, kenlm\nmodel = kenlm.Model('en.arpa.bin')   # 5-gram KenLM trained on Wikipedia\n\ndef perplexity(content):\n    content = '<s> ' + content.replace(',', ' ,').replace('.', ' .') + ' </s>'\n    score = model.score(content)                  # log p(content)\n    n = len(list(model.full_scores(content)))     # normalize by num tokens\n    return math.exp(-score / n)\n\n# Fluent Wikipedia-like text -> low perplexity; 'asdf asdf asdf' -> high",
+          "code": "import math, kenlm\nmodel = kenlm.Model('en.arpa.bin')   # 5-gram KenLM trained on Wikipedia\n\ndef perplexity(content):\n    content = '<s> ' + content.replace(',', ' ,').replace('.', ' .') + ' </s>'\n    score = model.score(content)                  # log10 p(content)\n    n = len(list(model.full_scores(content)))     # normalize by num tokens\n    return 10 ** (-score / n)\n\n# Fluent Wikipedia-like text -> low perplexity; 'asdf asdf asdf' -> high",
           "lang": "python"
         },
         {
@@ -403,6 +403,11 @@ registerLecture({
         {
           "callout": "Mixing is leverage you get almost for free: no new data, just reweighting. But the optimal mixture is <strong>reference-dependent</strong> — it is defined relative to the eval/reference distribution, so changing what you optimize for moves the weights. Mid-training upsampling of high-quality domains is the same lever applied by hand.",
           "kind": "insight"
+        },
+        {
+          "callout": "<strong>Spring 2026 evolution:</strong> Expands Lecture 14 with formal <strong>data mixing</strong> (UniMax epoch caps, RegMix, simulated epoching) and a full <strong>synthetic post-training data</strong> section covering reasoning distillation (<strong>OpenThoughts</strong>, where QwQ-32B outperformed DeepSeek-R1 as a teacher) and automated coding environments (<strong>SWE-smith</strong>, <strong>SWE-Zero</strong>, <strong>SWE-rebench</strong>).",
+          "kind": "connection",
+          "title": "Spring 2026 update"
         }
       ]
     }

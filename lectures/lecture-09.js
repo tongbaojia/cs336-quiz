@@ -295,8 +295,8 @@ registerLecture({
   ],
   "references": [
     {
-      "label": "CS336 Lecture 9 trace (Tatsu Hashimoto)",
-      "url": "https://cs336.stanford.edu/lectures/?trace=lecture_09"
+      "label": "CS336 Lecture 9 slides — Scaling laws basics (Tatsu Hashimoto)",
+      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/fb79eb018fa047bf99c4c785dcbbd62fff361e54/nonexecutable/2025%20Lecture%209%20-%20Scaling%20laws%20basics.pdf"
     },
     {
       "label": "Kaplan et al. 2020 — Scaling laws for neural LMs",

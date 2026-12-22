@@ -1,21 +1,24 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(8, {
-  "read": 2,
+  "read": 3,
   "blocks": [
     {
-      "p": "Lecture 7 priced the parallelism strategies; this one builds them — and the punchline is how little code it takes. Strip away the framework and distributed training is three collectives — <code>all_reduce</code>, <code>all_gather</code>, <code>reduce_scatter</code> — plus the discipline of calling them on every rank without deadlocking."
+      "p": "Theory prices parallelism; code reveals how thin the machinery really is — and why Stanford <strong>swapped Lectures 7 and 8 in Spring 2026</strong>, teaching this executable walkthrough <em>before</em> the 3D-parallelism slides. Once you spawn ranks, trigger a real collective deadlock, and watch <code>all_reduce = reduce_scatter + all_gather</code> pass a unit test in ten lines of PyTorch, every cost diagram clicks into concrete byte counts. Strip away the framework and distributed training is three NCCL collectives (<code>all_reduce</code>, <code>all_gather</code>, <code>reduce_scatter</code>, plus <code>all_to_all</code> for MoEs) and one iron rule: every rank must invoke every collective in the same order, or the job hangs forever."
     },
     {
-      "p": "Data parallel is the cleanest demonstration. Take ordinary single-GPU training and add exactly one line: an all-reduce (<code>ReduceOp.AVG</code>) of each gradient before the optimizer step. Forward and backward are untouched; one collective keeps every replica's weights identical. AVG, not SUM — each rank's gradient came from a \\(1/N\\) shard of the batch, and averaging reconstructs the full-batch gradient."
+      "p": "Benchmark those collectives and the <strong>bandwidth wall</strong> hits immediately. On an H100 node, HBM runs at ~3.35–3.9&nbsp;TB/s, intra-node <strong>NVLink 4.0</strong> drops to ~900&nbsp;GB/s (with real 4-GPU NCCL <code>all_reduce</code> and <code>reduce_scatter</code> sustaining ~275–490&nbsp;GB/s), PCIe drops far lower (~242&nbsp;GB/s even at PCIe 7.0), and inter-node InfiniBand or Ethernet falls off a cliff. Even measuring bandwidth has a trap: you face <strong>two asynchronous layers</strong> — GPU streams (<code>torch.cuda.synchronize()</code>) and independent rank processes (<code>dist.barrier()</code>). Skip either and you time Python dispatch, not the wire."
     },
     {
-      "p": "The Lecture 7 identity stops being algebra and becomes a unit test: feed reduce-scatter's output into all-gather and you get the same tensor as a single all-reduce, on every rank. The cost model then falls straight out of the byte counts — all-reduce moves \\(2(n-1)\\) bytes per element, reduce-scatter half that. FSDP's \\(3\\times\\) #params is literally two all-gathers plus one reduce-scatter."
+      "math": "B_{\\text{eff}}^{\\text{all-reduce}} = \\frac{2(p-1)}{p}\\frac{S}{T}, \\qquad B_{\\text{eff}}^{\\text{reduce-scatter}} = \\frac{p-1}{p}\\frac{D}{T}"
     },
     {
-      "p": "But correct is not fast. The naive loop all-reduces each parameter synchronously; production DDP <strong>buckets</strong> gradients and fires each bucket from a backward hook the instant its grads are ready, so the communication of early layers overlaps the backward compute of later ones. The math is unchanged; the wall-clock is far better. Overlap is a scheduling problem, not a collective call."
+      "p": "With the primitives verified, minimal <strong>DDP</strong> adds literally one line to single-GPU training: <code>dist.all_reduce(param.grad, op=ReduceOp.AVG)</code> before <code>optimizer.step()</code> — <code>AVG</code>, not <code>SUM</code>, because each rank averages a \\(1/p\\) batch shard (using <code>SUM</code> silently multiplies your learning rate by \\(p\\)). Minimal TP shards weight width and all-gathers; minimal PP passes micro-batches with <code>send</code>/<code>recv</code>. Because each rank moves \\(\\frac{2(p-1)}{p}S \\approx 2S\\) bytes in an <code>all_reduce</code> and half that in a <code>reduce_scatter</code>, the entire cost model falls straight out of byte counts."
     },
     {
-      "callout": "FSDP is the whole lecture in one instruction: <strong>shard everything, gather just-in-time.</strong> All-gather a layer's params right before you need them, free them right after, reduce-scatter its gradients — and prefetch the next layer's gather under the current matmul. <code>FullyShardedDataParallel</code> hides all of it; building it from primitives is how you learn what that one-liner actually costs.",
+      "p": "But correct is not fast. A naive loop all-reduces each parameter synchronously after backward ends, leaving the network idle during compute and the tensor cores idle during communication. Production DDP <strong>buckets</strong> gradients (~25&nbsp;MB chunks) and fires <code>async_op=True</code> all-reduces from backward hooks the instant each bucket finishes, overlapping communication of early layers with backward matmuls of deeper ones. The math is untouched; wall-clock time plunges. Overlap is a scheduling problem, not a different collective."
+    },
+    {
+      "callout": "<strong>FSDP in code</strong> is the whole lecture in one discipline: <strong>shard everything, gather just-in-time.</strong> All-gather a layer's parameters right before its matmul, free them right after, reduce-scatter its gradients (2 all-gathers + 1 reduce-scatter = \\(3\\times\\) #params) — and prefetch the next layer's gather asynchronously under the current compute. <code>FullyShardedDataParallel</code> hides all of it; building it from NCCL primitives is how you learn what that one-liner actually costs.",
       "kind": "key"
     }
   ]

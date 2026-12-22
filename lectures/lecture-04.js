@@ -403,6 +403,11 @@ registerLecture({
         {
           "callout": "The summary: MoEs exploit that <em>not every token needs the full model</em>. Discrete routing is genuinely hard, but top-\\(k\\) heuristics plus balancing losses work in practice, and there is now overwhelming empirical evidence that MoEs are cost-effective — most top open models are sparse.",
           "kind": "key"
+        },
+        {
+          "callout": "<strong>Spring 2026 evolution:</strong> Retitled <em>Attention Alternatives and Mixtures of Experts</em>, adding a first half on sub-quadratic long-context attention — <strong>Linear Attention</strong> (\\(Q(K^\\top V)\\) parallel/recurrent duality), <strong>Mamba-2</strong> (gated decay), <strong>Gated DeltaNet</strong> (write/erase gate), and <strong>DeepSeek Sparse Attention</strong> — emphasizing <strong>MoE + linear/full-attention hybrids</strong> (e.g., Qwen 3.5 ~3:1, MiniMax M1 7:1) over pure fixed-state recurrence.",
+          "kind": "connection",
+          "title": "Spring 2026 update"
         }
       ]
     }
@@ -418,8 +423,8 @@ registerLecture({
   ],
   "references": [
     {
-      "label": "CS336 Lecture 4 — Mixture of Experts (Hashimoto)",
-      "url": "https://cs336.stanford.edu/"
+      "label": "CS336 Lecture 4 slides — Mixture of Experts (Hashimoto)",
+      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/98455ec198c9a88ec1ab2b1c4058662431b54ce3/nonexecutable/2025%20Lecture%204%20-%20MoEs.pdf"
     },
     {
       "label": "Shazeer et al. 2017 — Outrageously Large Neural Networks (sparsely-gated MoE)",

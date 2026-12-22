@@ -85,7 +85,7 @@ registerLecture({
           "kind": "key"
         },
         {
-          "p": "Why it matters — two states, uniform sampling: \\(s_1\\) with rewards \\(\\{11, 9\\}\\) and \\(s_2\\) with \\(\\{0, 2\\}\\). Raw rewards reinforce \\(s_1 \\to a_2\\) (reward 9) far more than \\(s_2 \\to a_2\\) (reward 2), even though \\(a_2\\) is the <em>worse</em> action in \\(s_1\\) and the <em>better</em> action in \\(s_2\\). Centering with \\(b(s_1)=10,\\ b(s_2)=1\\) cuts the std of the update weights from \\(\\approx 5.32\\) to \\(\\approx 1.15\\)."
+          "p": "Why it matters — two states, uniform sampling: \\(s_1\\) with rewards \\(\\{11, 9\\}\\) and \\(s_2\\) with \\(\\{0, 2\\}\\). Raw rewards reinforce \\(s_1 \\to a_2\\) (reward 9) far more than \\(s_2 \\to a_2\\) (reward 2), even though \\(a_2\\) is the <em>worse</em> action in \\(s_1\\) and the <em>better</em> action in \\(s_2\\). Centering with \\(b(s_1)=10,\\ b(s_2)=1\\) cuts the sample std of the update weights from \\(\\approx 5.32\\) to \\(\\approx 1.15\\) (note: <code>lecture_17.py</code> prints &ldquo;variance&rdquo; for these numbers, though it computes <code>torch.std</code>; actual sample variance drops from \\(28.33\\) to \\(1.33\\))."
         },
         {
           "math": "b^*(s) = \\frac{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2\\, R \\mid s \\,\\big]}{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2 \\mid s \\,\\big]} \\quad\\Longrightarrow\\quad b(s) = \\mathbb{E}[R \\mid s] = V(s)"
@@ -205,7 +205,7 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "DPO is a classifier on preference pairs. Its gradient scales by \\(\\sigma(\\hat r_l - \\hat r_w)\\) — large exactly when the implicit reward currently ranks the loser above the winner — so hard, mis-ranked pairs dominate, unlike plain SFT-on-winners. No reward model, no sampling, no RL loop: just two forward passes per pair (policy and frozen reference).",
+          "callout": "DPO is a classifier on preference pairs. Its gradient scales by \\(\\sigma(\\hat r_l - \\hat r_w)\\) — large exactly when the implicit reward currently ranks the loser above the winner — so hard, mis-ranked pairs dominate, unlike plain SFT-on-winners. No reward model, no sampling, no RL loop: just 4 sequence forward passes per pair (\\(y_w\\) and \\(y_l\\) under both policy and frozen reference), typically run as 2 concatenated/batched forward passes.",
           "kind": "insight"
         },
         {
@@ -246,7 +246,7 @@ registerLecture({
               ],
               [
                 "Compute / step",
-                "2 forward passes, no generation",
+                "4 sequence passes (or 2 batched: policy + ref), no generation",
                 "generate \\(G\\) samples + score + update"
               ],
               [
@@ -272,6 +272,11 @@ registerLecture({
         {
           "callout": "<strong>Goodhart for both.</strong> Reward over-optimization (Gao et al. 2023): pushing any proxy reward too far diverges from true quality. In PPO the proxy is the learned RM (reward hacking); in DPO it is the implicit reward (margin blow-up). KL control, early stopping, and a conservative \\(\\beta\\) are the standard guards.",
           "kind": "pitfall"
+        },
+        {
+          "callout": "<strong>Curriculum &amp; Spring 2026 note:</strong> In Spring 2025, official <code>lecture_17.py</code> focuses on policy gradients, baselines, and GRPO (while DPO was covered in Lectures 15–16 and is synthesized here for comparison). In <strong>Spring 2026</strong>, Lecture 17 shifted entirely to <strong>Multimodal Models</strong> (CLIP, SigLIP, LLaVA/AnyRes, Qwen2/3-VL MRoPE, and Chameleon discrete image tokens).",
+          "kind": "note",
+          "title": "Spring 2026 update"
         }
       ]
     }

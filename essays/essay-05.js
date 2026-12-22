@@ -1,21 +1,24 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(5, {
-  "read": 2,
+  "read": 3,
   "blocks": [
     {
-      "p": "A GPU is a blazing-fast factory bolted to a slow, enormous warehouse. The factory is the tensor cores; the warehouse is HBM — 80GB of it, with a narrow road between. An H100 runs about 1e15 bf16 FLOPs per second and reads 3.35 TB/s from memory. Divide the two: <strong>roughly 300 FLOPs for every byte you haul in</strong>, just to keep the factory busy."
+      "p": "A GPU is a blazing-fast factory bolted to a slow, enormous warehouse. The factory is the tensor cores plus tiny, ultra-fast on-chip SRAM; the warehouse is 80&nbsp;GB of HBM, linked by a narrow road. An H100 delivers <strong>~990 TFLOP/s</strong> of dense bf16 compute (half the 1,979 TFLOP/s 2:4 sparse headline) against <strong>3.35 TB/s</strong> of HBM bandwidth. Divide the two: <strong>~295 FLOPs for every byte you haul in</strong> just to keep the factory busy. TPUs obey the exact same physics, swapping GPU tensor cores for a systolic-array MXU."
     },
     {
-      "p": "That ratio is the whole game. Arithmetic intensity is FLOPs done per byte moved, and the roofline says you run at whichever is smaller — peak compute, or intensity times bandwidth. Above the ridge (~300 on an H100) you're compute-bound and the silicon earns its keep. Below it you're memory-bound: the factory idles while the road is jammed."
+      "p": "That ratio defines the <strong>roofline</strong>: attainable throughput is \\(\\min(P_{\\max},\\, B \\cdot I)\\), where \\(I\\) is arithmetic intensity (FLOPs per byte moved). Above the ~295 FLOP/byte ridge you are compute-bound and the silicon earns its keep; below it you are memory-bound and the factory idles while the road jams. Almost everything lives below the line: bf16 ReLU does 0.25 FLOP/byte (~1,000× under the ridge), and softmax or RMSNorm fare little better. Only large matmuls clear it — an \\(n \\times n\\) bf16 matmul has intensity \\(\\approx n/3\\), crossing the H100 ridge near \\(n \\gtrsim 900\\)."
     },
     {
-      "p": "Almost everything lives below the line. A ReLU does one FLOP per element and moves four bytes — intensity 0.25, a thousandfold under the ridge. Softmax, LayerNorm, every activation: same story. Only big matmuls clear it, because their intensity climbs with size, about \\(n/3\\) for an n×n. The headline TFLOPs are a number your data movement rarely lets you reach."
+      "p": "Even big matmuls hit discrete hardware cliffs. DRAM serves contiguous 128-byte bursts (demanding <strong>memory coalescing</strong> across a 32-thread warp), and GPUs schedule thread blocks onto a fixed pool of SMs (108 on A100, 132 on H100) in whole waves. That produces <strong>wave quantization</strong>: with \\(256\\times 128\\) tiles on a 108-SM A100, \\(N=1792\\) packs into 98 tiles (1 wave), while \\(N=1793\\) spills to 120 tiles (2 waves — leaving 96 SMs idle on the tail). Padding GPT-2's vocabulary from 50,257 to 50,304 (a multiple of 64) bought Karpathy a ~25% speedup for free."
     },
     {
-      "p": "So the optimizations that matter don't do less math — they move less data. Fuse a chain of ops so intermediates never leave the chip. Tile a matmul so each value pulled from HBM feeds many more multiplies. Recompute cheap activations instead of storing them. Identical FLOPs, a fraction of the trips to the warehouse."
+      "p": "So the optimizations that matter don't do less math — they move less data: low precision (bf16/FP8), operator fusion, recomputation, and tiling (reusing each HBM load \\(T\\) times in SRAM). <strong>FlashAttention</strong> unites all of them in one exact kernel: tile \\(Q, K, V\\) in SRAM, stream <strong>online softmax</strong> across blocks with a running max \\(m\\) and normalizer \\(\\ell\\) (rescaling by \\(e^{m-m'}\\)), and recompute score tiles in backward instead of saving them. The \\(N \\times N\\) score matrix never touches HBM — slashing HBM <strong>memory</strong> from \\(O(N^2)\\) to <strong>\\(O(N)\\)</strong> and cutting HBM <strong>IO</strong> from \\(O(Nd + N^2)\\) to <strong>\\(O(N^2 d^2 / M)\\)</strong>, where \\(M\\) is SRAM capacity (vastly smaller by \\(M/d\\), though still quadratic in \\(N\\), not \\(O(N)\\) traffic)."
     },
     {
-      "callout": "When a kernel is slow, don't count FLOPs — count bytes. Compute has outrun bandwidth for decades and the gap widens every GPU generation, so more of your workload slips below the line each year, not less. The job was never to do less math. It's to stop walking to the warehouse.",
+      "math": "I_{\\text{ridge}} = \\frac{P_{\\max}}{B} \\approx 295\\text{ FLOP/byte}, \\qquad \\text{FlashAttention: } O(N)\\text{ HBM mem},\\; O\\!\\left(\\frac{N^2 d^2}{M}\\right)\\text{ HBM IO}"
+    },
+    {
+      "callout": "When a kernel is slow, don't count FLOPs — count bytes. Over twenty years hardware FLOPs scaled ~60,000× while DRAM bandwidth grew only ~100×, so more of your workload slips below the roofline every GPU generation. The job was never to do less math. It is to stop walking to the warehouse.",
       "kind": "key"
     }
   ]

@@ -361,6 +361,11 @@ registerLecture({
         {
           "callout": "At 405B scale, hardware <strong>failures are routine</strong> &mdash; Llama 3's run logged frequent GPU faults. Beyond a point, fault tolerance and checkpointing are as much a part of &ldquo;parallelism&rdquo; as the collectives themselves.",
           "kind": "note"
+        },
+        {
+          "callout": "<strong>Spring 2026 evolution:</strong> Lectures 7 and 8 <strong>swapped formats</strong> — Spring 2026 Lecture 7 became the executable <code>torch.distributed</code> walkthrough (<code>lecture_07.py</code>) while Lecture 8 became the theory slides. Hardware topology also scaled up with <strong>GB200 NVL72</strong>, expanding a single NVLink domain from 8 GPUs to 72 GPUs (1.8 TB/s NVLink 5.0) and shifting the intra-node vs. inter-node cliff.",
+          "kind": "connection",
+          "title": "Spring 2026 update"
         }
       ]
     }
@@ -376,8 +381,8 @@ registerLecture({
   ],
   "references": [
     {
-      "label": "CS336 Lecture 7 — Parallelism Basics (Hashimoto)",
-      "url": "https://cs336.stanford.edu/"
+      "label": "CS336 Lecture 7 slides — Parallelism Basics (Hashimoto)",
+      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/4eff81bee0a853217209e163936b264f03572b66/nonexecutable/2025%20Lecture%207%20-%20Parallelism%20basics.pdf"
     },
     {
       "label": "Rajbhandari et al. 2020 — ZeRO",
