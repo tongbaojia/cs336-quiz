@@ -9,7 +9,7 @@ registerLecture({
     "PPO",
     "DPO"
   ],
-  "overview": "Pretraining gets you a capable next-token predictor (GPT-3); it does <em>not</em> get you a controllable assistant (InstructGPT). Lecture 15 is the alignment recipe: <strong>imitation then reinforcement</strong> — SFT to surface latent behaviors, then RLHF (Bradley-Terry reward model + KL-regularized policy optimization via PPO or its closed-form cousin DPO) to optimize for what humans actually prefer, with reward over-optimization as the ever-present failure mode.",
+  "overview": "Pretraining produces a next-token predictor (GPT-3), not a controllable assistant (InstructGPT). Lecture 15 covers the two-stage alignment pipeline — <strong>imitation</strong> (SFT to surface latent behaviors installed during pretraining) followed by <strong>optimization</strong> (RLHF: Bradley-Terry reward modeling + KL-regularized policy optimization via PPO/PPO-ptx or its closed-form reparametrization DPO) — alongside the failure modes that bound learned-reward optimization: Goodhart over-optimization and mode collapse.",
   "sections": [
     {
       "id": "base-to-instruct",
@@ -35,7 +35,7 @@ registerLecture({
           "p": "LIMA (Zhou et al. 2023) finetunes LLaMA-65B on only <strong>1,000</strong> carefully curated examples and reaches competitive instruction-following. Its <em>superficial alignment hypothesis</em>: a model's knowledge and abilities are learned almost entirely during pretraining; alignment mostly teaches which sub-distribution of formats and styles to use when interacting with users."
         },
         {
-          "callout": "If alignment is largely surfacing latent ability, then for SFT <strong>data quality dominates quantity</strong> — a few hundred to a few thousand high-signal examples can outperform hundreds of thousands of noisy ones. This reframes 'collect more data' into 'curate sharper data.'",
+          "callout": "If alignment is largely surfacing latent ability, then for SFT <strong>data quality dominates quantity</strong> — LIMA's 1,000 examples beat a 65B Alpaca reproduction trained on 52,000 in human preference tests. The claim is about style and format; coverage of the long tail (rare tasks, safety edge cases) still benefits from more data.",
           "kind": "insight"
         }
       ]
@@ -77,17 +77,17 @@ registerLecture({
           "h": "Do not finetune on knowledge the base model lacks"
         },
         {
-          "p": "Folklore made rigorous by Schulman (2023) and Gekhman et al. (2023): SFT on facts the base model does not already 'know' teaches it to emit confident, well-formatted answers it cannot actually retrieve — i.e. it trains the <em>behavior</em> of hallucination. The target should be <em>extracting</em> latent knowledge, not injecting new tail knowledge."
+          "p": "Schulman (2023, in a talk) argued that SFT on facts the base model does not already 'know' trains the <em>behavior</em> of hallucination: the model learns to emit confident, well-formatted answers it cannot retrieve. Gekhman et al. (2024) tested this on closed-book QA: examples with unknown facts are learned much more slowly than known ones, and as they are finally fitted, hallucination on other questions rises roughly linearly. SFT should aim at <em>extracting</em> latent knowledge, not injecting new tail knowledge."
         },
         {
-          "callout": "Adding factually <strong>correct</strong> data can still hurt. If the model can't retrieve the fact, the gradient only reinforces the surface form of 'answer confidently,' generalizing to fabrication on the next unknown query. This is why benchmark-correct demonstrations sometimes degrade truthfulness.",
+          "callout": "Adding factually <strong>correct</strong> data can still hurt. If the base model does not know the fact, the easiest thing to learn from the example is its form (answer confidently, cite a source), and that form carries over to the next question the model cannot answer. Correct demonstrations can therefore lower truthfulness.",
           "kind": "pitfall"
         },
         {
           "h": "Safety and style: small data, big shifts"
         },
         {
-          "p": "A few hundred safety examples (~500 Alpaca-style refusals) sharply move a model's safety profile (Bianchi et al. 2023) — the hard part is balancing this against <em>over-refusal</em>. Style is even more dominant in evaluation: human and GPT-judge preferences show very strong <strong>length effects</strong> (Dubois et al. 2023), which confound naive preference comparisons."
+          "p": "A few hundred safety examples (~500 Alpaca-style refusals) sharply move a model's safety profile (Bianchi et al. 2023) — the hard part is balancing this against <em>over-refusal</em>. Style matters a lot in evaluation: human and GPT-judge preferences both show strong <strong>length effects</strong> (Dubois et al. 2023, where humans preferred the longer output 62% of the time), which confound naive preference comparisons."
         },
         {
           "callout": "'Midtraining' (two-phase training): mix instruction data into the <em>pretraining</em> stream, then do a short dedicated SFT round. This scales instruction tuning without catastrophic forgetting and is widely used though rarely documented (publicized via MiniCPM, JetMoE).",
@@ -100,7 +100,7 @@ registerLecture({
       "title": "Why reinforce at all: imitation vs. optimization",
       "blocks": [
         {
-          "p": "SFT is pure imitation: fit \\(\\hat{p}(y\\mid x) \\approx p^{*}(y\\mid x)\\) for some reference policy \\(p^{*}\\). That requires <em>samples from</em> \\(p^{*}\\) (expensive expert demonstrations) and faithfully clones its mistakes — you can never exceed the demonstrator. RLHF instead treats the LM as a <strong>policy</strong> and maximizes a measurable reward."
+          "p": "SFT is pure imitation: fit \\(\\hat{p}(y\\mid x) \\approx p^{*}(y\\mid x)\\) for some reference policy \\(p^{*}\\). That requires <em>samples from</em> \\(p^{*}\\) (expensive expert demonstrations) and clones its mistakes: the optimum of the objective is \\(p^{*}\\) itself, so nothing in the loss rewards doing better. RLHF instead treats the LM as a <strong>policy</strong> and maximizes a measurable reward."
         },
         {
           "table": {
@@ -121,9 +121,9 @@ registerLecture({
                 "scalar / pairwise feedback (judge answers)"
               ],
               [
-                "Ceiling",
-                "the demonstrator",
-                "can exceed it (better than any single demo)"
+                "What the optimum is",
+                "the demonstrator distribution",
+                "not tied to the demos; limited by the reward's quality"
               ],
               [
                 "View of the LM",
@@ -138,13 +138,13 @@ registerLecture({
         },
         {
           "list": [
-            "<strong>Cheaper feedback.</strong> A scalar/pairwise judgment is far cheaper to elicit than a gold demonstration, and the cost curve favors it at scale.",
-            "<strong>Generation-verification gap.</strong> People recognize a good output more reliably than they can produce one (Zhang et al. 2023 on summarization) — preferences are higher-signal than demonstrations on hard tasks.",
-            "<strong>Correctness feedback.</strong> RL-style reward can penalize confident wrong answers, addressing exactly the hallucination failure SFT induces."
+            "<strong>Cheaper feedback.</strong> A pairwise judgment is cheaper to collect than a gold demonstration: the lecture's example budget for a 7B model is $25k of annotation for SFT against $4k for pairwise feedback.",
+            "<strong>Generation-verification gap.</strong> People do not always write the output they prefer. In Zhang et al. (2023), a freelance writer who had written reference summaries still preferred the LM's summaries 57% of the time. On some tasks (math proofs, for example) checking an answer is also much easier than producing it.",
+            "<strong>Correctness feedback.</strong> A reward can penalize confident wrong answers, so RL can in principle teach a model when to abstain. SFT on fixed demonstrations gives no such signal."
           ]
         },
         {
-          "callout": "The generation-verification gap is the economic engine of RLHF: when judging is easier than producing, comparisons buy you more aligned signal per dollar than demonstrations — and they let the policy surpass the people who labeled it.",
+          "callout": "The generation-verification gap is the main argument for preference data: where judging is easier than producing, comparisons give more signal per dollar than demonstrations, and a policy trained on them can produce outputs its labelers prefer to their own.",
           "kind": "insight"
         }
       ]
@@ -169,10 +169,10 @@ registerLecture({
           "p": "Now optimize the policy against \\(r_\\phi\\). But \\(r_\\phi\\) is only trustworthy near the data it was trained on; unconstrained maximization drifts off-distribution and the reward becomes meaningless. The fix is a <strong>KL penalty</strong> to the (frozen) SFT reference policy, giving the canonical KL-regularized RLHF objective:"
         },
         {
-          "math": "\\max_{\\pi_\\theta}\\;\\; \\mathbb{E}_{x\\sim\\mathcal{D},\\; y\\sim\\pi_\\theta(\\cdot\\mid x)}\\!\\left[\\,r_\\phi(x,y)\\,\\right] \\;-\\; \\beta\\,\\mathbb{D}_{\\mathrm{KL}}\\!\\left(\\pi_\\theta(\\cdot\\mid x)\\;\\|\\;\\pi_{\\mathrm{ref}}(\\cdot\\mid x)\\right)"
+          "math": "\\max_{\\pi_\\theta}\\;\\; \\mathbb{E}_{x\\sim\\mathcal{D}}\\!\\left[\\,\\mathbb{E}_{y\\sim\\pi_\\theta(\\cdot\\mid x)}\\!\\left[r_\\phi(x,y)\\right] \\;-\\; \\beta\\,\\mathbb{D}_{\\mathrm{KL}}\\!\\left(\\pi_\\theta(\\cdot\\mid x)\\;\\|\\;\\pi_{\\mathrm{ref}}(\\cdot\\mid x)\\right)\\right]"
         },
         {
-          "callout": "\\(\\beta\\) is the leash. Too small and the policy reward-hacks and mode-collapses off into nonsense the RM scores highly; too large and it never moves off the SFT policy. The KL term keeps the policy in the region where \\(r_\\phi\\) is still a faithful proxy for human preference.",
+          "callout": "\\(\\beta\\) is the global leash, and the KL direction matters: reverse KL \\(\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\) is estimated on-policy from \\(y\\sim\\pi_\\theta\\) and is mode-seeking (zero-forcing), heavily penalizing mass placed where \\(\\pi_{\\mathrm{ref}}\\approx 0\\). Too small a \\(\\beta\\) lets the policy exploit off-distribution RM errors; too large pins it to the SFT model.",
           "kind": "key"
         }
       ]
@@ -182,7 +182,7 @@ registerLecture({
       "title": "PPO: optimizing the objective on-policy",
       "blocks": [
         {
-          "p": "Maximizing \\(\\mathbb{E}_{\\pi_\\theta}[r_\\phi]\\) is on-policy RL. The lineage: vanilla policy gradients are unbiased but high-variance; TRPO linearizes within a trust region; PPO (Schulman et al. 2017) approximates the trust region cheaply by <strong>clipping the importance ratio</strong>."
+          "p": "Maximizing \\(\\mathbb{E}_{\\pi_\\theta}[r_\\phi]\\) is on-policy RL. The lineage: vanilla policy gradients are unbiased but high-variance; TRPO maximizes a linearized objective subject to a KL trust region; PPO (Schulman et al. 2017) approximates the trust region cheaply by <strong>clipping the importance ratio</strong>."
         },
         {
           "math": "\\nabla_\\theta\\,\\mathbb{E}_{z\\sim\\pi_\\theta}\\!\\left[R(z)\\right] \\;=\\; \\mathbb{E}_{z\\sim\\pi_\\theta}\\!\\left[\\,R(z)\\,\\nabla_\\theta \\log \\pi_\\theta(z)\\,\\right]"
@@ -191,10 +191,10 @@ registerLecture({
           "math": "\\mathcal{L}_{\\mathrm{PPO}}(\\theta) = \\mathbb{E}_t\\!\\left[\\min\\!\\left(\\rho_t\\,\\hat{A}_t,\\; \\mathrm{clip}\\!\\left(\\rho_t,\\,1-\\epsilon,\\,1+\\epsilon\\right)\\hat{A}_t\\right)\\right], \\quad \\rho_t = \\frac{\\pi_\\theta(a_t\\mid s_t)}{\\pi_{\\theta_{\\mathrm{old}}}(a_t\\mid s_t)}"
         },
         {
-          "p": "In the LM setting this is effectively a <em>bandit</em>: a single dense reward at the final token. In practice you add a <strong>per-token KL penalty</strong> to the reward (clipped where the new policy's log-prob falls below the reference, for stability) and estimate advantages with GAE — where \\(\\gamma=\\lambda=1\\) recovers reward-to-go minus a value baseline. InstructGPT stitches this together as SFT \\(\\rightarrow\\) RM \\(\\rightarrow\\) PPO, with the headline result that a <strong>1.3B</strong> InstructGPT was preferred to the <strong>175B</strong> GPT-3."
+          "p": "In the LM setting this is effectively a <em>contextual bandit</em>: one reward, given at the final token, for the whole response. In practice you add a <strong>per-token KL penalty</strong> to the reward (clipped where the new policy's log-prob falls below the reference, for stability) and estimate advantages with GAE — where \\(\\gamma=\\lambda=1\\) recovers reward-to-go minus a value baseline. InstructGPT stitches this together as SFT \\(\\rightarrow\\) RM \\(\\rightarrow\\) <strong>PPO-ptx</strong> (mixing in a pretraining log-likelihood term \\(\\gamma\\,\\mathbb{E}_{x\\sim\\mathcal{D}_{\\mathrm{pretrain}}}[\\log\\pi_\\theta(x)]\\) to curb the alignment tax on public NLP benchmarks), with the headline result that human raters preferred its <strong>1.3B</strong> model to the <strong>175B</strong> GPT-3."
         },
         {
-          "callout": "PPO is notoriously finicky: a separate value network (extra memory + its own tuning), plus reward/KL/clip/advantage knobs that interact. That operational pain is exactly what motivates DPO (next) and, for verifiable domains, GRPO (Lecture 16).",
+          "callout": "Keep two distinct KL roles separate: \\(\\beta\\,\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\) is a <strong>global</strong> leash to the frozen SFT model, whereas TRPO's \\(\\mathbb{D}_{\\mathrm{KL}}(\\pi_{\\theta_{\\mathrm{old}}}\\,\\|\\,\\pi_\\theta)\\) (approximated by PPO's clipped ratio \\(\\rho_t\\)) is a <strong>local</strong> step stabilizer against the rollout policy. PPO's operational pain — 4 models in memory (actor, critic, frozen ref, frozen RM) plus interacting KL/clip/GAE knobs — motivates DPO (next) and critic-free GRPO (Lecture 16).",
           "kind": "connection"
         }
       ]
@@ -213,14 +213,17 @@ registerLecture({
           "p": "Substitute this 'implied reward' into the Bradley-Terry NLL. The intractable partition function \\(Z(x)\\) cancels in the <em>difference</em> \\(r(x,y_w)-r(x,y_l)\\), leaving a purely supervised loss on preference pairs — no sampling, no RM:"
         },
         {
-          "math": "\\mathcal{L}_{\\mathrm{DPO}} = -\\,\\mathbb{E}_{(x,y_w,y_l)}\\!\\left[\\log\\sigma\\!\\left(\\beta\\log\\frac{\\pi_\\theta(y_w\\mid x)}{\\pi_{\\mathrm{ref}}(y_w\\mid x)} - \\beta\\log\\frac{\\pi_\\theta(y_l\\mid x)}{\\pi_{\\mathrm{ref}}(y_l\\mid x)}\\right)\\right]"
+          "math": "\\mathcal{L}_{\\mathrm{DPO}}(\\theta) = -\\,\\mathbb{E}_{(x,y_w,y_l)\\sim\\mathcal{D}}\\!\\left[\\log\\sigma\\!\\left(\\beta\\log\\frac{\\pi_\\theta(y_w\\mid x)}{\\pi_{\\mathrm{ref}}(y_w\\mid x)} - \\beta\\log\\frac{\\pi_\\theta(y_l\\mid x)}{\\pi_{\\mathrm{ref}}(y_l\\mid x)}\\right)\\right]"
         },
         {
-          "code": "import torch.nn.functional as F\n\n# per-sequence summed log-probs under policy and frozen reference\nlogr_w = policy_logp_w - ref_logp_w   # log [ pi_theta(y_w) / pi_ref(y_w) ]\nlogr_l = policy_logp_l - ref_logp_l   # log [ pi_theta(y_l) / pi_ref(y_l) ]\nmargin = beta * (logr_w - logr_l)     # implied-reward margin\nloss   = -F.logsigmoid(margin).mean() # + gradient on chosen, - on rejected",
+          "math": "\\nabla_\\theta\\mathcal{L}_{\\mathrm{DPO}}(\\theta) = -\\,\\beta\\,\\mathbb{E}_{(x,y_w,y_l)\\sim\\mathcal{D}}\\!\\left[\\sigma\\!\\left(\\hat r_\\theta(x,y_l)-\\hat r_\\theta(x,y_w)\\right)\\!\\left(\\nabla_\\theta\\log\\pi_\\theta(y_w\\mid x)-\\nabla_\\theta\\log\\pi_\\theta(y_l\\mid x)\\right)\\right], \\quad \\hat r_\\theta(x,y)=\\beta\\log\\frac{\\pi_\\theta(y\\mid x)}{\\pi_{\\mathrm{ref}}(y\\mid x)}"
+        },
+        {
+          "code": "import torch.nn.functional as F\n\n# per-sequence summed log-probs (COMPLETION tokens only; prompt & padding masked;\n# ref_logp_* computed under frozen pi_ref with torch.no_grad())\nlogr_w = policy_logp_w - ref_logp_w   # log [ pi_theta(y_w|x) / pi_ref(y_w|x) ]\nlogr_l = policy_logp_l - ref_logp_l   # log [ pi_theta(y_l|x) / pi_ref(y_l|x) ]\nmargin = beta * (logr_w - logr_l)     # implicit-reward margin (r_hat_w - r_hat_l)\nloss   = -F.logsigmoid(margin).mean() # init (pi == ref): -logsigmoid(0) == ln 2 ≈ 0.693",
           "lang": "python"
         },
         {
-          "callout": "DPO is just MLE on the pairwise rewards under the nonparametric reparametrization — 'positive gradient on the chosen, negative on the rejected,' each scaled by how badly the implied reward currently ranks the pair. Most top open-source 'RLHF' models are actually DPO'd; yet a well-tuned PPO can still edge it out, and RL empirics are highly setup-contingent.",
+          "callout": "DPO is just MLE on the pairwise rewards under the nonparametric reparametrization — 'positive gradient on the chosen, negative on the rejected,' both scaled by how badly the implied reward currently ranks the pair. The lecture notes that most top open-source 'RLHF' models were trained with DPO. Comparisons with PPO go both ways depending on the setup, so treat any single result with caution.",
           "kind": "insight"
         }
       ]
@@ -233,34 +236,34 @@ registerLecture({
           "p": "RLHF optimizes a <em>proxy</em>, and proxies obey Goodhart's law: once a measure becomes a target, it stops being a good measure. The reward model is a learned, imperfect stand-in for human preference, so pushing it hard eventually decouples reward from true quality."
         },
         {
-          "callout": "<strong>Reward hacking / over-optimization.</strong> As you optimize \\(r_\\phi\\), gold human quality rises then <em>falls</em> — the policy finds inputs the RM over-scores. Gao et al. (2023) fit scaling laws for this: the gap grows with optimization (measured in KL) and shrinks with RM size/data. It holds for human and noisy-LM preferences, but not for a noiseless oracle — confirming the culprit is RM <em>error</em>.",
+          "callout": "<strong>Reward hacking / over-optimization.</strong> As you optimize \\(r_\\phi\\), true quality rises, then <em>falls</em>: the policy finds outputs the RM over-scores. Gao et al. (2023) fit scaling laws for this in a synthetic setup where a large 'gold' reward model generates noiseless labels: proxy and gold still diverge as KL grows (due to finite proxy RM capacity and data), the gap shrinks with RM size and data, and a KL penalty behaves like early stopping rather than improving the gold-vs-KL frontier. AlpacaFarm (Dubois et al. 2023) saw the same rise and fall with human labels and with noisy simulated labels, but not with noiseless single-prompt GPT-4 labels — showing label noise is an additional major driver.",
           "kind": "pitfall"
         },
         {
-          "p": "A second failure is <strong>mode collapse</strong>: RLHF stops being a probabilistic model of text. It sharpens onto a few high-reward modes, loses output diversity and entropy, and is no longer calibrated by default — a real cost for sampling-based use and for downstream RL."
+          "p": "A second failure is <strong>mode collapse</strong>: after RLHF the LM is a policy, not a probabilistic model of text. It can put its mass on a few high-reward outputs, so it loses diversity and entropy and is no longer calibrated by default. That hurts sampling-based use and exploration in later RL."
         },
         {
           "list": [
             "Keep the KL budget tight and <strong>early-stop</strong> on a held-out true metric, not on proxy reward.",
             "<strong>Ensemble</strong> reward models or add uncertainty penalties to resist exploiting any single RM's errors.",
-            "Retain some SFT / pretraining loss to preserve coverage and calibration."
+            "Mix in some pretraining loss (InstructGPT's PPO-ptx) to limit regressions on other tasks."
           ]
         },
         {
-          "callout": "Over-optimization is fundamentally about a <em>learned, hackable</em> reward. Replace it with a <em>verifiable</em> reward — does the math check out, do the unit tests pass — and you can crank RL far harder without the proxy collapsing. That is RLVR, the subject of Lecture 16.",
+          "callout": "Over-optimization here comes from error in a <em>learned</em> reward. With a <em>verifiable</em> reward (does the final answer match, do the unit tests pass) you can push RL much further before the reward and the goal come apart, though a checker can still be exploited. That is RLVR, the subject of Lecture 16.",
           "kind": "note"
         }
       ]
     }
   ],
   "takeaways": [
-    "Alignment = imitation then reinforcement: SFT surfaces latent abilities (LIMA: ~1k good examples suffice), RLHF optimizes for human preference.",
-    "SFT is MLE on (prompt, response) pairs; finetuning on knowledge the base model lacks teaches hallucination, so extract rather than inject.",
-    "RL beats pure imitation because judging is cheaper and higher-signal than demonstrating (generation-verification gap), and the policy can exceed its demonstrators.",
-    "RLHF core: Bradley-Terry reward model \\(P(y_w\\succ y_l)=\\sigma(r_w-r_l)\\), then maximize \\(\\mathbb{E}_\\pi[r_\\phi]-\\beta\\,\\mathrm{KL}(\\pi\\,\\|\\,\\pi_{\\mathrm{ref}})\\).",
-    "PPO clips the policy ratio for a cheap trust region; InstructGPT's 1.3B beat 175B GPT-3 on preference — alignment buys more than scale here.",
-    "DPO reparametrizes reward as \\(\\beta\\log(\\pi_\\theta/\\pi_{\\mathrm{ref}})\\) so \\(Z(x)\\) cancels — RLHF as a supervised pairwise loss, no RM or rollouts.",
-    "Over-optimizing a learned reward is Goodhart: gold quality eventually drops and the model mode-collapses; the KL leash, early stopping, and RM ensembles are the guards."
+    "Alignment = imitation then optimization: SFT masks loss to response tokens to surface latent pretraining behaviors (LIMA: 1,000 curated examples beat 52k Alpaca on 65B); RLHF optimizes policy reward.",
+    "SFT's nonparametric optimum is the demonstrator distribution \\(p^*(y\\mid x)\\); finetuning on facts the base model lacks induces hallucination (Gekhman et al. 2024), so SFT should extract rather than inject tail knowledge.",
+    "RLHF surpasses demonstrations because pairwise judgments cost less ($4k vs $25k in the 7B budget), verification can beat generation (Zhang et al. 2023), and the optimum is set by reward rather than demos.",
+    "RLHF pipeline: fit a Bradley-Terry RM \\(P(y_w\\succ y_l\\mid x)=\\sigma(r_\\phi(x,y_w)-r_\\phi(x,y_l))\\), then maximize \\(\\mathbb{E}_{x}\\big[\\mathbb{E}_{\\pi_\\theta}[r_\\phi]-\\beta\\,\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\big]\\).",
+    "PPO clips the importance ratio \\(\\rho_t\\) as a local trust region around \\(\\pi_{\\theta_{\\mathrm{old}}}\\); InstructGPT (PPO-ptx) had human raters prefer its 1.3B model to 175B GPT-3.",
+    "DPO inverts the nonparametric optimum to \\(r=\\beta\\log(\\pi^*/\\pi_{\\mathrm{ref}})+\\beta\\log Z(x)\\), cancelling \\(Z(x)\\) in Bradley-Terry; its gradient weights \\(\\nabla\\log\\pi_\\theta(y_w)-\\nabla\\log\\pi_\\theta(y_l)\\) by \\(\\sigma(\\hat r_l-\\hat r_w)\\) (init loss \\(\\ln 2\\approx 0.693\\)).",
+    "Learned-reward RLHF hits Goodhart over-optimization (driven by finite RM capacity/data in Gao et al. and label noise in AlpacaFarm) and mode collapse (lost entropy and calibration); guards are KL leashing/early stopping, RM ensembles, and PPO-ptx."
   ],
   "references": [
     {
@@ -290,216 +293,232 @@ registerLecture({
     {
       "label": "Gao et al. 2023 — Scaling laws for reward model overoptimization",
       "url": "https://arxiv.org/abs/2210.10760"
+    },
+    {
+      "label": "Dubois et al. 2023 — AlpacaFarm (length effects, over-optimization with noisy labels)",
+      "url": "https://arxiv.org/abs/2305.14387"
+    },
+    {
+      "label": "Gekhman et al. 2024 — Does fine-tuning LLMs on new knowledge encourage hallucinations?",
+      "url": "https://arxiv.org/abs/2405.05904"
+    },
+    {
+      "label": "Zhang et al. 2023 — Benchmarking LLMs for news summarization",
+      "url": "https://arxiv.org/abs/2301.13848"
+    },
+    {
+      "label": "Bianchi et al. 2023 — Safety-tuned LLaMAs",
+      "url": "https://arxiv.org/abs/2309.07875"
     }
   ],
   "quiz": [
     {
       "id": 1,
       "section": "SFT",
-      "q": "The SFT objective on a (prompt \\(x\\), response \\(y\\)) pair is:",
+      "q": "SFT maximizes \\(\\log p(y\\mid x)\\). For a pair with 40 prompt tokens and 60 response tokens, which tokens contribute loss terms?",
       "options": [
-        "Maximize \\(\\log p(y\\mid x)\\), with loss masked to the response tokens",
-        "Maximize \\(p(x\\mid y)\\) over the prompt tokens",
-        "Minimize KL to a reward model",
-        "Maximize a Bradley-Terry preference likelihood"
+        "The 40 prompt tokens, each predicted from the response and earlier prompt",
+        "The final response token, predicted from the prompt and rest of the response",
+        "The 60 response tokens, each predicted from the prompt and earlier response",
+        "All 100 tokens, each predicted from whatever precedes it in the sequence"
       ],
-      "answer": 0,
-      "explain": "SFT is MLE of the response given the prompt; the prompt is conditioning and is masked out of the loss."
+      "answer": 2,
+      "explain": "\\(\\log p(y\\mid x)=\\sum_t \\log p(y_t\\mid x,y_{\\lt t})\\), so there is one term per response token and the prompt is conditioning only. Scoring all 100 tokens would maximize \\(\\log p(x,y)\\) instead."
     },
     {
       "id": 2,
       "section": "SFT",
-      "q": "The 'superficial alignment hypothesis' (LIMA) claims:",
+      "q": "Which result would support LIMA's 'superficial alignment hypothesis'?",
       "options": [
-        "Alignment must inject large amounts of new factual knowledge",
-        "Abilities are learned in pretraining; alignment mainly selects format/style, so few high-quality examples suffice",
-        "Only RLHF, never SFT, can align a model",
-        "Preference data must exceed 1M pairs to work"
+        "1,000 curated examples beat 52,000 noisier ones on instruction following",
+        "52,000 curated examples are needed before a model follows instructions",
+        "52,000 noisier examples beat 1,000 curated ones on instruction following",
+        "1,000 curated examples teach a model many facts missing from pretraining"
       ],
-      "answer": 1,
-      "explain": "LIMA reached strong instruction-following with ~1,000 curated examples; alignment surfaces latent ability, so quality beats quantity."
+      "answer": 0,
+      "explain": "The hypothesis says that knowledge and ability come from pretraining and alignment mostly teaches format and style, so a small curated set should go far. LIMA's 1,000 examples beat a 65B Alpaca reproduction trained on 52,000. Teaching new facts is the opposite of the claim."
     },
     {
       "id": 3,
       "section": "SFT data",
-      "q": "Why can finetuning on facts the base model does NOT know hurt?",
+      "q": "A base model knows nothing about an obscure paper. Your SFT set contains a correct answer that cites it. What is the main risk?",
       "options": [
-        "It increases tokenizer vocab",
-        "It always causes catastrophic forgetting of grammar",
-        "It trains the behavior of confidently answering when retrieval fails, generalizing to hallucination",
-        "It violates the Bradley-Terry assumption"
+        "The model learns the paper quickly and then cites it for unrelated questions",
+        "The model learns to refuse questions about papers that it does in fact know",
+        "The model learns the new citation but forgets how to answer general queries",
+        "The model learns to give confident citations even when it has none to recall"
       ],
-      "answer": 2,
-      "explain": "If the model can't retrieve the fact, the gradient only reinforces 'answer confidently,' which generalizes to fabrication (Schulman/Gekhman)."
+      "answer": 3,
+      "explain": "The form (answer confidently, add a citation) is easier to learn than the unknown fact, and it transfers to other questions the model cannot answer. Gekhman et al. found that unknown facts are learned slowly, not quickly, and that hallucination rises as they are fitted."
     },
     {
       "id": 4,
       "section": "SFT data",
-      "q": "A robust empirical finding about preference-based evaluation of SFT/RLHF models is:",
+      "q": "Two SFT models tie on MMLU, but one wins 60% of GPT-judge comparisons with answers twice as long. What is the best next step?",
       "options": [
-        "Length has no effect on judgments",
-        "Only factual accuracy drives preferences",
-        "Bullet formatting is always penalized",
-        "Strong length effects in both human and LM-judge preferences confound comparisons"
+        "Repeat the comparison with human raters, since length bias is a model artifact",
+        "Repeat the comparison with length controlled, since judges favor long answers",
+        "Drop MMLU from the evaluation, since it misses the quality that judges detect",
+        "Call the winner more capable, since judge preferences track factual accuracy"
       ],
-      "answer": 3,
-      "explain": "Dubois et al. 2023 show large length biases in human and GPT-judge preferences — a major confounder."
+      "answer": 1,
+      "explain": "Length is an obvious confounder: AlpacaFarm found that humans prefer the longer output 62% of the time and simulated GPT annotators 64%. Switching to human raters would therefore keep the bias."
     },
     {
       "id": 5,
       "section": "Why RL",
-      "q": "The clearest reason RLHF can surpass pure SFT is:",
+      "q": "Labelers write mediocre answers but can tell which of two answers is better. Why can RLHF end up above their writing, while the SFT objective gives no push beyond it?",
       "options": [
-        "Imitation is capped at the demonstrator; optimization against feedback can exceed it",
-        "RL uses a larger learning rate",
-        "SFT cannot use a GPU efficiently",
-        "RLHF needs no human labels"
+        "SFT has no KL penalty; RLHF's KL penalty pushes the policy away from the reference",
+        "SFT's optimum is the labelers' own distribution; RLHF's optimum is set by a reward",
+        "SFT learns from one labeler at a time; RLHF averages all labelers into one reference",
+        "SFT weights every token equally; RLHF gives extra weight to tokens the labelers wrote"
       ],
-      "answer": 0,
-      "explain": "SFT clones the reference policy (and its mistakes); RLHF maximizes a reward and can beat any single demonstrator."
+      "answer": 1,
+      "explain": "Cross-entropy is minimized by reproducing the demonstrators, mistakes included. RLHF maximizes a score learned from comparisons, so it can favor answers nobody wrote. The KL penalty does the reverse of pushing the policy away: it holds the policy near the reference."
     },
     {
       "id": 6,
       "section": "Why RL",
-      "q": "The 'generation-verification gap' refers to:",
+      "q": "Which observation is direct evidence of a generation-verification gap in people?",
       "options": [
-        "Generators run slower than verifiers on GPUs",
-        "People judge a good output more reliably than they can produce one, making comparisons higher-signal",
-        "The KL gap between policy and reference",
-        "The gap between train and test perplexity"
+        "A rater prefers the longer of two summaries whatever its content is",
+        "A reward model ranks its training pairs well but fails on unseen pairs",
+        "A policy takes longer to write a summary than a model takes to score it",
+        "A writer prefers the model's summary to the one they wrote themselves"
       ],
-      "answer": 1,
-      "explain": "Judging is easier and higher-signal than demonstrating on hard tasks — the economic basis for preference data."
+      "answer": 3,
+      "explain": "The gap means that people do not always write what they would prefer when judging. Zhang et al. (2023) saw this for news summarization. Preferring longer text is a judging bias, not a difference between writing and judging."
     },
     {
       "id": 7,
       "section": "Reward model",
-      "q": "Under Bradley-Terry, \\(P(y_w\\succ y_l\\mid x)\\) equals:",
+      "q": "A reward model scores \\(r(x,y_w)=2\\) and \\(r(x,y_l)=1\\). What is \\(P(y_w\\succ y_l\\mid x)\\) under Bradley-Terry?",
       "options": [
-        "\\(r(x,y_w)-r(x,y_l)\\)",
-        "\\(\\mathrm{softmax}\\) over the vocabulary",
-        "\\(\\sigma(r(x,y_w)-r(x,y_l))\\)",
-        "\\(\\exp(r(x,y_w))\\)"
+        "About 0.73",
+        "About 0.88",
+        "About 0.27",
+        "About 0.67"
       ],
-      "answer": 2,
-      "explain": "Bradley-Terry models choice as a sigmoid of the reward difference; its MLE is a logistic loss on pairs."
+      "answer": 0,
+      "explain": "\\(\\sigma(2-1)=1/(1+e^{-1})\\approx 0.73\\). Using the score ratio \\(2/(2+1)\\) gives 0.67, \\(\\sigma(2)\\) alone gives 0.88, and reversing the difference gives 0.27."
     },
     {
       "id": 8,
       "section": "Reward model",
-      "q": "In the KL-regularized RLHF objective, the role of the \\(\\beta\\,\\mathrm{KL}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\) term is to:",
+      "q": "You raise \\(\\beta\\) sharply in \\(\\mathbb{E}[r]-\\beta\\,\\mathrm{KL}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\). What should you expect?",
       "options": [
-        "Increase reward magnitude",
-        "Replace the value network",
-        "Anneal the learning rate",
-        "Keep the policy near the reference so the reward model stays a valid proxy"
+        "The reward model is pulled toward the reference and its scores shrink",
+        "The policy moves further from the SFT model and gains more proxy reward",
+        "The policy stays closer to the SFT model and gains less proxy reward",
+        "The policy loses entropy faster and settles on a few high-scoring outputs"
       ],
-      "answer": 3,
-      "explain": "The RM is only trustworthy on-distribution; the KL leash prevents drift into regions where \\(r_\\phi\\) is meaningless."
+      "answer": 2,
+      "explain": "A larger \\(\\beta\\) makes leaving \\(\\pi_{\\mathrm{ref}}\\) more expensive, so the policy gives up some proxy reward to stay near it. The penalty acts on the policy; the reward model is frozen."
     },
     {
       "id": 9,
       "section": "PPO",
-      "q": "PPO's clipped objective primarily provides:",
+      "q": "A token has \\(\\hat{A}=+1\\), \\(\\epsilon=0.2\\), and its ratio \\(\\rho\\) has already reached 1.5. What does PPO's clipped term give?",
       "options": [
-        "A cheap approximate trust region by clipping the importance ratio \\(\\rho_t\\) to \\([1-\\epsilon,1+\\epsilon]\\)",
-        "An exact second-order trust region",
-        "A reward model",
-        "Token-level supervised labels"
+        "1.5, with a gradient raising \\(\\rho\\)",
+        "1.2, with a gradient lowering \\(\\rho\\)",
+        "1.5, with zero gradient",
+        "1.2, with zero gradient"
       ],
-      "answer": 0,
-      "explain": "PPO approximates TRPO's trust region by clipping the policy ratio, bounding each update's size cheaply."
+      "answer": 3,
+      "explain": "\\(\\min(1.5,\\,1.2)=1.2\\). The clipped branch is constant in \\(\\theta\\), so this term stops pushing \\(\\rho\\) up but does not pull it back."
     },
     {
       "id": 10,
       "section": "PPO",
-      "q": "Vanilla policy gradients are usually replaced by TRPO/PPO because they:",
+      "q": "What problem with the vanilla policy gradient do TRPO and PPO mainly address?",
       "options": [
-        "Are biased",
-        "Have very high variance and unstable step sizes",
-        "Require a reward model",
-        "Cannot use minibatches"
+        "Large or repeated updates can carry the policy too far from its samples",
+        "Rewards that depend on sampled tokens cannot be differentiated",
+        "Rewards given only at the final token leave earlier tokens untrained",
+        "Actions sampled from the policy make its gradient estimate biased"
       ],
-      "answer": 1,
-      "explain": "The score-function estimator is unbiased but high-variance; trust regions / clipping stabilize the updates."
+      "answer": 0,
+      "explain": "The gradient estimate is only valid near the policy that produced the samples, so TRPO adds a KL trust region and PPO a clipped ratio. Vanilla policy gradient is unbiased and never differentiates the reward, so those two are not problems it has."
     },
     {
       "id": 11,
       "section": "InstructGPT",
-      "q": "A headline InstructGPT result was:",
+      "q": "Which finding did the InstructGPT paper report?",
       "options": [
-        "175B GPT-3 always beat the aligned model",
-        "RLHF reduced accuracy on every benchmark",
-        "A 1.3B InstructGPT was preferred over 175B GPT-3 on human evaluations",
-        "PPO was unnecessary; SFT matched it exactly"
+        "Its 1.3B model matched the 175B GPT-3 by using SFT alone",
+        "Human raters preferred the 175B GPT-3 to its 1.3B model",
+        "Human raters preferred its 1.3B model to the 175B GPT-3",
+        "Its 1.3B model beat the 175B GPT-3 on every NLP benchmark"
       ],
       "answer": 2,
-      "explain": "Alignment let a 1.3B model be preferred to 175B GPT-3 — preference gains beyond raw scale."
+      "explain": "Raters preferred the 1.3B PPO-ptx model to a GPT-3 over 100 times larger. The claim is about human preference, not benchmarks: RLHF lowered some benchmark scores, which is why the pretraining-loss mix (ptx) was added."
     },
     {
       "id": 12,
       "section": "DPO",
-      "q": "What does DPO eliminate relative to PPO-based RLHF?",
+      "q": "You replace the PPO stage of an RLHF pipeline with DPO. Which parts can you delete?",
       "options": [
-        "The reference policy",
-        "The preference data",
-        "The KL regularization entirely",
-        "The explicit reward model and the on-policy rollouts"
+        "The reference model, the critic and the sampling loop",
+        "The reward model, the critic and the sampling loop",
+        "The reward model, the critic and the reference model",
+        "The preference pairs, the critic and the reward model"
       ],
-      "answer": 3,
-      "explain": "DPO reparametrizes reward via the policy, turning RLHF into a supervised pairwise loss — no RM, no rollouts (KL is implicit via \\(\\beta\\) and \\(\\pi_{\\mathrm{ref}}\\))."
+      "answer": 1,
+      "explain": "DPO expresses the reward through \\(\\pi_\\theta/\\pi_{\\mathrm{ref}}\\) and trains on a fixed set of pairs. It therefore still needs the frozen reference and the preference data, but no reward model, critic or rollouts."
     },
     {
       "id": 13,
       "section": "DPO",
-      "q": "In DPO the intractable partition function \\(Z(x)\\) is handled by:",
+      "q": "Why does DPO never need to compute the partition function \\(Z(x)\\)?",
       "options": [
-        "Cancelling in the reward difference \\(r(x,y_w)-r(x,y_l)\\)",
-        "Estimating it with importance sampling",
-        "Setting it to 1",
-        "Learning it with a small MLP"
+        "It does not depend on the prompt, so it is a constant with no gradient",
+        "It equals the reference likelihood, so one forward pass already gives it",
+        "It is close to 1 for the small values of \\(\\beta\\) used, so it can be dropped",
+        "It is the same for both responses, so it cancels in the reward difference"
       ],
-      "answer": 0,
-      "explain": "The implied reward is \\(\\beta\\log(\\pi/\\pi_{\\mathrm{ref}})+\\beta\\log Z\\); the \\(\\log Z\\) term is identical for \\(y_w,y_l\\) and cancels in the pairwise difference."
+      "answer": 3,
+      "explain": "The implied reward is \\(\\beta\\log(\\pi/\\pi_{\\mathrm{ref}})+\\beta\\log Z(x)\\), and Bradley-Terry uses only \\(r(x,y_w)-r(x,y_l)\\). \\(Z(x)\\) does depend on the prompt; what matters is that it does not depend on the response."
     },
     {
       "id": 14,
       "section": "DPO",
-      "q": "The DPO gradient is best summarized as:",
+      "q": "DPO's implied rewards are 3 (chosen) and 0 (rejected) for pair 1, and 0 (chosen) and 3 (rejected) for pair 2. How do their gradient weights compare?",
       "options": [
-        "Uniformly upweight all sampled tokens",
-        "Positive gradient on the chosen, negative on the rejected, scaled by the implied reward model's error",
-        "Pure entropy maximization",
-        "Gradient ascent on the value function"
+        "Pair 2's weight is about 20 times pair 1's",
+        "The two weights are equal, as both gaps are 3",
+        "Pair 1's weight is about 20 times pair 2's",
+        "Pair 2's weight is about 3 times pair 1's"
       ],
-      "answer": 1,
-      "explain": "DPO increases the chosen response's relative log-prob and decreases the rejected's, weighted by how wrongly the implied reward ranks the pair."
+      "answer": 0,
+      "explain": "The weight is \\(\\sigma(\\hat r_l-\\hat r_w)\\): \\(\\sigma(-3)\\approx 0.047\\) for pair 1 and \\(\\sigma(3)\\approx 0.953\\) for pair 2, a ratio of about 20. The mis-ranked pair dominates; the sign of the gap matters, not just its size."
     },
     {
       "id": 15,
       "section": "Pitfalls",
-      "q": "Reward over-optimization (Gao et al. 2023) is characterized by:",
+      "q": "Gao et al. train a proxy reward model on labels from a 'gold' one, then optimize the policy against the proxy. What happens as KL from the initial policy grows?",
       "options": [
-        "Monotonically rising gold quality with more optimization",
-        "No dependence on KL distance",
-        "Gold quality rising then falling as proxy reward keeps increasing, worsening with smaller RMs",
-        "Occurring only with a noiseless oracle reward"
+        "Gold score keeps rising while proxy score peaks and then falls",
+        "Proxy score keeps rising while gold score peaks and then falls",
+        "Proxy and gold scores rise together and then level off together",
+        "Proxy and gold scores fall together as the KL penalty takes over"
       ],
-      "answer": 2,
-      "explain": "Optimizing a learned RM eventually decouples proxy from gold (Goodhart); the gap grows with KL and shrinks with RM size — and vanishes for a noiseless oracle, fingering RM error."
+      "answer": 1,
+      "explain": "The policy increasingly finds outputs that the proxy over-scores, so the two come apart (Goodhart's law). The gap grows with KL and shrinks with more reward-model data and parameters."
     },
     {
       "id": 16,
       "section": "Pitfalls",
-      "q": "Mode collapse from RLHF refers to:",
+      "q": "After RLHF, 100 samples for the same open-ended prompt come back nearly identical. Which explanation fits best?",
       "options": [
-        "The model losing its tokenizer",
-        "The reward model overfitting the validation set",
-        "The KL term going to zero",
-        "The policy sharpening onto a few high-reward modes, losing diversity and calibration"
+        "The reward model saw pairs, so it can score just two answers per prompt",
+        "The SFT loss masked the prompts, so the policy learned to ignore them",
+        "The objective favors high-reward outputs and does not ask for diversity",
+        "The KL penalty was set too high, so the policy copied the reference model"
       ],
-      "answer": 3,
-      "explain": "RLHF stops being a probabilistic model of text: it concentrates on high-reward modes, shedding entropy and calibration."
+      "answer": 2,
+      "explain": "Maximizing reward concentrates probability on a few high-scoring outputs, which costs entropy and calibration. A high KL penalty would have the opposite effect, because it keeps the policy near the more diverse reference."
     }
   ]
 });

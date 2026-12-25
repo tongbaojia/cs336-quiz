@@ -9,7 +9,7 @@ registerLecture({
     "MFU",
     "memory"
   ],
-  "overview": "Lecture 2 builds every primitive needed to train a model — tensors, dtypes, FLOPs, gradients, optimizers — through one lens: <strong>resource accounting</strong>. Two budgets govern everything downstream: <em>memory</em> (bytes) and <em>compute</em> (FLOPs). The back-of-envelope rules you derive here — <code>memory = numel × bytes/element</code> and the <strong>6ND</strong> training law — recur for the rest of the course.",
+  "overview": "Lecture 2 builds the core PyTorch training primitives — tensors, dtypes, storage views, FLOPs, autograd, and optimizers — through one discipline: <strong>resource accounting</strong>. Two hard budgets govern every downstream choice: <em>memory</em> (bytes = <code>numel × bytes/element</code>) and <em>compute</em> (the <strong>6ND</strong> training law, MFU, and roofline arithmetic intensity).",
   "sections": [
     {
       "id": "dtypes",
@@ -45,8 +45,8 @@ registerLecture({
                 "float16",
                 "5 / 10",
                 "2",
-                "~6e-5 … 65504",
-                "precise but tiny range → underflow"
+                "~6e-5 … 65504 (subnorm ~6e-8)",
+                "precise but narrow range → underflow"
               ],
               [
                 "bfloat16",
@@ -73,7 +73,7 @@ registerLecture({
           }
         },
         {
-          "callout": "bf16 keeps fp32's <strong>8 exponent bits</strong> (identical dynamic range) and sacrifices mantissa (7 vs fp32's 23). fp16 keeps more mantissa (10) but only 5 exponent bits, so its range is tiny. For training, range matters far more than the last few bits of precision — which is exactly why bf16 displaced fp16 as the default (Llama, Qwen, every modern run).",
+          "callout": "bf16 keeps fp32's <strong>8 exponent bits</strong> (identical dynamic range) and sacrifices mantissa (7 vs fp32's 23). fp16 keeps more mantissa (10) but only 5 exponent bits, so its range is much narrower. For training, range matters more than the last few bits of precision, which is why bf16 displaced fp16 as the default for most large runs.",
           "kind": "insight"
         },
         {
@@ -81,11 +81,11 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "fp16's smallest subnormal is ≈6e-8, so a value like 1e-8 silently flushes to 0 → dead gradients and training instability. The classic 2017 mixed-precision recipe fought this with loss scaling; bf16's fp32-like range removes most of that need. The catch: bf16's coarse mantissa means you still keep an fp32 master copy for the optimizer.",
+          "callout": "fp16's smallest subnormal is ≈6e-8, so a value like 1e-8 silently rounds to 0. Small gradients vanish and training can become unstable. The classic 2017 mixed-precision recipe fought this with loss scaling; bf16's fp32-like range removes most of that need. The catch: bf16's coarse mantissa means you still keep an fp32 master copy for the optimizer.",
           "kind": "pitfall"
         },
         {
-          "p": "<strong>fp8</strong> (standardized 2022) packs into 1 byte in two flavors: E4M3 (range \\([-448, 448]\\)) and E5M2 (range \\([-57344, 57344]\\)). H100-class hardware runs fp8 matmuls natively; DeepSeek-V3 trained most GEMMs in fp8. Lower precision means less memory and faster compute, bought with more instability risk — handled by mixed precision."
+          "p": "<strong>fp8</strong> (Micikevicius et al. 2022) packs into 1 byte in two flavors: E4M3 (range \\([-448, 448]\\), weights/activations) and E5M2 (range \\([-57344, 57344]\\), gradients). H100-class hardware runs fp8 matmuls natively; DeepSeek-V3 trained most GEMMs in fp8. Spring 2026 also notes <strong>nvfp4</strong> (4-bit E2M1 values \\(\\{0, \\pm 0.5, \\pm 1, \\pm 1.5, \\pm 2, \\pm 3, \\pm 4, \\pm 6\\}\\) with per-block scale factors, used in Nemotron 3 Super). Lower precision cuts memory and accelerates matmuls at the cost of numerical stability — managed via mixed precision."
         }
       ]
     },
@@ -94,7 +94,7 @@ registerLecture({
       "title": "What a tensor is, and what it costs",
       "blocks": [
         {
-          "p": "Memory accounting is mechanical: a tensor's footprint is its element count times its dtype size. Nothing else — shape, name, autograd graph — moves the needle for the big buffers."
+          "p": "Memory accounting is mechanical: a tensor's footprint is its element count times its dtype size. The autograd graph adds to the total only through the activation tensors it keeps alive for the backward pass, and those are counted the same way."
         },
         {
           "math": "\\text{bytes} = \\text{numel} \\times \\text{(bytes/element)}"
@@ -143,7 +143,7 @@ registerLecture({
           "kind": "key"
         },
         {
-          "callout": "That first-order story is exactly why \\(6ND\\) omits attention's \\(QK^\\top\\) and (softmax)\\(\\cdot V\\) — those scale with sequence length <em>squared</em>, not with params. Fine for modest context, an undercount for long context (the regime FlashAttention targets).",
+          "callout": "That first-order story is exactly why \\(6ND\\) omits attention's \\(QK^\\top\\) and (softmax)\\(\\cdot V\\) — those scale with sequence length <em>squared</em>, not with params. Fine for modest context, an undercount for long context. (FlashAttention does not remove these FLOPs; it cuts the memory traffic they cause.)",
           "kind": "connection"
         }
       ]
@@ -196,7 +196,7 @@ registerLecture({
           "kind": "insight"
         },
         {
-          "callout": "\\(6ND\\) counts parameter matmuls only. It ignores attention's seq² term, embeddings, and norms, and it assumes no recomputation. Full activation checkpointing recomputes the forward inside backward, adding ~\\(2ND\\) and pushing the effective cost toward \\(8ND\\). Treat \\(6ND\\) as a clean lower bound, not a billing statement.",
+          "callout": "\\(6ND\\) counts parameter matmuls only. It omits attention's quadratic \\(QK^\\top\\) and softmax\\(\\cdot V\\) terms, norms, and activation recomputation (full activation checkpointing adds ~\\(2ND\\), pushing training toward \\(8ND\\)), while also not strictly being a lower bound because \\(N\\) includes input embeddings (lookups, not matmuls). Treat \\(6ND\\) as a first-order estimate that typically undercounts long-context Transformers.",
           "kind": "pitfall"
         }
       ]
@@ -221,23 +221,23 @@ registerLecture({
                 "A100 (SXM)",
                 "19.5 TFLOP/s",
                 "312 TFLOP/s",
-                "312 (dense)"
+                "312 dense / 624 sparse"
               ],
               [
                 "H100 (SXM)",
-                "67.5 TFLOP/s",
+                "67 TFLOP/s",
                 "989.5 TFLOP/s",
-                "1979 (2:4 sparse)"
+                "989.5 dense / 1979 sparse"
               ]
             ]
           }
         },
         {
-          "callout": "Vendor headlines often quote the <strong>sparse</strong> (2:4) number: H100's famous 1979 TFLOP/s bf16 is sparse — dense is half (989.5). Divide by the wrong peak and your MFU looks artificially great or terrible. Also note bf16 ≫ fp32 throughput (≈15× on H100), which is half the reason to train in bf16.",
+          "callout": "Vendor headlines often quote the <strong>sparse</strong> (2:4) number: H100's famous 1979 TFLOP/s bf16 is sparse — dense is half (989.5). Divide a dense workload's FLOP/s by the sparse peak and the reported MFU is half its true value. Also note bf16 ≫ fp32 throughput (≈15× on H100), which is half the reason to train in bf16.",
           "kind": "pitfall"
         },
         {
-          "p": "MFU = achieved FLOP/s ÷ peak FLOP/s, ignoring communication and overhead. Large-batch, matmul-bound training reaches ~0.4–0.5; >0.5 is excellent. Small models, long context, or comms-heavy parallelism drag it to ~0.2–0.3. MFU cannot exceed 1."
+          "p": "MFU = achieved FLOP/s ÷ peak FLOP/s, where “achieved” is the model's own FLOPs (forward + backward, about \\(6ND\\)) divided by wall-clock time. Communication and overhead add time but no model FLOPs, so they lower MFU. Large-batch, matmul-bound training reaches ~0.4–0.5; >0.5 is excellent. Small models, long context, or comms-heavy parallelism drag it to ~0.2–0.3. MFU cannot exceed 1."
         },
         {
           "math": "\\text{MFU} = \\frac{\\text{achieved FLOP/s}}{\\text{peak FLOP/s}}"
@@ -250,8 +250,18 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "Worked example: a 70B model on 15T tokens is \\(6 \\cdot 70\\text{e}9 \\cdot 15\\text{e}12 = 6.3\\times10^{24}\\) FLOPs. On 1024 H100s at 989.5 TFLOP/s × 0.5 MFU ≈ \\(5.1\\times10^{17}\\) FLOP/s, that's ≈144 days. Doubling \\(N\\) or \\(D\\) doubles the bill; halving MFU doubles the time. Always run this before requesting a cluster.",
+          "callout": "Worked example: a 70B model on 15T tokens is \\(6 \\cdot 70\\text{e}9 \\cdot 15\\text{e}12 = 6.3\\times10^{24}\\) FLOPs. On 1024 H100s at 989.5 TFLOP/s × 0.5 MFU ≈ \\(5.07\\times10^{17}\\) FLOP/s, that's ≈144 days. Doubling \\(N\\) or \\(D\\) doubles the bill; halving MFU doubles the time. Always run this before requesting a cluster.",
           "kind": "insight"
+        },
+        {
+          "h": "Roofline &amp; arithmetic intensity (Spring 2026)"
+        },
+        {
+          "p": "Why does MFU fall below 1 even with zero communication? Compare an op's <strong>arithmetic intensity</strong> (FLOPs / bytes moved from HBM) against the hardware's <strong>accelerator intensity</strong> (ridge point = peak FLOP/s ÷ HBM bandwidth). On H100 SXM bf16 dense: \\(989.5\\text{ TFLOP/s} / 3.35\\text{ TB/s} \\approx \\mathbf{295.4\\text{ FLOP/byte}}\\). Under the roofline bound, \\(\\text{MFU} \\le \\min(1,\\, \\text{AI}/\\text{ridge})\\)."
+        },
+        {
+          "callout": "<strong>Memory-bound vs. compute-bound (H100 bf16, ridge ≈ 295.4 FLOP/byte):</strong> elementwise ops (ReLU = 0.25, GeLU ≈ 5.0 FLOP/byte), dot products (~0.50), and matrix-vector products (~1.00 — autoregressive decode!) sit far below the ridge and are HBM-bandwidth-bound. Large square bf16 matmuls have \\(\\text{AI} = (2n-1)/6 \\approx n/3\\), crossing into compute-bound at \\(n \\approx 886\\) (e.g., \\(n = 1024 \\implies 341.2\\) FLOP/byte). Because ReLU and GeLU are both bandwidth-bound, ReLU is not faster than GeLU in isolation.",
+          "kind": "key"
         }
       ]
     },
@@ -304,7 +314,7 @@ registerLecture({
           }
         },
         {
-          "callout": "Both columns total <strong>16 bytes/param</strong> — mixed precision does <em>not</em> cut steady-state memory; the fp32 master + Adam moments dominate either way (Rajbhandari et al. 2019). What bf16/fp8 buy is faster matmuls, not a smaller footprint. Real memory wins come from <strong>sharding</strong> (ZeRO / FSDP) and <strong>activation checkpointing</strong>.",
+          "callout": "Both columns total <strong>16 bytes/param</strong> — mixed precision does <em>not</em> cut steady-state memory; the fp32 master + Adam moments dominate either way (Rajbhandari et al. 2019). What bf16/fp8 buy is faster matmuls and smaller activations (2 or 1 bytes per element instead of 4). To shrink the per-GPU parameter and optimizer state, use <strong>sharding</strong> (ZeRO / FSDP); to shrink activations further, use <strong>activation checkpointing</strong>. (The Spring 2026 lecture skips the fp32 master copy and counts 12 bytes/param.)",
           "kind": "insight"
         },
         {
@@ -312,31 +322,31 @@ registerLecture({
           "lang": "python"
         },
         {
-          "p": "Activations are the wildcard: they scale with <em>batch × seq_len × layers × hidden</em>, independent of parameter count, and they're what makes long-context or large-batch training OOM. Activation checkpointing trades compute (an extra forward) for activation memory — the same \\(6ND \\to 8ND\\) tradeoff from the previous section."
+          "p": "Activations are the wildcard: they scale with <em>batch × seq_len × layers × hidden</em>, independent of parameter count, and cause long-context or large-batch OOMs. Two levers shrink activation memory without changing optimization semantics: (1) <strong>Gradient accumulation</strong> splits global batch \\(B\\) into micro-batches of size \\(b\\), accumulating <code>.grad</code> across \\(B/b\\) steps before stepping/zeroing (cutting peak activations by \\(B/b\\times\\)). (2) <strong>Activation checkpointing</strong> (rematerialization) discards intermediate activations in forward and recomputes them in backward: storing all \\(L\\) layers costs \\(O(L)\\) memory / 0 recompute; storing none costs \\(O(1)\\) memory / \\(O(L^2)\\) recompute; checkpointing every \\(\\sqrt{L}\\) layers achieves <strong>\\(O(\\sqrt{L})\\) activation memory</strong> with <strong>\\(O(L)\\) recomputation</strong> (~1 extra forward pass, \\(6ND \\to 8ND\\))."
         },
         {
-          "callout": "Napkin cap: on 8×H100 (80 GB each = 640 GB) with naive fp32 Adam at 16 bytes/param, the largest trainable model is \\(640\\text{e}9 / 16 \\approx 40\\)B params — <em>before</em> activations. That hard ceiling is precisely why FSDP/ZeRO sharding and bf16 storage exist.",
+          "callout": "Napkin cap: on 8×H100 (80 GB each = 640 GB) with naive fp32 Adam at 16 bytes/param, the largest trainable model is \\(640\\text{e}9 / 16 = 40\\)B params, <em>before</em> activations. This assumes the state is sharded evenly across the 8 GPUs (FSDP / ZeRO). Plain data parallelism keeps a full copy on every GPU, so its limit is \\(80\\text{e}9 / 16 = 5\\)B.",
           "kind": "key"
         },
         {
-          "p": "The mixed-precision recipe ties it together: keep params/grads in bf16 for fast matmuls, an fp32 master copy + fp32 moments for stable optimizer updates, and fp8 for the linear-layer GEMMs on H100-class hardware. You co-optimize precision, memory, and speed — never trade one silently for another."
+          "p": "The mixed-precision recipe ties it together: keep params/grads in bf16 for fast matmuls, an fp32 master copy + fp32 moments for stable optimizer updates, and fp8 for the linear-layer GEMMs on H100-class hardware. Precision, memory and speed are tied together, so check all three whenever you change a dtype."
         }
       ]
     }
   ],
   "takeaways": [
-    "Memory = numel × bytes/element. fp32 = 4 B, fp16/bf16 = 2 B, fp8 = 1 B per element.",
-    "bf16 trades mantissa (precision) for exponent (range): it shares fp32's range, so no underflow — why it beat fp16 as the training default.",
-    "Matmul \\(A_{m\\times k}B_{k\\times n}\\) costs \\(2mnk\\) FLOPs; a linear layer's forward is \\(2 \\cdot \\text{tokens} \\cdot \\text{params}\\).",
-    "Backward = 2 matmuls/weight (weight grad + relayed input grad) = \\(4ND\\); forward = \\(2ND\\); training ≈ \\(6ND\\), inference ≈ \\(2N\\)/token.",
-    "MFU = achieved ÷ peak FLOP/s; realistic ~0.3–0.5. \\(T \\approx 6ND / (n_{\\text{gpu}} \\times \\text{peak} \\times \\text{MFU})\\).",
-    "Training memory ≈ 16 bytes/param (params + grads + Adam m/v + fp32 master) + activations ≫ inference; mixed precision speeds compute but doesn't shrink this — sharding and checkpointing do.",
-    "A tensor is a pointer + stride: views share storage (free), copies cost memory + compute; transpose → non-contiguous → <code>.view()</code> fails until <code>.contiguous()</code>."
+    "<code>bytes = numel × bytes/element</code>: fp32 = 4 B, fp16/bf16 = 2 B, fp8 = 1 B, nvfp4 = 0.5 B (+ block scales).",
+    "bf16 keeps fp32's 8 exponent bits (identical \\(\\sim 10^{\\pm 38}\\) range) with 7 mantissa bits, eliminating fp16's gradient underflow (<code>1e-8</code> rounds to 0 in fp16, survives in bf16).",
+    "Matmul \\(A_{m\\times k}B_{k\\times n}\\) costs \\(2mnk\\) FLOPs; linear forward is \\(2ND\\), backward is \\(4ND\\) (weight grad + input grad), training \\(\\approx 6ND\\), KV-cached inference \\(\\approx 2N\\)/token.",
+    "H100 SXM bf16 dense peak is 989.5 TFLOP/s (half the 1979 sparse headline) with 3.35 TB/s HBM → ridge point <strong>~295.4 FLOP/byte</strong>. Elementwise ops and decode matvecs are memory-bound; large matmuls (\\(n \\gtrsim 886\\)) are compute-bound. \\(T \\approx 6ND / (n_{\\text{gpu}} \\cdot \\text{peak} \\cdot \\text{MFU})\\).",
+    "Steady-state AdamW memory is <strong>16 B/param</strong> in both fp32 and mixed precision with an fp32 master copy (2+2+4+8); mixed precision speeds matmuls and halves activations, while ZeRO/FSDP shards per-GPU state (S2026 napkin math omits the master copy: 12 B/param).",
+    "Activation memory scales with batch × seq × layers × hidden: cut it via gradient accumulation (\\(B/b\\times\\) smaller) and activation checkpointing (every \\(\\sqrt{L}\\) layers → \\(O(\\sqrt{L})\\) memory, \\(6ND \\to 8ND\\) compute).",
+    "PyTorch tensors are pointer + stride metadata: views (slicing, <code>transpose</code>) share storage for free, while <code>.contiguous()</code> allocates and copies."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 2 trace (Percy Liang)",
-      "url": "https://cs336.stanford.edu/lectures/?trace=lecture_02"
+      "label": "CS336 Lecture 2 trace, Spring 2025 (Percy Liang)",
+      "url": "https://cs336.stanford.edu/spring2025-lectures/?trace=var/traces/lecture_02.json"
     },
     {
       "label": "Micikevicius et al. 2017 — Mixed Precision Training",
@@ -367,210 +377,210 @@ registerLecture({
     {
       "id": 1,
       "section": "dtypes",
-      "q": "How many bytes per element do float32, bfloat16, and fp8 use, respectively?",
+      "q": "How much memory do the weights of a 70B-parameter model take in bf16?",
       "options": [
-        "4, 2, 1",
-        "8, 4, 2",
-        "4, 4, 2",
-        "2, 2, 1"
+        "70 GB",
+        "140 GB",
+        "280 GB",
+        "560 GB"
       ],
-      "answer": 0,
-      "explain": "float32 = 4 B, bfloat16 = 2 B (so is fp16), fp8 = 1 B. Memory = numel × bytes/element."
+      "answer": 1,
+      "explain": "bf16 uses 2 bytes per element: 70e9 × 2 = 140 GB. 70 GB is fp8, 280 GB is fp32, and 560 GB would be fp64."
     },
     {
       "id": 2,
       "section": "dtypes",
-      "q": "bfloat16 and float16 both use 16 bits. Relative to fp16, what does bf16 trade?",
+      "q": "You switch a training run from fp16 to bf16. What happens to the numbers you can represent?",
       "options": [
-        "More mantissa (precision) for fewer exponent bits (range)",
-        "More exponent bits (range) for fewer mantissa bits (precision)",
-        "Nothing — the two are bit-identical",
-        "A sign bit that fp16 lacks"
+        "Wider range, finer precision",
+        "Narrower range, finer precision",
+        "Same range, coarser precision",
+        "Wider range, coarser precision"
       ],
-      "answer": 1,
-      "explain": "bf16 = 8 exponent / 7 mantissa (fp32's range); fp16 = 5 exponent / 10 mantissa. bf16 buys range at the cost of precision."
+      "answer": 3,
+      "explain": "Both formats use 16 bits. bf16 has 8 exponent and 7 mantissa bits, fp16 has 5 and 10, so bf16 gains range (the same as fp32) and loses precision."
     },
     {
       "id": 3,
       "section": "dtypes",
-      "q": "Why does torch.tensor([1e-8], dtype=torch.float16) round to 0 while bfloat16 keeps it?",
+      "q": "Which value becomes 0 when stored in fp16 but stays nonzero in bf16?",
       "options": [
-        "fp16 has no subnormal numbers",
-        "It is a PyTorch rounding bug",
-        "fp16's 5 exponent bits give a far smaller range, so 1e-8 underflows; bf16 shares fp32's range",
-        "bf16 allocates more mantissa bits than fp16"
+        "1e-8",
+        "1e-4",
+        "1e-50",
+        "1e5"
       ],
-      "answer": 2,
-      "explain": "fp16's smallest subnormal is ≈6e-8, so 1e-8 flushes to 0. bf16's fp32-like range (~1e-38) keeps it. Underflow → dead gradients / instability."
+      "answer": 0,
+      "explain": "fp16's smallest positive value is about 6e-8, so 1e-8 underflows, while bf16 reaches about 1e-38 even without subnormals. 1e-50 underflows in both, 1e-4 survives in both, and 1e5 overflows fp16 to infinity."
     },
     {
       "id": 4,
       "section": "memory",
-      "q": "A GPT-3 feed-forward matrix has shape (4·12288, 12288). Its float32 footprint is closest to:",
+      "q": "A GPT-3 feed-forward matrix has shape (4·12288, 12288). How much memory does it take in fp32?",
       "options": [
-        "150 MB",
-        "600 MB",
-        "19 GB",
-        "2.25 GiB (2.42 GB)"
+        "0.56 GiB",
+        "1.13 GiB",
+        "2.25 GiB",
+        "4.50 GiB"
       ],
-      "answer": 3,
-      "explain": "numel = 49152 × 12288 = 603,979,776; × 4 bytes = 2,415,919,104 bytes = 2.25 GiB (2.42 GB decimal) — for a single matrix (lecture_02.py informally rounds this to ~2.3 GB)."
+      "answer": 2,
+      "explain": "49152 × 12288 = 603,979,776 elements; × 4 bytes = 2,415,919,104 bytes = 2.25 GiB (2.42 GB). 0.56 GiB is 1 byte per element, and 1.13 GiB is a 2-byte format."
     },
     {
       "id": 5,
       "section": "compute",
-      "q": "FLOPs to multiply A (m×k) by B (k×n)?",
+      "q": "A is 1000 × 200 and B is 200 × 50. About how many FLOPs does the product AB take?",
       "options": [
-        "2mnk",
-        "mnk",
-        "m·n·k + n",
-        "2(m + n + k)"
+        "1 × 10⁵",
+        "1 × 10⁷",
+        "2 × 10⁷",
+        "8 × 10⁷"
       ],
-      "answer": 0,
-      "explain": "Each of the m·n outputs is a length-k dot product = k multiplies + k adds = 2k; total 2mnk. One multiply-add per (i, j, k) triple."
+      "answer": 2,
+      "explain": "FLOPs = 2mnk = 2 × 1000 × 50 × 200 = 2 × 10⁷. Dropping the factor 2 (counting multiplies but not adds) gives 10⁷."
     },
     {
       "id": 6,
       "section": "compute",
-      "q": "For a linear layer y = xW with x of shape (tokens, D) and W of shape (D, K), the forward FLOPs equal:",
+      "q": "A linear layer has a square weight matrix of size D × D. You double both D and the number of input tokens. By what factor do the forward FLOPs grow?",
       "options": [
-        "2 · tokens · D",
-        "2 · tokens · D · K (= 2 · tokens · #params)",
-        "tokens · D · K",
-        "6 · tokens · D · K"
+        "2×",
+        "4×",
+        "8×",
+        "16×"
       ],
-      "answer": 1,
-      "explain": "2 · tokens · (D·K) = 2 · (#tokens) · (#params). Forward ≈ 2ND — the seed of 6ND; generalizes to Transformers to first order."
+      "answer": 2,
+      "explain": "Forward FLOPs = 2 · tokens · D². Doubling D gives 4× and doubling the tokens gives another 2×, so 8× in total."
     },
     {
       "id": 7,
       "section": "6ND",
-      "q": "Why is the backward pass ≈2× the forward FLOPs (4ND vs 2ND)?",
+      "q": "For y = xW with x of shape (B, D) and W of shape (D, K), which matmul in the backward pass gives the gradient that is passed on to the previous layer?",
       "options": [
-        "It recomputes the entire forward pass",
-        "Gradients are accumulated in fp64",
-        "Each weight needs two matmuls — ∂L/∂W (weight grad) and ∂L/∂input (relay) — vs one in the forward",
-        "The optimizer step is counted as backward FLOPs"
+        "\\((\\partial L/\\partial y)\\,W^\\top\\)",
+        "\\(x^\\top(\\partial L/\\partial y)\\)",
+        "\\((\\partial L/\\partial y)\\,W\\)",
+        "\\(x^\\top (x\\,W)\\)"
       ],
-      "answer": 2,
-      "explain": "Backprop does the weight-gradient matmul AND the input-gradient (relay) matmul per layer → 2 matmuls vs forward's 1 → 4ND vs 2ND."
+      "answer": 0,
+      "explain": "∂L/∂x must have shape (B, D), and (B, K) × (K, D) gives it. The product xᵀ(∂L/∂y) is the gradient for W itself. Each costs as much as the forward matmul, which is why backward is 4ND and forward 2ND."
     },
     {
       "id": 8,
       "section": "6ND",
-      "q": "Total training compute for N params over D tokens ≈",
+      "q": "Full activation checkpointing reruns the forward pass during backward. About how many FLOPs does training then take?",
       "options": [
-        "2ND",
-        "4ND",
+        "6ND",
         "8ND",
-        "6ND"
+        "10ND",
+        "12ND"
       ],
-      "answer": 3,
-      "explain": "Forward 2ND + backward 4ND = 6ND. (Full activation recomputation adds ~2ND, pushing effective cost toward 8ND.)"
+      "answer": 1,
+      "explain": "Forward 2ND + recomputed forward 2ND + backward 4ND = 8ND. 6ND is the cost without recomputation; the gradient matmuls themselves are not repeated."
     },
     {
       "id": 9,
       "section": "6ND",
-      "q": "Inference (forward-only) costs about how many FLOPs per generated token?",
+      "q": "A 7B-parameter model generates 1,000 tokens using a KV cache. About how many FLOPs does the generation take?",
       "options": [
-        "2N",
-        "N",
-        "6N",
-        "N²"
+        "7.0 × 10¹²",
+        "1.4 × 10¹³",
+        "4.2 × 10¹³",
+        "1.4 × 10¹⁶"
       ],
-      "answer": 0,
-      "explain": "One forward ≈ 2 · params per token; no backward or optimizer. Training a token (~6N) is ~3× an inference forward."
+      "answer": 1,
+      "explain": "Inference costs about 2N per token: 2 × 7e9 × 1000 = 1.4 × 10¹³. 4.2 × 10¹³ uses the training cost of 6N per token, and 7 × 10¹² drops the factor 2."
     },
     {
       "id": 10,
       "section": "MFU",
-      "q": "Model FLOPs Utilization (MFU) is defined as:",
+      "q": "In a training run the GPUs spend 30% of each step waiting for communication. How does this show up in MFU?",
       "options": [
-        "peak ÷ achieved FLOP/s",
-        "achieved ÷ peak (promised) FLOP/s",
-        "FLOPs ÷ #parameters",
-        "FLOP/s ÷ memory bandwidth"
+        "MFU rises, because fewer FLOPs are needed per second",
+        "MFU is unchanged, because waiting performs no FLOPs",
+        "MFU falls, because the transfers count as extra FLOPs",
+        "MFU falls, because the same FLOPs take more time"
       ],
-      "answer": 1,
-      "explain": "MFU = achieved/peak FLOP/s (ignoring comms/overhead). It measures how well kernels exploit the hardware; it cannot exceed 1."
+      "answer": 3,
+      "explain": "MFU = (model FLOPs ÷ wall-clock time) ÷ peak. Waiting lengthens the time and leaves the model FLOPs unchanged, so the ratio drops. Transfers do not enter the FLOP count."
     },
     {
       "id": 11,
       "section": "MFU",
-      "q": "A realistic, healthy MFU for large-scale Transformer training is around:",
+      "q": "A team trains in bf16 on H100s, sustains 490 TFLOP/s per GPU, and reports an MFU of 0.25. How should you read the number?",
       "options": [
-        "0.02–0.05",
-        "0.9–1.0",
-        "0.3–0.5",
-        "1.5–2.0"
+        "They used the sparse peak, so the MFU is really about 0.50",
+        "They left out the backward pass, so it is really about 0.75",
+        "They used the fp32 peak, so the MFU is really about 0.02",
+        "They made no mistake, so the kernels are really that slow"
       ],
-      "answer": 2,
-      "explain": "Matmul-bound training reaches ~0.4–0.5; >0.5 is excellent. Comms, long context, or small models drag it to ~0.2–0.3."
+      "answer": 0,
+      "explain": "490 / 1979 ≈ 0.25, but 1979 TFLOP/s assumes 2:4 sparsity. Against the dense peak, 490 / 989.5 ≈ 0.50, a very good MFU for large-scale training."
     },
     {
       "id": 12,
       "section": "MFU",
-      "q": "Estimated training time is best approximated by:",
+      "q": "A run takes 120 days on 512 GPUs at MFU 0.5. On 1024 GPUs of the same type, MFU drops to 0.4. How long does it take?",
       "options": [
-        "6ND × n_gpu × peak × MFU",
-        "6ND ÷ (n_gpu + peak + MFU)",
-        "2ND ÷ (n_gpu × peak)",
-        "6ND ÷ (n_gpu × peak_FLOP/s × MFU)"
+        "48 days",
+        "60 days",
+        "75 days",
+        "150 days"
       ],
-      "answer": 3,
-      "explain": "time = total FLOPs ÷ effective throughput = 6ND / (n_gpu × peak × MFU). E.g. 70B × 15T on 1024 H100 @ MFU 0.5 ≈ 144 days."
+      "answer": 2,
+      "explain": "Time = 6ND ÷ (n_gpu × peak × MFU), so 120 × (512/1024) × (0.5/0.4) = 75 days. 60 ignores the MFU drop, and 48 applies it in the wrong direction."
     },
     {
       "id": 13,
       "section": "memory",
-      "q": "Training with naive fp32 Adam costs how many bytes per parameter (params + grad + optimizer), ignoring activations?",
+      "q": "You train with fp32 Adam and plain data parallelism on 8 GPUs with 80 GB each, so every GPU holds the full training state. What is the largest model that fits, ignoring activations?",
       "options": [
-        "16",
-        "2",
-        "4",
-        "8"
+        "40B parameters",
+        "20B parameters",
+        "10B parameters",
+        "5B parameters"
       ],
-      "answer": 0,
-      "explain": "4 (param) + 4 (grad) + 4 (Adam m) + 4 (Adam v) = 16. So 8×H100 (640 GB) caps a naive model near 40B params before activations."
+      "answer": 3,
+      "explain": "Parameters, gradients, m and v take 4 × 4 = 16 bytes per parameter, and 80 GB / 16 = 5B. 40B needs the state sharded evenly across all 640 GB; 20B counts the weights alone."
     },
     {
       "id": 14,
       "section": "memory",
-      "q": "Why is training memory ≫ inference memory for the same model?",
+      "q": "Which part of training memory grows with batch size and sequence length, not just with the number of parameters?",
       "options": [
-        "Training uses fp64 everywhere",
-        "Training adds gradients, optimizer state (m, v, fp32 master), and activations stored for backprop; inference needs ~weights (+ KV cache)",
-        "Inference duplicates the model per generated token",
-        "Training disables the KV cache"
+        "The moments kept by the Adam optimizer",
+        "The activations kept for the backward pass",
+        "The gradients kept for each weight matrix",
+        "The master weights kept in fp32"
       ],
       "answer": 1,
-      "explain": "Inference ≈ weights (+ KV cache). Training adds grads + Adam states + all retained activations → many× the weight bytes plus activations."
+      "explain": "Activations scale with batch × sequence × layers × hidden size. Gradients, Adam moments and master weights are one value per parameter each, whatever the batch."
     },
     {
       "id": 15,
       "section": "memory",
-      "q": "In mixed-precision training you keep an fp32 master copy of the weights. Its main benefit is:",
+      "q": "You move from fp32 Adam to bf16 weights and gradients, with an fp32 master copy and fp32 moments. What happens to memory per parameter, ignoring activations?",
       "options": [
-        "It halves total training memory",
-        "It removes the need to store gradients",
-        "It enables fast bf16/fp8 matmuls with stable fp32 optimizer updates — without saving memory",
-        "It eliminates activation memory"
+        "It falls to 8 bytes",
+        "It falls to 12 bytes",
+        "It stays at 16 bytes",
+        "It rises to 20 bytes"
       ],
       "answer": 2,
-      "explain": "bf16 storage + fp32 master/moments still totals ~16 bytes/param — no memory win. The benefit is throughput; memory wins come from sharding and checkpointing."
+      "explain": "2 (weights) + 2 (gradients) + 4 (master) + 4 + 4 (moments) = 16, the same as 4 × 4 in fp32. The gains are faster matmuls and smaller activations. 12 is what you get without the master copy."
     },
     {
       "id": 16,
       "section": "views",
-      "q": "After y = x.transpose(1, 0), calling y.view(2, 3) raises an error because:",
+      "q": "After <code>y = x.transpose(0, 1)</code>, <code>y.view(2, 3)</code> fails but <code>y.contiguous().view(2, 3)</code> works. What does <code>contiguous()</code> do here?",
       "options": [
-        "transpose eagerly copies the data",
-        "view() only works on 1-D tensors",
-        "x and y stopped sharing storage",
-        "The transpose is non-contiguous, so a view with that shape/stride needs .contiguous() first"
+        "It copies the data into a new buffer, laid out in y's order",
+        "It gives y new strides over the buffer it shares with x",
+        "It marks y as contiguous, so that view skips its check",
+        "It reorders the shared buffer in place, for both x and y"
       ],
-      "answer": 3,
-      "explain": "transpose returns a non-contiguous view (shared storage). .view() needs compatible strides; call .contiguous() first (which copies). Views are free; copies cost memory + compute."
+      "answer": 0,
+      "explain": "transpose only swaps strides, so y shares x's buffer in an order that view cannot describe as shape (2, 3). contiguous() allocates and copies, so it costs memory and bandwidth, and later changes to x no longer reach the result."
     }
   ]
 });

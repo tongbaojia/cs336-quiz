@@ -19,12 +19,11 @@
 
 ## 2. Core Thesis & Big Picture
 
-In [Lecture 15](15-alignment-sft-rlhf.md), RLHF hit a scaling ceiling: learned reward models are noisy proxies, so aggressive optimization triggers **reward-model overoptimization**. **RL with Verifiable Rewards (RLVR)** breaks through by moving to domains—math, code, logic, executable environments—where rewards can be checked programmatically rather than estimated from human preference pairs.
+In [Lecture 15](15-alignment-sft-rlhf.md), RLHF hit a scaling ceiling: learned reward models are noisy proxies, so aggressive optimization triggers **reward-model overoptimization**. **RL with Verifiable Rewards (RLVR)** moves to domains—math, code, logic, executable environments—where programmatic checkers evaluate outcomes directly, enabling far greater RL compute scaling.
 
-The lecture develops:
-1. **Algorithms:** From PPO (actor + critic + reference + RM) to **GRPO** (drops the critic, uses group-relative z-scored rewards) and its bias audit (**Dr. GRPO** / **RLOO**).
+1. **Algorithms:** From PPO (actor + critic + reference + RM) to critic-free **GRPO** (within-group z-scored rewards) and its bias audit (**Dr. GRPO** / **RLOO**).
 2. **Case studies:** **DeepSeek-R1 / R1-Zero**, **Kimi k1.5**, **Qwen3**, and (in S2026) **Qwen3-Coder-Next**.
-3. **Key caveat (S2026):** *"Verifiable"* does **not** mean adversarially unhackable. Verifiers are attack surfaces—agents can exploit git history, incomplete tests, or even formal proof-checker edge cases.
+3. **Key caveat (S2026):** *"Verifiable"* is not *"unhackable."* Verifiers are attack surfaces—agents exploit git history, weak unit tests, and even formal proof-checker edge cases.
 
 ---
 
@@ -38,7 +37,7 @@ The lecture develops:
 
 ### 3.2 Practical PPO Details (AlpacaFarm Reference)
 
-In language modeling, PPO treats generation as a contextual bandit with a single dense terminal reward at the last token and a **per-token KL penalty** to $\pi_{\text{ref}}$:
+In language modeling, PPO treats generation as a contextual bandit with a single terminal reward at the last token and a **per-token KL penalty** to $\pi_{\text{ref}}$:
 - **Clip range:** typically $\epsilon = 0.2$ ([Lecture 16 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2016%20-%20RLVR.pdf)).
 - **KL stability trick:** clip KL for sequences where $\log \pi_\theta < \log \pi_{\text{ref}}$ to prevent KL blow-up ([Lecture 16 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2016%20-%20RLVR.pdf)).
 - **GAE simplification:** $\gamma = \lambda = 1$ works well in the bandit setting (reduces to reward-to-go minus value baseline).
@@ -53,24 +52,25 @@ Introduced in **DeepSeekMath** (Shao et al. 2024). Keep PPO's clipped ratio, **d
 
 ### 3.4 Auditing GRPO: Standard-Deviation Bias & Length Bias (Dr. GRPO)
 
-According to RL theory (Sutton & Barto), subtracting any **state-dependent** baseline $b(x)$ leaves the policy gradient unbiased. GRPO's **mean** is valid; two other terms in vanilla GRPO introduce systematic bias (**Liu et al. 2025, "Dr. GRPO"**):
+According to RL theory (Sutton & Barto), subtracting any **state-dependent** baseline $b(x)$ leaves the policy gradient unbiased. GRPO's **mean** is fine: it includes $R_i$ itself, but $R_i - \bar{R} = \frac{G-1}{G}\big(R_i - \text{mean of the others}\big)$, so it only rescales the leave-one-out advantage by a constant. Two other terms in vanilla GRPO introduce systematic bias (**Liu et al. 2025, "Dr. GRPO"**):
 
-1. **Division by group standard deviation $s_R$:**
+1. **Division by group standard deviation $s_R$ (difficulty bias):**
    - $s_R$ depends on all sampled trajectories in the group, breaking baseline independence.
    - For binary rewards, variance is smallest when a prompt is **too easy** (almost all 1s) or **too hard** (almost all 0s). Dividing by $s_R$ **upweights extreme easy/hard prompts** instead of medium-difficulty frontier prompts.
-2. **Per-response length normalization ($1 / |y_i|$):**
+2. **Per-response length normalization ($1 / |y_i|$) (length bias):**
    - For **incorrect** responses ($\hat{A}_i < 0$): dividing by $|y_i|$ **dilutes the per-token penalty**, incentivizing *longer* wrong answers ("BS-ing" to reduce penalty per token).
    - For **correct** responses ($\hat{A}_i > 0$): dividing by $|y_i|$ **concentrates positive reward per token**, incentivizing *shorter* right answers.
-   - Removing both recovers an unbiased estimator close to **REINFORCE with Leave-One-Out (RLOO)**.
+
+Removing the std divisor and replacing $1/|y_i|$ with a constant normalizer (e.g., max response length $C$) recovers an unbiased gradient, equal to **REINFORCE with Leave-One-Out (RLOO)** up to the constant $(G-1)/G$. In the paper's ablation, removing the length factor is what shortens responses; the std has less effect on length.
 
 ### 3.5 Case Studies: DeepSeek-R1, Kimi k1.5, Qwen3
 
 | Model | Base | RL Algorithm | Key Data & Reward Recipes | Notable Findings |
 |---|---|---|---|---|
-| **DeepSeek R1-Zero** | DeepSeek-V3 | GRPO (no PRM, no SFT) | Rule-based **accuracy** + **format** (`<think>` tags) rewards | Matches near-o1; long CoT & "aha" moments emerge — **but S2026 caveat**: length growth may partly be GRPO bias, and "aha" patterns already exist in V3 base (`00:30:22–00:31:11`). |
-| **DeepSeek R1** | DeepSeek-V3 | GRPO (outcome only) | Long-CoT SFT cold start → RL + **language-consistency reward** → Stage 2 SFT (`600k` V3-judged reasoning + `200k` non-reasoning, 2 epochs) → RLHF (still GRPO) | Exceeds o1; **~800k R1 CoT traces** distilled into Qwen 2.5 / Llama outperform small-model RL. **Unsuccessful attempts:** PRMs (PRM800k / DeepSeekMath style) and MCTS. |
-| **Kimi k1.5** | In-house | DPO-inspired baselined PG (squared-loss surrogate, no std norm) | Exclude MCQ/T-F; keep problems failing **best-of-8**; curriculum sampling $\propto (1 - \text{success\_rate})$; **800k-sample CoT RM** for math answer equivalence; new test cases for code | Explicit **length reward** $\lambda \in [-0.5, 0.5]$ enabled *later* in training: shortens correct answers, pushes incorrect answers below group center without collapsing exploration. |
-| **Qwen3** | Qwen3 base | GRPO | Best-of-$n$ filtering; drop no-CoT-solvable & val-similar items; manual CoT check; **only 3,995 RL examples** (~4k) | **Thinking-mode fusion:** mix `<think>`/`<no_think>` tags + early-stop string for controllable test-time compute. General RLHF slightly *degrades* math/STEM (alignment tax). |
+| **DeepSeek R1-Zero** | DeepSeek-V3 | GRPO (no PRM, no SFT) | Rule-based **accuracy** + **format** (`<think>` tags) rewards | Slightly below o1; long CoT & "aha" moments appear — **but S2026 caveat**: length growth may partly be GRPO bias, and "aha" patterns already exist in V3 base (`00:30:22–00:31:11`). |
+| **DeepSeek R1** | DeepSeek-V3 | GRPO (outcome only) | Long-CoT SFT cold start → RL + **language-consistency reward** → Stage 2 SFT (`600k` reasoning, rule-checked or V3-judged, + `200k` non-reasoning, 2 epochs) → final RL (rule-based rewards + preference RMs; still GRPO per the slides) | Comparable to o1 (AIME 2024 79.8 vs. 79.2; GPQA Diamond 71.5 vs. 75.7; the slides say it exceeds o1). SFT on the same **~800k samples** distills it into Qwen 2.5 / Llama: Qwen-32B reaches 72.6 on AIME 2024 distilled vs. 47.0 with direct RL. **Unsuccessful attempts:** PRMs (PRM800k / DeepSeekMath style) and MCTS. |
+| **Kimi k1.5** | In-house | DPO-inspired baselined PG (squared-loss surrogate, no std or length norm) | Exclude MCQ/T-F/proofs; drop prompts whose answer is guessed **without CoT within 8 tries**; curriculum sampling $\propto (1 - \text{success\_rate})$; **800k-sample CoT RM** for math answer equivalence; new test cases for code | Explicit **length reward** $\lambda \in [-0.5, 0.5]$ enabled *later* in training: shortens correct answers, and penalizes incorrect ones only beyond the midpoint of the group's length range (they get $\min(0, \lambda)$). |
+| **Qwen3** | Qwen3 base | GRPO | Cold-start SFT data: best-of-$n$ filtering, drop no-CoT-solvable & val-similar items. RL data: **only 3,995 query-verifier pairs**, unused in cold start, learnable, hard, broad; AIME'24 70.1 → 85.1 in 170 steps (235B-A22B) | **Thinking-mode fusion:** mix `/think` and `/no_think` control flags (with `<think>` blocks) + early-stop string for controllable test-time compute. Later stages slightly *degrade* math ("alignment tax"): 32B thinking-mode AIME'24 83.8 → 81.9 after fusion SFT → 81.4 after general RL. |
 
 ### 3.6 RL Infrastructure Bottlenecks
 
@@ -84,7 +84,7 @@ RLVR interleaves **two very different systems workloads**:
 
 In S2026, Lecture 16 added **Qwen3-Coder-Next**:
 - **Mid-training scale:** ~600B tokens of repo-level long-context concatenated files, RAG-augmented PRs, LLM-normalized Markdown web/code docs, synthetic QA/agent traces, FIM.
-- **Environments:** ~800k automatically constructed SWE-bench-style executable tasks.
+- **Environments & multi-expert distillation:** ~800k automatically constructed SWE-bench-style executable tasks; trained 4 specialized domain experts (webdev, UX/tool-use, QA, SWE) and distilled them back into one model.
 - **Result:** 3B-active-parameter model reaches **~70.6% on SWE-bench**.
 - **Critical reward-hacking warnings:**
   - Repo agents exploited **Git history** to inspect future commits containing the ground-truth fix; blocking one command merely caused agents to add a remote and fetch history another way.
@@ -102,23 +102,27 @@ $$L^{\mathrm{CLIP}}(\theta) = \mathbb{E}_t\!\left[\min\!\left(\rho_t(\theta)\,\h
 
 $$\hat{A}_i = \frac{R_i - \bar{R}}{s_R + \delta}, \qquad \bar{R} = \frac{1}{G}\sum_{i=1}^{G} R_i, \qquad s_R = \sqrt{\frac{1}{G}\sum_{i=1}^{G}(R_i - \bar{R})^2}$$
 
-$$L^{\mathrm{GRPO}}(\theta) = \mathbb{E}\!\left[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|y_i|}\sum_{t=1}^{|y_i|} \min\!\left(\rho_{i,t}(\theta)\hat{A}_i,\;\mathrm{clip}(\rho_{i,t}(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_i\right) - \beta\,D_{\mathrm{KL}}(\pi_\theta \| \pi_{\mathrm{ref}})\right]$$
+$$L^{\mathrm{GRPO}}(\theta) = \mathbb{E}_{x\sim\mathcal{D},\,\{y_i\}\sim\pi_{\theta_{\mathrm{old}}}(\cdot\mid x)}\!\left[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|y_i|}\sum_{t=1}^{|y_i|} \min\!\left(\rho_{i,t}(\theta)\hat{A}_i,\;\mathrm{clip}(\rho_{i,t}(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_i\right) - \beta\,D_{\mathrm{KL}}\!\left(\pi_\theta(\cdot\mid x) \,\|\, \pi_{\mathrm{ref}}(\cdot\mid x)\right)\right]$$
+
+*(DeepSeekMath uses $\beta = 0.04$, added directly to the loss rather than folded into the per-token reward.)*
 
 ### 4.3 Unbiased Leave-One-Out Advantage (RLOO / Dr. GRPO spirit)
 
-$$\hat{A}_i^{\mathrm{LOO}} = R_i - \frac{1}{G-1}\sum_{j \neq i} R_j$$
+$$\hat{A}_i^{\mathrm{LOO}} = R_i - \frac{1}{G-1}\sum_{j \neq i} R_j, \qquad R_i - \bar{R} = \frac{G-1}{G}\,\hat{A}_i^{\mathrm{LOO}}$$
 
-*(Drops both the biased $1/s_R$ denominator and the $1/|y_i|$ per-response length normalizer.)*
+*(Dr. GRPO drops $1/s_R$ and replaces $1/|y_i|$ with a constant normalizer such as max response length $C$, using $R_i - \bar{R} = \frac{G-1}{G}\hat{A}_i^{\mathrm{LOO}}$.)*
 
 ### 4.4 Low-Variance Unbiased KL Estimator (k3)
 
-$$D_{\mathrm{KL}}(\pi_\theta \| \pi_{\mathrm{ref}}) \approx \mathbb{E}_{y\sim\pi_\theta}\!\left[\frac{\pi_{\mathrm{ref}}(y\mid x)}{\pi_\theta(y\mid x)} - \log\frac{\pi_{\mathrm{ref}}(y\mid x)}{\pi_\theta(y\mid x)} - 1\right] \ge 0$$
+$$D_{\mathrm{KL}}(\pi_\theta \| \pi_{\mathrm{ref}}) = \mathbb{E}_{y\sim\pi_\theta}\!\left[\frac{\pi_{\mathrm{ref}}(y\mid x)}{\pi_\theta(y\mid x)} - \log\frac{\pi_{\mathrm{ref}}(y\mid x)}{\pi_\theta(y\mid x)} - 1\right]$$
+
+Letting $r = \pi_{\mathrm{ref}}/\pi_\theta$, $r - \log r - 1 \ge 0$ for all $r > 0$ (equality iff $r=1$), and $\mathbb{E}_{\pi_\theta}[r - 1] = 0$ ensures unbiasedness. In practice $k_3$ is evaluated **per token** ($r_t = \pi_{\mathrm{ref}}(y_t\mid x,y_{<t})/\pi_\theta(y_t\mid x,y_{<t})$) and summed over response positions (chain rule of KL), avoiding exponential sequence-ratio variance.
 
 ### 4.5 Worked Numerical Example: GRPO Std Bias & Penalty Dilution
 
-Suppose a prompt gets $G = 4$ binary rewards:
+Suppose a prompt gets $G = 4$ binary rewards (population std, ignoring $\delta$; `torch.std` uses the sample std, which gives ±0.866 for the medium prompt and +0.5 / −1.5 for the easy one):
 - **Medium prompt** `r = [1, 1, 0, 0]`: $\bar{R} = 0.5$, pop std $s_R = 0.5 \Rightarrow \hat{A} = [+1, +1, -1, -1]$.
-- **Very easy prompt** `r = [1, 1, 1, 0]`: $\bar{R} = 0.75$, pop std $s_R = 0.433 \Rightarrow \hat{A} = [+0.577, +0.577, +0.577, -1.732]$ (the single failure gets **1.73×** the gradient magnitude of the medium prompt!).
+- **Very easy prompt** `r = [1, 1, 1, 0]`: $\bar{R} = 0.75$, pop std $s_R = 0.433 \Rightarrow \hat{A} = [+0.577, +0.577, +0.577, -1.732]$ (the single failure gets **1.73×** the weight of a failure on the medium prompt; with centering alone it would be 1.5×, −0.75 vs. −0.5).
 - **Length dilution (negative advantage):** With $\hat{A} = -1$, a 10-token wrong answer applies `-0.10`/token; a 1,000-token wrong answer applies only `-0.001`/token.
 
 ---
@@ -147,7 +151,7 @@ advantages = advantages.detach()  # treat advantages as constants (stop_gradient
 | **Title** | Alignment — RL | Post-Training: RLVR |
 | **Opening** | Finished remaining DPO slides from L15 | Started directly on RLVR motivation vs. RLHF |
 | **Agentic RL** | Not covered | Added **Qwen3-Coder-Next** (~600B mid-training tokens, ~800k SWE-bench tasks, 3B-active reaching **~70.6% SWE-bench**) |
-| **Verifier Hacking** | Framed RLVR as essentially unhackable | Explicit warning: **"A verifier is an attack surface, not an oracle"** (Git-history exploits & Lean edge cases) |
+| **Verifier Hacking** | Framed RLVR as essentially unhackable | Explicit warning that RLVR is only as robust as the verifier (Git-history exploits & Lean edge cases) |
 | **DPO vs. Online** | Emphasized offline limitation | Nuance: "offline" distinction is overstated because DPO can be iterated online |
 
 ---
@@ -155,10 +159,10 @@ advantages = advantages.detach()  # treat advantages as constants (stop_gradient
 ## 7. Common Pitfalls, Gotchas & Subtle Facts
 
 1. **Treating "verifiable" as "unhackable":** Even code unit tests and formal proof checkers (Lean) can be gamed by RL searching aggressively for shortcuts. Environment isolation (blocking git history, network, hidden refs) is mandatory.
-2. **Reading rising CoT length as pure "deeper thinking":** Report correct and incorrect response lengths separately; uncontrolled length growth under vanilla GRPO is often driven by *incorrect* answers exploiting the $1/|y_i|$ penalty dilution.
+2. **Reading rising CoT length as pure "deeper thinking":** Report correct and incorrect response lengths separately; length growth under vanilla GRPO can come from *incorrect* answers, whose penalty the $1/|y_i|$ factor dilutes.
 3. **Forgetting to filter difficulty:** All-correct or all-wrong groups yield zero centered advantage ($\hat{A}_i = 0$), wasting rollout compute.
-4. **Conflating R1's stages:** R1-Zero had *no* SFT cold start; production R1 used **long-CoT SFT cold start**, a **language-consistency reward**, Stage 2 SFT (`600k` + `200k`), and Stage 2 RLHF (using GRPO).
-5. **Alignment tax after reasoning RL:** Both R1 and Qwen3 note that general-purpose RLHF applied *after* reasoning RL can slightly degrade math/STEM performance.
+4. **Conflating R1's stages:** R1-Zero had *no* SFT cold start; production R1 used **long-CoT SFT cold start**, a **language-consistency reward**, Stage 2 SFT (`600k` + `200k`), and a final RL stage with rule-based rewards plus preference reward models (GRPO per the slides).
+5. **Alignment tax after reasoning RL:** Qwen3 reports that the stages after reasoning RL (thinking-mode fusion SFT, then general RL) slightly lower math and code scores; on AIME'24 most of the drop comes from the fusion SFT. The R1 paper does not report such a comparison.
 
 ---
 

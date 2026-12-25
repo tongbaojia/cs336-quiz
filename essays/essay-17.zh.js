@@ -4,28 +4,28 @@ registerEssayZh(17, {
   "read": 3,
   "blocks": [
     {
-      "p": "剥掉那些花哨缩写，这里的每一种 RL 方法底层都是同一个梯度：\\(\\nabla_\\theta \\mathbb{E}[R] = \\mathbb{E}[\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s, a)]\\)。从当前 policy 采样一条回答，再按它的 reward 成比例地把概率<em>推向</em>它——好答案加权抬升，坏答案往下压。这就是 <strong>REINFORCE</strong>：结构上与 SFT cross-entropy 别无二致，只不过数据来自 \\(\\pi_\\theta\\) 自己的 on-policy 采样，每条样本再乘上它的得分权重。"
+      "p": "剥掉那些缩写，这里的每种 RL 方法都是同一个梯度：\\(\\nabla_\\theta \\mathbb{E}[R] = \\mathbb{E}[\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s, a)]\\)。从当前 policy 采样一个回答，再按 reward 的大小把概率<em>推向</em>它——好答案权重上升；减去 baseline 之后，坏答案才会被压下去。这就是 <strong>REINFORCE</strong>：结构上和 SFT 的 cross-entropy 完全一样，只不过数据是 \\(\\pi_\\theta\\) 自己 on-policy 采样来的，每条样本再按得分加权。"
     },
     {
-      "p": "真正的敌人是 variance。面对二值可验证奖励，朴素 REINFORCE 只在稀少的成功样本上学到东西，梯度被噪声淹没。解药是 <strong>baseline</strong>：减去任意只依赖状态的 \\(b(s)\\)，期望在数学上严格无偏（因 \\(\\mathbb{E}_a[\\nabla \\log \\pi(a\\mid s)] = 0\\)），噪声却骤然坍缩。在 Percy 的双状态玩具里（<code>[11, 9, 0, 2]</code> 中心化为 <code>[1, -1, -1, 1]</code>），样本 <strong>std</strong> 从 <code>5.323</code> 降到 <code>1.155</code>——而真正的样本 <strong>variance</strong> 则从 <code>28.333</code> 暴跌至 <code>1.333</code>（一个经典细节：讲义脚本调的是 <code>torch.std</code>，打印标签却写成了「variance」）。减去 \\(V(s) = \\mathbb{E}[R\\mid s]\\)，剩下的就是 <em>advantage</em>。此后所有算法，都只是在换着花样估计这一个数字。"
+      "p": "真正的敌人是方差。面对二值的可验证奖励，朴素 REINFORCE 从每个错误答案上得到的梯度都是零，只能从罕见的成功里学习，估计噪声很大。解药是 <strong>baseline</strong>：减去任何只依赖状态的 \\(b(s)\\)，梯度仍然无偏（因为 \\(\\mathbb{E}_a[\\nabla \\log \\pi(a\\mid s)] = 0\\)）；如果选得接近期望 reward，噪声就会大幅下降。在 Percy 的双状态小例子里（reward <code>[11, 9, 0, 2]</code> 中心化为 <code>[1, -1, -1, 1]</code>），样本<strong>标准差</strong>从 <code>5.323</code> 降到 <code>1.155</code>，真正的样本<strong>方差</strong>则从 <code>28.333</code> 降到 <code>1.333</code>（一个经典的小坑：讲义脚本调用的是 <code>torch.std</code>，打印出来的却是「variance」）。减去 \\(V(s) = \\mathbb{E}[R\\mid s]\\)，剩下的就是 <em>advantage</em>。后面的所有算法，不过是估计这一个数的不同配方。"
     },
     {
-      "p": "<strong>PPO</strong> 是在此之上严密的记账术，让你能把昂贵的 rollout 跨多个梯度步反复利用。它用 importance ratio \\(\\rho = \\pi_\\theta / \\pi_{\\theta_{\\mathrm{old}}}\\) 给更新加权——并且务必在 <code>torch.no_grad()</code> 下<em>冻结</em> \\(\\pi_{\\theta_{\\mathrm{old}}}\\)，否则分子分母同时求导，在 \\(\\pi_\\theta = \\pi_{\\theta_{\\mathrm{old}}}\\) 处梯度会精确抵消为零。PPO 随后将 \\(\\rho\\) <strong>clip</strong> 到 \\([1{-}\\epsilon, 1{+}\\epsilon]\\) 防止步子迈得过大，再配以非负、低方差的 <strong>k3 KL estimator</strong> \\(\\mathbb{E}_p[q/p - \\log(q/p) - 1]\\)。"
+      "p": "<strong>PPO</strong> 在此之上加了一套严谨的记账，让昂贵的 rollout 可以在多个梯度步里重复使用。它用 importance ratio \\(\\rho = \\pi_\\theta / \\pi_{\\theta_{\\mathrm{old}}}\\) 给更新加权，关键是要在 <code>torch.no_grad()</code> 下把 \\(\\pi_{\\theta_{\\mathrm{old}}}\\) <em>detach</em> 掉：如果分子分母同时求导，在 \\(\\pi_\\theta = \\pi_{\\theta_{\\mathrm{old}}}\\) 处梯度会恰好抵消为零。随后 PPO 对 \\(\\rho\\) 在 \\([1{-}\\epsilon, 1{+}\\epsilon]\\) 上做单侧 <strong>clip</strong>：往有利方向越界时不再继续推动，但若偏往反方向仍保留完整惩罚。另一种常见的约束是 KL 惩罚；课程代码逐 token 用 Schulman 提出的无偏、非负、低方差 <strong>k3 estimator</strong> 来估计 \\(D_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\)：\\(\\mathbb{E}_{\\pi_\\theta}[\\pi_{\\mathrm{ref}}/\\pi_\\theta - \\log(\\pi_{\\mathrm{ref}}/\\pi_\\theta) - 1]\\)。"
     },
     {
-      "p": "<strong>GRPO</strong> 保留 PPO 的 clipping 与 k3 KL，干脆删掉吃显存的 critic：对每个 prompt 采样一组 \\(G\\) 条回答，直接拿组均值当 baseline。而正如 <strong>Dr. GRPO</strong> 证明的，清理掉原生 GRPO 的两处隐蔽偏差——去掉 \\(1/s_R\\) 的组标准差除法（避免过度放大极易/极难 prompt）与逐回复的 \\(1/|y_i|\\) 长度归一化（避免稀释长错误答案的惩罚）——就能还原出干净、无偏、类似 RLOO 的策略梯度。"
+      "p": "<strong>GRPO</strong> 保留 PPO 的 clipping，加上对参考 policy 的 KL 惩罚，并删掉吃显存的 critic：对每个 prompt 采样一组共 \\(G\\) 个回答，用组内均值当 baseline。<strong>Dr. GRPO</strong> 进一步指出，原版 GRPO 有两处不易察觉的偏差：除以组内标准差的 \\(1/s_R\\)（会让极易和极难的 prompt 权重过高），以及逐回答的 \\(1/|y_i|\\) 长度归一化（会稀释对长篇错误答案的惩罚，并把奖励集中在简短正确答案上）。去掉这两项，得到的就是干净、无偏的 policy gradient，与 RLOO 只差一个常数因子 \\((G-1)/G\\)。"
     },
     {
-      "p": "<strong>DPO</strong> 抛出离经叛道的一问：对成对偏好数据，你到底需不需要这套 RL 循环？把闭式最优解 \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) 反解出来，将隐式 reward 代入 Bradley-Terry，难以计算的配分函数 \\(Z(x)\\) 干干净净地相互抵消。剩下的，是偏好对上的一道监督分类损失——四次序列对数概率前向（通常拼成两次批处理前向），没有 reward model，没有 rollout。"
+      "p": "<strong>DPO</strong> 问了一个离经叛道的问题：对成对偏好来说，到底需不需要 RL 循环？把闭式最优解 \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) 反解，将隐含的 reward 代入 Bradley-Terry，难以计算的归一化项 \\(Z(x)\\) 就干干净净地消掉了。剩下的是偏好对上的一个有监督分类 loss：四次序列 log-prob 计算（通常合并成两次 batch 前向），没有 reward model，也没有 rollout。"
     },
     {
-      "callout": "归根结底只是一个梯度：抬升好的，压低坏的。REINFORCE、PPO、GRPO 与 Dr. GRPO 争论的只是如何用更低方差、更小显存、零偏差去估计那个权重；DPO 则点破，对偏好对而言，最优 policy 本就是藏在目标函数里的闭式解。这座算法动物园，不过是同一个想法披着厚薄不一的记账外衣。",
+      "callout": "说到底只有一个梯度：好的加权，差的降权。REINFORCE、PPO、GRPO 和 Dr. GRPO 争的只是怎样用更小的方差、更少的显存、零偏差去估计这个权重；DPO 则发现，对偏好对来说，最优 policy 的闭式解一直就藏在目标函数里。算法种类虽多，其实是同一个想法，只是记账的繁简不同。",
       "kind": "insight"
     },
     {
-      "callout": "<strong>2026 春季课程注记：</strong>虽然 policy gradient 仍是 Assignment 5 的核心骨架，但 2026 春季课将第 17 讲扩展为 <strong>Multimodal Models</strong>——从对比视觉编码器（CLIP、SigLIP）与连接器范式（LLaVA、支持动态分辨率与 MRoPE 的 Qwen2/3-VL），一路讲到 Chameleon 等原生早期融合离散视觉 tokenizer。",
+      "callout": "<strong>2026 春季课程说明：</strong>policy gradient 仍是 Assignment 5 的主干，但 2026 春季把第 17 讲让给了 <strong>Multimodal Models</strong>，梳理视觉语言架构的演进：从对比学习 encoder（CLIP、SigLIP），到基于 connector 的 VLM（LLaVA，以及支持动态分辨率和 MRoPE 的 Qwen2/3-VL），再到 Chameleon 这类使用离散图像 token 的 early-fusion 模型。",
       "kind": "note",
-      "title": "Spring 2026 更新"
+      "title": "2026 春季更新"
     }
   ]
 });

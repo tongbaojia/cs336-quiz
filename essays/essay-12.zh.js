@@ -4,22 +4,22 @@ registerEssayZh(12, {
   "read": 3,
   "blocks": [
     {
-      "p": "并不存在唯一为真的评测。每一套 benchmark 都是在把一个模糊的构念——智能、有用性、安全性——硬折算成一个具体数字，而每个 proxy 都会漏。你改动某个与模型毫不相干的细节，分数就跟着飘了。你的任务不是顶礼膜拜排行榜，而是精确地搞清楚：每个指标究竟在怎样撒谎。"
+      "p": "没有哪一种评估是唯一正确的。每个 benchmark 都想把一个模糊的概念（智能、有用性、安全性）变成一个具体的数字，而每个 proxy 都有漏洞。改动一些和模型毫无关系的东西，分数也会变。你要做的不是膜拜排行榜，而是弄清楚每个指标到底是怎么骗人的。"
     },
     {
-      "p": "先看教科书里的内生指标 <strong>perplexity</strong>：对每 token 平均负对数似然取 \\(\\exp\\)。它足够平滑，能稳稳托住 scaling laws（conditional perplexity \\(p(\\text{response}\\mid\\text{prompt})^{-1/|\\text{response}|}\\) 更能衔接下游任务），但它<em>在不同 tokenizer 之间根本不可比</em>。更细的 tokenizer 把同一段话切成更多、更好猜的碎片，悄悄压低 per-token perplexity；更粗的词表把更多信息塞进每个 token，反倒把它抬高。请改报 <strong>bits-per-byte（BPB）</strong>——况且，perplexity 仍会把概率质量花在下游毫不关心的虚词预测上。"
+      "p": "先看 <strong>perplexity</strong>，教科书里的内在（intrinsic）指标：对平均每个 token 的负对数似然取 \\(\\exp\\)。它足够平滑，撑得起 scaling law（条件 perplexity \\(p(\\text{response}\\mid\\text{prompt})^{-1/|\\text{response}|}\\) 还能和下游任务衔接），但<em>换了 tokenizer 就不能比较</em>。切得更细的 tokenizer 把同一段文本切成更多、更好猜的片段，悄悄压低每个 token 的 perplexity；更粗的词表让每个 token 携带更多 bit，又会把它抬高。应该改报 <strong>bits-per-byte（BPB）</strong>。还要记住，perplexity 对每个 token 一视同仁，会把大量模型容量花在预测下游任务根本不在乎的填充词上。"
     },
     {
-      "p": "考试题看似更稳妥——对答案不就完了？——直到 benchmark 迅速饱和、harness 各说各话。给选项字母算 <code>p('A')</code>，测的是脆弱的 symbol-binding；给完整答案串打分，又得做长度或 PMI 归一化，<em>同一个</em>模型在 MMLU 上光换 harness 和 shot 数就能晃出好几分。与此同时，前沿模型很快把静态题库刷穿：<strong>MMLU-Pro</strong> 把 4 选 1 扩成 10 选 1，准确率立刻跌去 16–33%，逼得学界一路狂奔向博士级的 <strong>GPQA</strong>、<strong>Humanity's Last Exam</strong> 与 <strong>ARC-AGI</strong>。"
+      "p": "考试题看起来更可靠，核对答案就行，直到 benchmark 饱和，各个 harness 又各算各的。按选项字母打分（<code>p('A')</code>），测的是脆弱的 symbol binding；按完整的答案字符串打分，就得做长度归一化或 PMI 归一化。这些选择对<em>同一个</em>模型的影响很大：2023 年，LLaMA-65B 的 MMLU 得分在 HELM 下是 63.7%，在 EleutherAI 的 harness 下是 48.8%。与此同时，前沿模型很快就把静态题库做穿了。<strong>MMLU-Pro</strong> 去掉有噪声的题和太简单的题，把选项从 4 个扩到最多 10 个，模型得分随之掉了 16–33 个百分点。题库还得继续加难，于是有了博士级的 <strong>GPQA</strong> 和 <strong>Humanity's Last Exam</strong>。<strong>ARC-AGI</strong> 则走了另一条路，测的是几乎不需要知识的推理。"
     },
     {
-      "p": "真实工作极少长得像标准考卷。Percy 划出一条分界：<em>quizzing</em>（考它——你早知道答案）与 <em>asking</em>（问它——你真需要帮助，如临床任务 <strong>MedHELM</strong>、真实职业任务 <strong>GDPVal</strong>），而追求真实性必然与隐私正面相撞。更进一步，一旦模型走进终端与代码库（<strong>SWE-Bench</strong>、<strong>TerminalBench</strong>），你评测的早已不只是权重：\\(\\text{Agent} = \\text{LM} + \\text{Scaffold}\\)。换掉规划循环或文件记忆，哪怕一个参数没动，分数照样蹿升。"
+      "p": "真实的工作很少长得像标准化考试。Percy 区分了两种情形：<em>quizzing</em>（你已经知道答案）和 <em>asking</em>（你是真的需要帮助，比如 <strong>MedHELM</strong> 里的临床任务、<strong>GDPval</strong> 里的真实职业任务）；到了后者，真实性就会和隐私正面冲突。而一旦模型开始在终端和代码库里动手（<strong>SWE-bench</strong>、<strong>Terminal-Bench</strong>），你评的就不只是权重了：\\(\\text{Agent} = \\text{LM} + \\text{Scaffold}\\)。换掉规划循环或文件记忆，一个参数都不动，分数也可能变。"
     },
     {
-      "p": "没有参考答案？那就请出 <strong>LM-as-judge</strong>——并一并继承它的偏见：position bias、verbosity bias、self-preference。早期的 AlpacaEval 拿<em>由 GPT-4 评判</em>的相对 GPT-4 胜率当招牌，暗地里给啰嗦派发高分，直到 AlpacaEval 2.0 引入基于回归的长度去偏。即便是人类盲测投票的 <strong>Arena Elo</strong>（\\(P(A\\succ B) = 1/(1 + 10^{(R_B - R_A)/400})\\)），也必须附上 bootstrap 置信区间——区间重叠便是平局，更何况大众对画风与迎合的奖赏，毫不亚于对真相的奖赏。"
+      "p": "没有标准答案怎么办？那就用 <strong>LM-as-judge</strong>，同时也接下它的毛病：位置偏差、冗长偏差、偏爱自己的输出。AlpacaEval 2.0 算的是对 GPT-4 Turbo 的胜率，而且<em>裁判也是 GPT-4 Turbo</em>；它一直在悄悄奖励长回答，直到 2024 年默认启用基于回归的长度校正。就连由真人两两投票的 <strong>Arena Elo</strong>（\\(P(A\\succ B) = 1/(1 + 10^{(R_B - R_A)/400})\\)）也附带 bootstrap 置信区间——排名相近的一对模型需要对分数<em>差值</em>做 bootstrap 检验，而不能把点估计或粗略的区间重叠当定论——而且真实用户对文风和奉承的偏爱，不亚于对准确性的看重。"
     },
     {
-      "callout": "这一切的底层盘踞着 <strong>contamination</strong>（数据污染）。前沿模型吞下来源不公开的网络级语料，公开 benchmark 悄悄渗入 pretraining，分数衡量的便成了背题而非本事——一个全新构建的 GSM8K 克隆就暴露出高达 ~13% 的跌幅。新鲜题库（LiveCodeBench）、私有测试集、置换检验与披露规范各有用武之地，却无一滴水不漏。选型采购、科研能力度量、安全审计、指导下一版 checkpoint，本就是四件不同的事——所以没有任何单一指标能包打天下。评测是一场对抗性的测量，而不是一块记分牌。",
+      "callout": "这一切的底层是<strong>数据污染（contamination）</strong>。前沿模型的训练语料是网络规模的，来源又不公开，公开的 benchmark 就会漏进预训练数据，分数里有一部分衡量的是记忆，不是能力。GSM1k 是一套仿照 GSM8K 重新出的题，有些模型系列在上面最多掉了 8%（不少前沿模型则几乎没掉）。新出的题（LiveCodeBench）、私有测试集、置换检验、披露规范都有帮助，但没有一个是万无一失的。买模型、衡量研究能力、做安全审计、指导下一个 checkpoint，是四件不同的事，所以任何单一指标都不够用。评估是对抗性的测量，不是记分牌。",
       "kind": "insight"
     }
   ]

@@ -33,11 +33,12 @@ Last week reduced HBM accesses inside a single GPU via fusion and tiling; this w
 ### 1. Hardware Bandwidth Hierarchy (`lecture_08.py:90-108`)
 | Link | Scope | Reference Bandwidth |
 | --- | --- | --- |
-| **HBM** | Single GPU DRAM | ~3.9 TB/s (H100 SXM datasheet cited in `lecture_08.py:102`; note H100 SXM is 3.35 TB/s, H100 NVL ~3.9 TB/s) |
-| **NVLink 4.0** | Intra-node GPU↔GPU (18 links) | ~900 GB/s (`lecture_08.py:101`) |
-| **NVLink 5.0** | Intra-node (B200, Spring 2026) | ~1.8 TB/s vs. 8 TB/s HBM ([narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-07.md)) |
-| **PCIe v7.0 x16** | Classic GPU↔CPU/GPU bus | 242 GB/s cited (`lecture_08.py:93`) |
-| **Ethernet** | Classic inter-node | ~200 MB/s cited (`lecture_08.py:94`) |
+| **HBM** | Single GPU DRAM | 3.35 TB/s on H100 SXM (`lecture_08.py:102` cites ~3.9 TB/s, which is the H100 NVL figure) |
+| **NVLink 4.0** | Intra-node GPU↔GPU (18 links) | 900 GB/s bidirectional per GPU (450 GB/s each way; `lecture_08.py:101`) |
+| **NVLink 5.0** | Intra-node (B200, Spring 2026) | 1.8 TB/s bidirectional per GPU vs. 8 TB/s HBM ([narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-07.md)) |
+| **PCIe v7.0 x16** | Classic GPU↔CPU/GPU bus | 242 GB/s cited (`lecture_08.py:93`); an H100's PCIe 5.0 x16 slot gives ~64 GB/s each way |
+| **InfiniBand (400 Gb/s)** | Inter-node | 50 GB/s each way per port (**9×** slower than H100 NVLink 4.0) |
+| **Ethernet** | Classic inter-node | ~200 MB/s cited (`lecture_08.py:94`), ~2,250× slower each way than NVLink 4.0 |
 
 Inspect actual topology with `nvidia-smi topo -m` (`lecture_08.py:106`). In `lecture_08_stdout.txt:1-19`, GPUs 0–7 are all connected by **`NV18`** (18 bonded NVLinks), with NICs (`mlx5_0`–`mlx5_9`) on `PIX`/`NODE`/`SYS` across two NUMA nodes (0–31 and 32–63).
 
@@ -45,7 +46,7 @@ Inspect actual topology with `nvidia-smi topo -m` (`lecture_08.py:106`). In `lec
 - **NCCL:** Detects hardware topology (nodes, switches, NVLink/PCIe), selects ring/tree routes, and launches **CUDA kernels** that transfer packets between GPUs.
 - **`torch.distributed`:** Unified Python API over `nccl` (GPU) and `gloo` (CPU).
   - `MASTER_ADDR` / `MASTER_PORT` are only for **rendezvous** coordination; actual tensor payloads flow over NCCL!
-  - **All ranks execute the same function asynchronously** (`mp.spawn`). Every collective must be called by *all* ranks or the program deadlocks.
+  - **All ranks execute the same function asynchronously** (`mp.spawn`). Every rank must call each collective, in the same order, or the program hangs.
   - `async_op=False` blocks; `async_op=True` returns a work handle (`.wait()`) to overlap communication with computation.
 - **Note on `all_reduce`:** modifies the tensor **in place** (input and output share the same buffer).
 
@@ -56,8 +57,8 @@ Both are required around timing boundaries when benchmarking collectives!
 
 ### 4. Minimal Distributed Training Patterns (4-layer MLP, `batch_size=128`, `num_dim=1024`)
 - **Data Parallelism (DDP):** Each rank holds full model + optimizer state, processes `local_batch_size = 128 // 4 = 32` rows, computes a local loss (different per rank!), calls `dist.all_reduce(param.grad, op=dist.ReduceOp.AVG)`, then steps AdamW. Because averaged gradients match, parameters stay identical across ranks (`lecture_08_stdout.txt:84-87` confirms `params = ['1024x1024[-0.0299...]', ...]`).
-  - *Production DDP gap:* Naive loop all-reduces each parameter synchronously. Real DDP **buckets** gradients (~25 MB) and triggers async all-reduces via backward hooks to overlap communication with backward compute.
-- **Tensor Parallelism (TP):** Shards weight width (`local_num_dim = num_dim // world_size`). Each rank runs `x @ params[i]` + `F.gelu(x)`, then calls `dist.all_gather` and concatenates along `dim=1`. Output matches on every rank (`128x1024[0.5497...]` in `lecture_08_stdout.txt:88-91`). Backward pass left as homework.
+  - *Production DDP gap:* Naive loop all-reduces each parameter synchronously. Real DDP **buckets** gradients (~25 MB) and triggers async all-reduces via backward hooks. Backward runs last layer to first, so the last layers' gradients travel while earlier layers are still computing.
+- **Tensor Parallelism (TP):** Shards weight width (`local_num_dim = num_dim // world_size`). Each rank runs `x @ params[i]` + `F.gelu(x)`, then calls `dist.all_gather` and concatenates along `dim=1`. (GELU before the gather is safe because it is elementwise. Megatron pairs a column-split and a row-split matrix so an MLP needs one all-reduce.) Output matches on every rank (`128x1024[0.5497...]` in `lecture_08_stdout.txt:88-91`). Backward pass left as homework.
 - **Pipeline Parallelism (PP):** Shards layers (`local_num_layers = num_layers // world_size`) across `world_size=2`. Splits batch into `num_micro_batches=4` (`micro_batch_size=32`). Each rank receives from `rank - 1` (`dist.recv`), runs local layers, and sends to `rank + 1` (`dist.send`). Does **not** overlap send/recv with compute; backward pass left as homework.
 
 ### 5. What's Intentionally Omitted (`lecture_08.py:46-51`)
@@ -75,16 +76,18 @@ Let $p = \text{world\_size}$, $S = \text{tensor bytes per rank}$, $T = \text{dur
 - **All-reduce** (`world_size=4`, `num_elements=100 * 1024**2` FP32 = **400 MiB** per rank):
   $$\text{sent\_bytes} = 2(p - 1) S, \qquad B_{\text{eff}} = \frac{\text{sent\_bytes}}{p \cdot T} = \frac{2(p-1)}{p}\frac{S}{T}$$
 
-- **Reduce-scatter** (input shape `(world_size, num_elements)` = $D = p \cdot S$ bytes per rank):
+- **Reduce-scatter** (input shape `(world_size, num_elements)` = $D = p \cdot S = 1{,}600$ MiB per rank, sending $1{,}200$ MiB/rank — $2\times$ the $600$ MiB/rank moved by `all_reduce` above, which explains its ~1.8× longer wall-clock time despite equal or higher achieved bandwidth):
   $$\text{sent\_bytes} = (p - 1) D, \qquad B_{\text{eff}} = \frac{(p - 1) D}{p \cdot T} = \frac{p-1}{p}\frac{D}{T}$$
 
 ### Recorded Multi-GPU Benchmark Results
-| Run | Operation | Time (4 GPUs, 100 MiB elems) | Measured Bandwidth | Source |
+| Run | Operation | Time (4 GPUs, 100×1024² FP32 elements) | Measured Bandwidth | Source |
 | --- | --- | ---: | ---: | --- |
 | **Spring 2025** | `all_reduce` | 2.11–2.16 ms | **272–278 GB/s** | `lecture_08_stdout.txt:68-75` |
-| **Spring 2025** | `reduce_scatter` | 3.92–4.06 ms | **72–75 GB/s** *(4× undercount; see [errata](#errata-in-the-official-materials))* | `lecture_08_stdout.txt:76-83` |
+| **Spring 2025** | `reduce_scatter` | 3.92–4.06 ms | **72–75 GB/s** *(4× undercount, true 289–299; see [errata](#errata-in-the-official-materials))* | `lecture_08_stdout.txt:76-83` |
 | **Spring 2026** | `all_reduce` | 1.38–1.60 ms | **366–426 GB/s** | `lecture_07_stdout.txt:48-55` |
 | **Spring 2026** | `reduce_scatter` | 2.39–2.61 ms | **450–490 GB/s** | `lecture_07_stdout.txt:56-63` |
+
+The scripts divide by $1024^3$, so these "GB/s" are GiB/s.
 
 ---
 
@@ -134,7 +137,7 @@ for step in range(num_steps):
         x = x @ param
         x = F.gelu(x)
     loss = x.square().mean()
-    loss.backward()
+    loss.backward()  # the script runs one step; add optimizer.zero_grad() for more
     for param in params:
         dist.all_reduce(tensor=param.grad, op=dist.ReduceOp.AVG, async_op=False)
     optimizer.step()
@@ -172,18 +175,18 @@ for x in micro_batches:
 
 - **Swapped lecture numbering:** Spring 2025 **L08** (`lecture_08.py`) moved to Spring 2026 **L07** ([`lecture_07.py`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_07.py)); Spring 2025 **L07** slides moved to Spring 2026 **L08**.
 - **Infrastructure:** Spring 2025 ran via SSH (`lecture_08_remote_execute.sh` → Together AI cluster); Spring 2026 runs on **Modal** with **CUDA 13.2.0** (`lecture_07_stdout.txt:1-13`).
-- **Bandwidth benchmark fix & faster hardware:** Spring 2026 reports **366–426 GB/s** (`all_reduce`) and **450–490 GB/s** (`reduce_scatter`), fixing the stale 4× undercount present in Spring 2025's captured stdout!
-- **Added concepts in Spring 2026 executable:** `all-to-all` collective explanation (MoEs), explicit **RDMA** distinction, **GB200/GB300 NVL72** mention, and explicit `torch.cuda.synchronize = lambda: None` fallback for CPU runs.
+- **Bandwidth benchmark fix and a new run:** Spring 2026 reports **366–426 GB/s** (`all_reduce`) and **450–490 GB/s** (`reduce_scatter`), fixing the stale 4× undercount present in Spring 2025's captured stdout!
+- **Added concepts in Spring 2026 executable:** `all-to-all` collective explanation (MoEs), explicit **RDMA** distinction, **GB200/GB300 NVL72** coverage, and explicit `torch.cuda.synchronize = lambda: None` fallback for CPU runs.
 
 ---
 
 ## Common Pitfalls, Gotchas & Subtle Facts
 
-- **Collective deadlock (#1 distributed bug):** Every rank in the process group must invoke every collective in the same order, or the run hangs forever.
-- **`ReduceOp.AVG` vs. `ReduceOp.SUM` in DDP:** With local microbatch loss means, `AVG` reconstructs the true global-batch gradient; `SUM` scales the effective learning rate by `world_size`.
+- **Collective deadlock:** Every rank in the process group must invoke every collective in the same order, or the run hangs forever.
+- **`ReduceOp.AVG` vs. `ReduceOp.SUM` in DDP:** With local microbatch loss means, `AVG` reconstructs the true global-batch gradient; `SUM` gives gradients `world_size` times larger. With SGD that multiplies the effective learning rate; AdamW normalizes by the gradient scale, so there it mostly disturbs gradient clipping and $\epsilon$. `AVG` exists only on the NCCL backend, so on gloo use `SUM` and divide.
 - **Nondeterministic print ordering ≠ nondeterministic math:** Output lines in `lecture_08_stdout.txt:44-47` print ranks `3, 0, 1, 2`, yet after `all_reduce` every rank holds the exact same `[6., 10., 14., 18.]`.
 - **`all_reduce` mutates in place:** Don't pass a tensor whose pre-reduction value you still need.
-- **`find_unused_parameters` bucket stall (production DDP):** An unused parameter never produces a gradient, stalling its gradient bucket unless flagged.
+- **`find_unused_parameters` bucket stall (production DDP):** A parameter with no gradient leaves its bucket incomplete. PyTorch usually raises an error at the next forward pass; `find_unused_parameters=True` marks such parameters ready.
 
 ---
 
@@ -200,7 +203,7 @@ for x in micro_batches:
 
 ## Errata in the Official Materials
 
-- S2025 [`lecture_08_stdout.txt`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/var/traces/lecture_08_stdout.txt#L76-L83): the logged `reduce_scatter` bandwidth (72–75 GB/s) is 4× too low, because the log predates the `world_size` factor in the script. The logged durations give about 306 GB/s. The S2026 run reports 450–490 GB/s.
+- S2025 [`lecture_08_stdout.txt`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/var/traces/lecture_08_stdout.txt#L76-L83): the logged `reduce_scatter` bandwidth (72–75 GB/s) is 4× too low, because the log predates the `world_size` factor in the script. The logged durations (3.92–4.06 ms) give 289–299 GB/s in the script's units. The S2026 run reports 450–490 GB/s.
 - S2025 [`lecture_08.py:102`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_08.py#L102): 3.9 TB/s of HBM bandwidth is the H100 NVL figure. The H100 SXM5 has 3.35 TB/s.
 
 ---

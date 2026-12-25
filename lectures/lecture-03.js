@@ -9,7 +9,7 @@ registerLecture({
     "RoPE",
     "GQA"
   ],
-  "overview": "Modern LMs look remarkably alike: a decoder-only Transformer that is <strong>pre-norm + RMSNorm + SwiGLU + RoPE + GQA</strong>. Lecture 3 dissects each axis — what the 2017 original did, what changed, and <em>why</em> — separating the load-bearing choices (pre-norm, GQA for serving) from the near-flat basins everyone just copies (the exact FFN ratio).",
+  "overview": "Modern dense LMs converge on a single decoder template: <strong>pre-norm + RMSNorm + SwiGLU + RoPE + GQA</strong> with biases dropped. Lecture 3 dissects each axis from the 2017 Transformer — separating load-bearing mechanisms (pre-norm gradient stability, GQA decode bandwidth) from wide, near-flat hyperparameter basins governed by systems constraints.",
   "sections": [
     {
       "id": "recap",
@@ -86,7 +86,7 @@ registerLecture({
           "math": "x_{l+1} \\;=\\; x_l \\,+\\, \\mathrm{Sublayer}\\!\\big(\\mathrm{Norm}(x_l)\\big) \\qquad \\text{(pre-norm: unnormalized residual path)}"
         },
         {
-          "callout": "Pre-norm is the <em>one</em> near-universal consensus in the architecture (BERT and a lone OPT-350M are the post-norm holdouts). The unnormalized residual lets gradients flow undistorted, so you can crank the LR and skip warmup without the loss diverging — post-norm suffers gradient attenuation/spikes that kill deep models (Xiong 2020). A recent twist is 'double norm' — a second norm <em>outside</em> the residual stream (Grok, Gemma 2; OLMo 2 uses only non-residual post-norm).",
+          "callout": "Pre-norm is the <em>one</em> near-universal consensus in the architecture (BERT and a lone OPT-350M are the post-norm holdouts). The unnormalized residual lets gradients flow undistorted, so training tolerates larger learning rates and depends less on warmup. Post-norm suffers gradient attenuation and spikes that can make deep models diverge (Xiong 2020). A recent twist is 'double norm' — a second norm <em>outside</em> the residual stream (Grok, Gemma 2; OLMo 2 uses only non-residual post-norm).",
           "kind": "insight"
         },
         {
@@ -102,14 +102,14 @@ registerLecture({
           "math": "\\mathrm{RMSNorm}(x) = \\frac{x}{\\sqrt{\\tfrac1d\\sum_i x_i^2 + \\epsilon}}\\odot\\gamma \\qquad \\text{(no mean subtraction, no bias)}"
         },
         {
-          "p": "RMSNorm is used by LLaMA, PaLM, Chinchilla, T5; LayerNorm by GPT-1/2/3, OPT, GPT-J, BLOOM. The modern justification: <em>faster, and just as good</em> — fewer ops (no mean) and fewer params (no bias). The same logic kills bias terms broadly: most modern linear layers have none, for memory and optimization-stability reasons at a capacity cost that is empirically nil."
+          "p": "RMSNorm is used by LLaMA, Chinchilla, T5; LayerNorm by GPT-1/2/3, OPT, GPT-J, BLOOM. The modern justification: <em>faster, and just as good</em> — fewer ops (no mean) and fewer params (no bias). The same logic kills bias terms broadly: most modern linear layers have none, for memory and optimization-stability reasons, with little measured cost in quality."
         },
         {
-          "callout": "Normalization is a rounding error in FLOPs (matmuls dominate) — so why does it move wall-clock? Because <strong>FLOPs ≠ runtime</strong>. Norms are memory-bandwidth-bound (low arithmetic intensity); cutting the mean and bias reduces data movement and kernel work, which shows up in runtime (Ivanov et al. 2023). Narang 2020 even reports small quality gains.",
+          "callout": "Normalization is a rounding error in FLOPs (matmuls dominate) — so why does it move wall-clock? Because <strong>FLOPs ≠ runtime</strong>. Norms are memory-bandwidth-bound (low arithmetic intensity); cutting the mean and bias reduces data movement and kernel work, which shows up in runtime (Ivanov et al. 2020: in a BERT-large training profile, statistical normalization ops — LayerNorm and softmax combined — are 0.17% of FLOPs but 25.5% of runtime). Narang et al. 2021 also report a small quality gain.",
           "kind": "insight"
         },
         {
-          "callout": "Post-norm isn't strictly worse in expressivity — it can yield better-conditioned features — but it demands warmup and careful LR tuning, and the divergence risk grows with depth. At scale that trade simply isn't worth it.",
+          "callout": "Post-norm does not produce worse models when it trains. In the machine-translation experiments of Liu et al. 2020 it beat pre-norm in 7 of the 8 settings where it converged, but it diverged in the other 7 of 15. It needs careful warmup and LR tuning, and the divergence risk grows with depth, so it is a poor bet for one large run.",
           "kind": "pitfall"
         }
       ]
@@ -125,7 +125,7 @@ registerLecture({
           "h": "Gated linear units (*GLU)"
         },
         {
-          "p": "A GLU augments the first projection with a second linear term that <em>gates</em> it elementwise: \\(\\max(0,xW_1)\\) becomes \\(\\max(0,xW_1)\\otimes(xV)\\), adding a weight matrix \\(V\\) (this is ReGLU). Swap the activation on the gated branch to get the family — <strong>GeGLU</strong> (GeLU gate; T5 v1.1, Gemma 2/3) and <strong>SwiGLU</strong> (Swish gate, \\(\\mathrm{Swish}(z)=z\\,\\sigma(z)\\); LLaMA, PaLM, Mistral, OLMo, most models post-2023):"
+          "p": "A GLU augments the first projection with a second linear term that <em>gates</em> it elementwise: \\(\\max(0,xW_1)\\) becomes \\(\\max(0,xW_1)\\otimes(xV)\\), adding a weight matrix \\(V\\) (this is ReGLU). Swap the activation on the gated branch to get the family — <strong>GeGLU</strong> (GeLU gate; T5 v1.1, Gemma 2/3) and <strong>SwiGLU</strong> (SiLU / Swish-1 gate, \\(\\mathrm{Swish}(z)=\\mathrm{SiLU}(z)=z\\,\\sigma(z)\\); LLaMA, PaLM, Mistral, OLMo, most models post-2023):"
         },
         {
           "math": "\\mathrm{FF}_{\\mathrm{SwiGLU}}(x) = \\big(\\mathrm{Swish}(xW_1)\\otimes xV\\big)\\,W_2, \\qquad \\mathrm{Swish}(z) = z\\,\\sigma(z)"
@@ -141,11 +141,11 @@ registerLecture({
           "math": "d_{ff} \\;=\\; \\tfrac{2}{3}\\cdot 4\\,d_{model} \\;=\\; \\tfrac{8}{3}\\,d_{model} \\;\\approx\\; 2.67\\,d_{model}"
         },
         {
-          "callout": "This is exactly why LLaMA's FFN ratio is ~2.67, not 4 — it's a parameter-matching convention, not a different design. Shazeer's own verdict on <em>why</em> SwiGLU helps: 'we offer no explanation… divine benevolence.' The gains are small but consistent (Shazeer 2020, corroborated by Narang 2020).",
+          "callout": "This is why the original LLaMA's FFN ratio is ~2.67, not 4 (LLaMA-2 70B uses 3.5) — it's a parameter-matching convention, not a different design. Shazeer's own verdict on <em>why</em> SwiGLU helps: 'we offer no explanation… divine benevolence.' The gains are small but consistent (Shazeer 2020, corroborated by Narang et al. 2021).",
           "kind": "insight"
         },
         {
-          "callout": "GLU is helpful, not necessary: GPT-3 (plain GeLU) is fine, and outliers like Nemotron-340B (squared ReLU) and Falcon 2 11B (ReLU) work too. The case for SwiGLU is 'consistent, nearly free gain', not 'required'.",
+          "callout": "GLU is helpful, not necessary: GPT-3 (plain GeLU) is fine, and outliers like Nemotron-340B (squared ReLU) and Falcon 2 11B (ungated GeLU) work too. The case for SwiGLU is 'consistent, nearly free gain', not 'required'.",
           "kind": "note"
         }
       ]
@@ -155,7 +155,7 @@ registerLecture({
       "title": "Positional information: from sinusoids to RoPE",
       "blocks": [
         {
-          "p": "Self-attention is permutation-invariant, so position must be injected. Four generations: sinusoidal absolute → learned absolute → relative bias → rotary (RoPE), with ALiBi and NoPE as notable alternatives."
+          "p": "Without a mask, self-attention ignores order: permute the input tokens and the outputs are permuted the same way (it is permutation-equivariant). So position must be injected. Four generations: sinusoidal absolute → learned absolute → relative bias → rotary (RoPE), with ALiBi and NoPE as notable alternatives."
         },
         {
           "table": {
@@ -177,7 +177,7 @@ registerLecture({
               ],
               [
                 "Relative",
-                "add a (learned) bias into the attention logits",
+                "add a relative-offset term to the attention logits",
                 "T5, Gopher, Chinchilla"
               ],
               [
@@ -205,11 +205,11 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "RoPE is now the default (GPT-J/PaLM/LLaMA onward). Low frequencies (small \\(\\theta_k\\)) carry long-range position, high frequencies carry local order. The rotary <strong>base</strong> is the long-context knob: raising it (NTK/YaRN) or interpolating positions extends usable context beyond the training length.",
+          "callout": "RoPE is now the default (GPT-J/PaLM/LLaMA onward). Low frequencies (small \\(\\theta_k\\)) carry long-range position, high frequencies carry local order. The main long-context knob is the set of frequencies: NTK-aware scaling raises the rotary <strong>base</strong>, position interpolation compresses all positions equally, and YaRN slows the low-frequency pairs while leaving the high-frequency pairs alone.",
           "kind": "insight"
         },
         {
-          "callout": "RoPE does <em>not</em> extrapolate for free — quality degrades past the trained length because high-frequency rotations hit unseen angles. You must rescale the base or interpolate positions for longer contexts.",
+          "callout": "RoPE does <em>not</em> extrapolate for free — quality degrades past the trained length because the low-frequency pairs reach angles they never saw in training. (High-frequency pairs have already gone through full circles.) For longer contexts, raise the base or interpolate positions, usually with some fine-tuning.",
           "kind": "pitfall"
         },
         {
@@ -228,7 +228,7 @@ registerLecture({
           "math": "\\text{KV cache bytes} \\;=\\; 2 \\cdot b \\cdot n_{\\mathrm{layers}} \\cdot n_{kv} \\cdot d_{head} \\cdot T \\cdot (\\text{bytes/elt})"
         },
         {
-          "p": "That read is pure data movement: low arithmetic intensity, memory-bandwidth-bound. The KV cache — not FLOPs — caps the batch size and context length you can serve, and the direct lever is \\(n_{kv}\\), the number of K/V heads."
+          "p": "That read is pure data movement: low arithmetic intensity, memory-bandwidth-bound. For incremental MHA decoding over length \\(n\\), width \\(d\\), and batch \\(b\\), arithmetic intensity scales as \\(\\Theta\\big((\\tfrac{n}{d} + \\tfrac{1}{b})^{-1}\\big)\\) — maximized by large batches and short sequences. With MQA (1 KV head across \\(h\\) query heads), it improves to \\(\\Theta\\big((\\tfrac{1}{d} + \\tfrac{n}{dh} + \\tfrac{1}{b})^{-1}\\big)\\), shrinking the \\(n/d\\) cache term by \\(h\\times\\). The KV cache — not FLOPs — caps servable batch size and context length, and the direct lever is \\(n_{kv}\\)."
         },
         {
           "h": "MHA → MQA → GQA"
@@ -275,14 +275,14 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "GQA wins because the decode bottleneck is memory bandwidth, not arithmetic. Cutting KV heads 8× barely moves loss but multiplies servable batch/context — pure inference economics. This is why every serving-oriented model (LLaMA-2/3, Mistral, Qwen) ships GQA.",
+          "callout": "GQA wins because the decode bottleneck is memory bandwidth, not arithmetic. Cutting KV heads 8× (e.g., LLaMA-2 70B at \\(T=4096\\), bf16: 1.34 GB vs. 10.7 GB for MHA) barely moves loss while multiplying servable batch/context — pure inference economics. This is why LLaMA-2 70B, LLaMA 3, Mistral 7B and Qwen2 use GQA. DeepSeek-V2/V3 attack the same bottleneck with MLA, which caches a compressed latent instead.",
           "kind": "insight"
         },
         {
-          "p": "<strong>QK-norm</strong>: RMS/LayerNorm the queries and keys <em>before</em> the softmax to stop attention logits from blowing up — a stability trick from vision/multimodal (Dehghani 2023, Chameleon), now in DCLM, OLMo 2, Gemma 2. Separately, <strong>sparse / sliding-window</strong> attention (GPT-3's sparse blocks; Mistral's sliding window) caps the quadratic cost; modern models interleave full and local layers (e.g. every 4th layer full in Command A; also LLaMA 4, Gemma)."
+          "p": "<strong>QK-norm</strong>: RMS/LayerNorm the queries and keys <em>before</em> the softmax to stop attention logits from blowing up — a stability trick from vision/multimodal (Dehghani 2023, Chameleon), now in DCLM, OLMo 2, Gemma 3. Separately, <strong>sparse / sliding-window</strong> attention (GPT-3's sparse blocks; Mistral's sliding window) caps the quadratic cost; modern models interleave full and local layers (e.g. every 4th layer full in Command A; also LLaMA 4, Gemma)."
         },
         {
-          "callout": "Softmaxes are the usual suspects in training blow-ups (exponentials, near-zero denominators). QK-norm, the z-loss (PaLM: penalize \\(\\log^2 Z\\)), and logit soft-capping (Gemma 2's \\(c\\cdot\\tanh(\\cdot/c)\\)) all exist to tame the same failure mode.",
+          "callout": "Softmaxes are the usual suspects in training blow-ups (exponentials, near-zero denominators). <strong>QK-norm</strong> stabilizes the <em>attention</em> softmax; <strong>z-loss</strong> (PaLM: add \\(c\\cdot\\log^2 Z\\), \\(c\\approx 10^{-4}\\)) stabilizes the <em>output</em> softmax by anchoring \\(\\log Z \\approx 0\\) so shift-invariant logits cannot drift; and <strong>logit soft-capping</strong> (Gemma 2: \\(c\\cdot\\tanh(\\cdot/c)\\)) hard-bounds logit magnitude.",
           "kind": "pitfall"
         }
       ]
@@ -338,10 +338,10 @@ registerLecture({
           }
         },
         {
-          "p": "<strong>Vocab:</strong> monolingual models need only 30–50k (LLaMA 32k, GPT-2/3 50k); multilingual/production systems run 100–250k (PaLM 256k, Qwen 152k, GPT-4 ~100k). <strong>Weight tying</strong> — sharing the input embedding with the output projection (Press &amp; Wolf 2017) — saves \\(|V|\\times d_{model}\\) params; it matters most for small models / large vocab, and many large models now <em>untie</em> because the saving is marginal and untied scores slightly better."
+          "p": "<strong>Vocab:</strong> monolingual models need only 30–50k (LLaMA 32k, GPT-2/3 50k); multilingual/production systems run 100–250k (PaLM 256k, Qwen 152k, GPT-4 ~100k). <strong>Weight tying</strong> — sharing the input embedding with the output projection (Press &amp; Wolf 2017) — saves \\(|V|\\times d_{model}\\) params; it matters most for small models / large vocab, and many large models <em>untie</em> because the saving is marginal, and Narang et al. 2021 measured a small gain from untying. It is not universal: Gemma 2 ties at every size, including 27B."
         },
         {
-          "p": "<strong>Regularization:</strong> modern pretraining mostly drops dropout (trillions of tokens, single epoch → little memorization risk) but keeps weight decay. Andriushchenko 2023: weight decay here isn't about overfitting — it shapes optimization dynamics and interacts with the cosine LR schedule."
+          "p": "<strong>Regularization &amp; AdamW:</strong> modern pretraining mostly drops dropout (trillions of tokens, single epoch → little memorization risk) but keeps decoupled weight decay (typically \\(\\lambda = 0.1\\), with standard LLM AdamW \\(\\beta_1 = 0.9, \\beta_2 = 0.95, \\epsilon = 10^{-8}\\)). Andriushchenko et al. 2023 show weight decay here isn't preventing overfitting — it shapes optimization dynamics and interacts with the cosine LR schedule."
         },
         {
           "callout": "Treat these as near-flat basins, not sharp optima. Models converge on the defaults because the defaults are <em>fine</em> and the binding constraints (parallelism, latency, KV cache, language coverage) live elsewhere. Spend your tuning budget on data and scale, not on the FFN ratio.",
@@ -354,7 +354,7 @@ registerLecture({
       "title": "The 2025 consensus decoder",
       "blocks": [
         {
-          "p": "Stack the winners and you get the modern default — a decoder-only Transformer that is <strong>pre-norm + RMSNorm + SwiGLU + RoPE + GQA</strong>, no biases, often with QK-norm / z-loss for stability. LLaMA is the template; DeepSeek, Qwen, Mistral, and OLMo are variations on it."
+          "p": "Stack the winners and you get the modern default — a decoder-only Transformer that is <strong>pre-norm + RMSNorm + SwiGLU + RoPE + GQA</strong>, few or no biases, sometimes with QK-norm / z-loss for stability. LLaMA is the template; Qwen, Mistral, OLMo and DeepSeek (with MLA in place of GQA) are variations on it."
         },
         {
           "table": {
@@ -369,7 +369,7 @@ registerLecture({
                 "Norm placement",
                 "post-norm",
                 "pre-norm",
-                "clean residual → stable grads, larger LR, no warmup"
+                "clean residual → stable grads, larger LR, less need for warmup"
               ],
               [
                 "Norm type",
@@ -387,7 +387,7 @@ registerLecture({
                 "Positional",
                 "sinusoidal / learned absolute",
                 "RoPE",
-                "relative, decays with distance, context-extendable"
+                "depends only on relative offset; context extendable by rescaling"
               ],
               [
                 "Attention",
@@ -399,7 +399,7 @@ registerLecture({
                 "Biases",
                 "present",
                 "none",
-                "memory + optimization stability, nil capacity cost"
+                "memory + optimization stability, little quality cost"
               ]
             ]
           }
@@ -412,24 +412,24 @@ registerLecture({
           "kind": "key"
         },
         {
-          "p": "What's still genuinely contested — and where the next deltas will come from — is the same short list as in 2017: <strong>position handling</strong> (long-context: RoPE scaling, NoPE interleaving, sliding windows), <strong>activations / sparsity</strong> (MoE, squared-ReLU outliers), and <strong>tokenization</strong>."
+          "p": "What's still genuinely contested — and where the next deltas will come from — is where models already differ: <strong>position handling</strong> (long-context: RoPE scaling, NoPE interleaving, sliding windows), <strong>activations / sparsity</strong> (MoE, squared-ReLU outliers), and <strong>tokenization</strong>."
         }
       ]
     }
   ],
   "takeaways": [
-    "Pre-norm is the one near-universal architecture consensus: a clean (unnormalized) residual path → stable gradients, larger LRs, no warmup.",
-    "RMSNorm and dropping biases are efficiency plays — equal quality, fewer params/ops, less memory movement (FLOPs ≠ runtime).",
-    "SwiGLU gives small, consistent gains and is ~free once you set \\(d_{ff}=\\tfrac{8}{3}d_{model}\\) to keep parameters constant.",
-    "RoPE rotates Q/K by an angle ∝ position so attention depends only on the relative offset; the rotary base is the long-context knob (it doesn't extrapolate for free).",
-    "GQA shrinks the KV cache (decode is memory-bound) with negligible quality loss — an inference-economics win, not a quality one.",
-    "Most hyperparameters (FFN ratio, head dim, aspect ratio) are wide basins; systems constraints, not loss, pick the value.",
-    "The 2025 consensus decoder = pre-norm + RMSNorm + SwiGLU + RoPE + GQA — copy the load-bearing parts, treat the rest as defaults."
+    "<strong>Pre-norm</strong> is the lone near-universal architectural consensus: keeping an unnormalized residual path stabilizes gradients, enables larger LRs, and reduces warmup sensitivity.",
+    "<strong>RMSNorm</strong> and dropping biases cut memory-bandwidth traffic with no quality loss (FLOPs ≠ runtime: in Ivanov et al. 2020's BERT profile, normalization ops are 0.17% of FLOPs but 25.5% of runtime).",
+    "<strong>SwiGLU</strong> delivers small, consistent parameter-matched gains at \\(d_{ff} = \\tfrac{8}{3}d_{model}\\) (three matrices instead of two).",
+    "<strong>RoPE</strong> rotates \\(Q, K\\) in 2-D pairs at every layer so \\((R_i q)^\\top(R_j k) = q^\\top R_{j-i} k\\) depends only on relative offset; long-context extension requires raising the base or interpolating frequencies (NTK / YaRN).",
+    "<strong>GQA</strong> cuts decode KV-cache size and HBM traffic by \\(H/G\\times\\) (e.g., 8× in LLaMA-2 70B) with negligible quality loss — solving a memory-bandwidth bottleneck, not an accuracy one.",
+    "<strong>Softmax stability</strong>: QK-norm bounds attention logits; z-loss (\\(c\\log^2 Z\\)) anchors output logits; soft-capping bounds logits via \\(c\\tanh(\\cdot/c)\\).",
+    "<strong>Hyperparameter basins</strong>: FFN ratio (1–10×), head dim (\\(n_h d_h \\approx d_{model}\\)), and aspect ratio (100–200) are broad near-flat basins chosen by systems constraints; modern pretraining drops dropout and keeps AdamW weight decay (\\(\\lambda = 0.1\\)) for optimization dynamics."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 3 trace (Tatsu Hashimoto)",
-      "url": "https://cs336.stanford.edu/lectures/?trace=lecture_03"
+      "label": "CS336 Lecture 3 slides, Spring 2025 (Tatsu Hashimoto)",
+      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%203%20-%20architecture.pdf"
     },
     {
       "label": "Vaswani et al. 2017 — Attention Is All You Need",
@@ -458,216 +458,228 @@ registerLecture({
     {
       "label": "Ainslie et al. 2023 — GQA",
       "url": "https://arxiv.org/abs/2305.13245"
+    },
+    {
+      "label": "Narang et al. 2021 — Do Transformer Modifications Transfer Across Implementations and Applications?",
+      "url": "https://arxiv.org/abs/2102.11972"
+    },
+    {
+      "label": "Liu et al. 2020 — Understanding the Difficulty of Training Transformers",
+      "url": "https://arxiv.org/abs/2004.08249"
+    },
+    {
+      "label": "Ivanov et al. 2020 — Data Movement Is All You Need",
+      "url": "https://arxiv.org/abs/2007.00072"
     }
   ],
   "quiz": [
     {
       "id": 1,
       "section": "Architecture",
-      "q": "Across modern dense LMs, which single architecture choice does the lecture flag as the near-universal consensus (vs. 'low consensus' elsewhere)?",
+      "q": "Which departure from the 2017 Transformer does the lecture single out as the one almost every model agrees on?",
       "options": [
-        "Pre-norm placement of the normalization",
-        "RMSNorm over LayerNorm",
-        "RoPE positional embeddings",
-        "SwiGLU feed-forward"
+        "Rotary positions",
+        "Pre-norm placement",
+        "Gated activations",
+        "Grouped KV heads"
       ],
-      "answer": 0,
-      "explain": "Pre-norm is 'the one thing everyone agrees on'; BERT and a stray OPT-350M are the post-norm exceptions. The other axes still vary across models."
+      "answer": 1,
+      "explain": "The lecture calls pre-norm the one thing everyone agrees on, with OPT-350M as a stray exception. Position embeddings, activations and KV-head counts still vary between models."
     },
     {
       "id": 2,
       "section": "Normalization",
-      "q": "Why does pre-norm train more stably than post-norm at scale?",
+      "q": "What makes very deep post-norm Transformers harder to train than pre-norm ones?",
       "options": [
-        "It adds parameters that raise capacity",
-        "It leaves the residual path a clean identity, so gradients propagate undistorted — enabling larger LRs and removing warmup",
-        "It normalizes across the batch instead of the feature dimension",
-        "It ties the embedding and output matrices"
+        "Each sublayer reads raw activations, so its inputs can overflow",
+        "Each norm averages over the batch, so small batches add noise",
+        "Each residual sum goes through a norm, which distorts gradients",
+        "Each residual branch is dropped, so early layers never get updates"
       ],
-      "answer": 1,
-      "explain": "Pre-norm keeps the residual highway unnormalized; post-norm suffers gradient attenuation/spikes. Original stated benefit: no warmup; modern: stability + larger LRs."
+      "answer": 2,
+      "explain": "Post-norm computes Norm(x + F(x)), so no identity path runs from top to bottom, and gradients shrink or spike with depth. Pre-norm computes x + F(Norm(x)), which leaves the residual path untouched and tolerates larger learning rates."
     },
     {
       "id": 3,
       "section": "Normalization",
-      "q": "RMSNorm differs from LayerNorm precisely by:",
+      "q": "Take x = (3, 3, 3, 3), gain 1, bias 0 and negligible ε. What do the two norms return for each entry?",
       "options": [
-        "Normalizing over the batch dimension",
-        "Replacing the L2 norm with an L1 norm",
-        "Dropping mean-centering and the bias term — only dividing by the RMS and rescaling by a gain",
-        "Adding a learned bias and removing the gain"
+        "LayerNorm 0, RMSNorm 1",
+        "LayerNorm 1, RMSNorm 0",
+        "LayerNorm 0, RMSNorm 0.5",
+        "LayerNorm 1, RMSNorm 0.5"
       ],
-      "answer": 2,
-      "explain": "RMSNorm = x / sqrt(mean(x^2)+eps) · gamma. No mean subtraction, no bias — fewer ops and fewer params than LayerNorm."
+      "answer": 0,
+      "explain": "LayerNorm subtracts the mean, so a constant vector becomes 0. RMSNorm only divides by the root-mean-square, 3/3 = 1. Getting 0.5 means dividing by the L2 norm (6) and forgetting the mean over d."
     },
     {
       "id": 4,
       "section": "Normalization",
-      "q": "Normalization is a negligible share of FLOPs, yet RMSNorm still cuts wall-clock training time. Best explanation?",
+      "q": "A training profile shows normalization at 0.2% of the FLOPs but 25% of the runtime. What explains the gap?",
       "options": [
-        "It enables lower-precision matmuls",
-        "It reduces the number of transformer layers",
-        "It removes the attention softmax",
-        "Norms are memory-bandwidth-bound (low arithmetic intensity); FLOPs ≠ runtime, so removing mean/bias cuts data movement and kernel work"
+        "It moves a lot of data for each FLOP, so memory traffic is the limit",
+        "It handles tokens one after another, so it cannot use the GPU",
+        "It takes square roots, so each element costs hundreds of FLOPs",
+        "It needs means from other GPUs, so it waits on the network"
       ],
-      "answer": 3,
-      "explain": "Matmuls dominate FLOPs, but norms are memory-bound. Data movement, not arithmetic, is what RMSNorm saves (Ivanov 2023); Narang 2020 even sees small quality gains."
+      "answer": 0,
+      "explain": "Norms do a few operations on every value they load, so they are limited by memory bandwidth, not arithmetic. This is why RMSNorm, with no mean and no bias, can save time while hardly changing the FLOP count. Costly square roots would show up in the FLOP share."
     },
     {
       "id": 5,
       "section": "Activations",
-      "q": "With a SwiGLU FFN, why set the hidden width to about (8/3)·d_model instead of 4·d_model?",
+      "q": "A model has d_model = 4096. Which SwiGLU hidden width gives about the same parameter count as a ReLU FFN with d_ff = 4·d_model?",
       "options": [
-        "GLUs use three weight matrices instead of two, so shrinking d_ff by 2/3 holds the parameter count constant",
-        "SwiGLU requires power-of-two dimensions",
-        "It matches the vocabulary size",
-        "It raises the effective FFN ratio above 4×"
+        "8,192",
+        "10,923",
+        "12,288",
+        "16,384"
       ],
-      "answer": 0,
-      "explain": "ReLU FFN has W1, W2; a GLU adds a gate matrix V (three matrices). Scaling 4·d_model by 2/3 → (8/3)·d_model keeps params fixed."
+      "answer": 1,
+      "explain": "A GLU has three matrices instead of two, so 3·d_ff = 2·(4·4096), giving d_ff = (8/3)·4096 ≈ 10,923. Keeping 16,384 would add 50% more FFN parameters."
     },
     {
       "id": 6,
       "section": "Activations",
-      "q": "What is the honest researcher takeaway on gated activations like SwiGLU?",
+      "q": "Which statement about SwiGLU matches the evidence presented in the lecture?",
       "options": [
-        "They are required for a working LM",
-        "Gains are small but consistent and not well understood (Shazeer: 'divine benevolence'); GPT-3 with plain GeLU is still fine",
-        "They give large (>2 perplexity) gains",
-        "They trade quality for inference speed"
+        "Small, steady gains that disappear once parameters are matched",
+        "Large gains at equal size, as the theory of gating had predicted",
+        "Large gains that leave ungated models unable to compete",
+        "Small, steady gains at equal size, with no clear explanation"
       ],
-      "answer": 1,
-      "explain": "*GLU isn't necessary (GPT-3, Nemotron squared-ReLU, Falcon ReLU all work) but yields small, consistent gains; Shazeer offers no real mechanism."
+      "answer": 3,
+      "explain": "Shazeer 2020 and Narang et al. 2021 find modest gains in parameter-matched tests, and Shazeer credits “divine benevolence”, not theory. GPT-3 and Nemotron-340B show that a strong model does not need a GLU."
     },
     {
       "id": 7,
       "section": "Positions",
-      "q": "What property does RoPE enforce that absolute (sinusoidal/learned) embeddings do not?",
+      "q": "With RoPE, a query at position 5 and a key at position 3 give some attention score. At which positions would the same two vectors give exactly that score?",
       "options": [
-        "The embedding is added once at the input layer",
-        "Absolute position is linearly decodable from the logits",
-        "The attention inner product ⟨f(x,i), f(y,j)⟩ depends only on the relative offset i−j",
-        "Positions are learned separately per head"
+        "Query at 6, key at 2",
+        "Query at 3, key at 5",
+        "Query at 105, key at 103",
+        "Query at 10, key at 6"
       ],
       "answer": 2,
-      "explain": "RoPE is designed so the QK inner product is a function of i−j only; absolute schemes leave non-relative cross-terms in the product."
+      "explain": "The score depends only on the signed offset between query and key, here 2. Swapping the positions flips the sign of the offset, and doubling both positions doubles it."
     },
     {
       "id": 8,
       "section": "Positions",
-      "q": "Mechanically, how does RoPE inject position?",
+      "q": "Where does RoPE act in the network?",
       "options": [
-        "Adds sinusoids to the token embedding",
-        "Subtracts a learned scalar from each attention logit",
-        "Concatenates a one-hot position vector",
-        "Rotates paired query/key coordinates by an angle proportional to position, exploiting rotation-invariance of inner products — reapplied every layer"
+        "On the queries and keys in every attention layer",
+        "On the queries, keys and values in every attention layer",
+        "On the token embeddings before the first attention layer",
+        "On the attention logits, as a bias in every layer"
       ],
-      "answer": 3,
-      "explain": "Pair coordinates and rotate each 2-D pair by i·theta_k. (R_i q)·(R_j k) = q·R_{j-i}·k depends only on j−i. Applied at every attention layer."
+      "answer": 0,
+      "explain": "Each layer rotates its queries and keys by angles proportional to position. Values are not rotated: position only needs to affect the query–key inner product. Adding a bias to the logits is what T5 and ALiBi do."
     },
     {
       "id": 9,
       "section": "Positions",
-      "q": "ALiBi adds a head-specific linear penalty −m·(i−j) to the attention logits (no position embeddings). Its headline benefit is:",
+      "q": "Which problem was ALiBi's distance penalty −m·(i−j) designed to solve?",
       "options": [
-        "Strong length extrapolation — train on short contexts, evaluate on much longer ones",
-        "Lower KV-cache memory",
-        "Eliminating the softmax",
-        "Tying input and output embeddings"
+        "Serving long prompts without the KV cache growing",
+        "Avoiding quadratic attention cost on long inputs",
+        "Making distant tokens count more in long documents",
+        "Handling inputs longer than any seen in training"
       ],
-      "answer": 0,
-      "explain": "ALiBi (Press 2022) was built for train-short/test-long extrapolation. NoPE (no positions) is also surprisingly viable and now interleaved with RoPE+SWA."
+      "answer": 3,
+      "explain": "The paper's title is “Train Short, Test Long”. The penalty favors nearby tokens at any length. It does not shrink the cache, and every pair of positions is still scored."
     },
     {
       "id": 10,
       "section": "Attention",
-      "q": "Why is autoregressive decoding memory-bound while prefill/training is compute-bound?",
+      "q": "Which workload lets a GPU use the largest share of its FLOP/s while decoding with a KV cache?",
       "options": [
-        "Decode matmuls are larger than prefill matmuls",
-        "Decoding can't parallelize over the sequence; each step reads the entire KV cache to emit one token (low arithmetic intensity)",
-        "The softmax becomes O(n²) per token at decode",
-        "The FFN is skipped during prefill"
+        "Small batches of short sequences",
+        "Small batches of long sequences",
+        "Large batches of short sequences",
+        "Large batches of long sequences"
       ],
-      "answer": 1,
-      "explain": "Prefill processes all positions in parallel (high intensity). Decode is step-by-step and re-reads the whole KV cache per token → bandwidth-bound."
+      "answer": 2,
+      "explain": "A large batch spreads the cost of reading the weights over more tokens, and short sequences leave less cache to read per token. For multi-head attention, FLOPs per byte scale like (n/d + 1/b)⁻¹ with length n, width d and batch b."
     },
     {
       "id": 11,
       "section": "Attention",
-      "q": "How do MHA, MQA, and GQA relate?",
+      "q": "A model with 64 query heads has a 32 GB KV cache under standard multi-head attention. How big is the cache with GQA and 8 KV heads, all else equal?",
       "options": [
-        "MQA uses per-query KV heads; GQA shares one KV head across all queries",
-        "GQA enlarges the KV cache relative to MHA",
-        "MHA: H KV heads; MQA: 1 shared KV head; GQA: G groups of query heads share a KV head — a knob between the two",
-        "MQA improves quality over MHA"
+        "0.5 GB",
+        "4 GB",
+        "8 GB",
+        "32 GB"
       ],
-      "answer": 2,
-      "explain": "GQA interpolates: G=H is MHA, G=1 is MQA. LLaMA-2 70B uses G=8 with ≈ no quality loss; MQA has a small PPL hit (Shazeer 2019, Ainslie 2023)."
+      "answer": 1,
+      "explain": "The cache is proportional to the number of KV heads: 32 × 8/64 = 4 GB. 0.5 GB is MQA, with a single KV head. The number of query heads does not affect the cache."
     },
     {
       "id": 12,
       "section": "Attention",
-      "q": "What does QK-norm do, and why?",
+      "q": "A run becomes unstable because the logits of the attention softmax grow very large. Which change targets that directly?",
       "options": [
-        "Caps output logits with tanh to bound their magnitude",
-        "Shares KV heads to shrink the cache",
-        "Normalizes the FFN hidden activations",
-        "RMS/LayerNorms the queries and keys before the softmax to prevent attention-logit blow-ups (training stability)"
+        "Penalize log² Z of the output softmax",
+        "Share key and value heads among queries",
+        "Normalize the values before they are averaged",
+        "Normalize queries and keys before their product"
       ],
       "answer": 3,
-      "explain": "QK-norm normalizes Q and K pre-softmax (Dehghani 2023 → DCLM, OLMo 2, Gemma 2). Softmaxes are the usual blow-up source; z-loss and logit soft-capping target the same failure mode."
+      "explain": "QK-norm bounds the size of the query–key products before the softmax sees them. The z-loss, log² Z, treats a similar problem in the output softmax, which is a different layer."
     },
     {
       "id": 13,
       "section": "Hyperparameters",
-      "q": "FFN ratios cluster at 4× (ungated) / ~2.67× (GLU). What does T5-11B's 64× multiplier teach?",
+      "q": "T5-11B used d_ff = 64·d_model, while its successor T5 v1.1 went back to about 2.5×. What is the most reasonable conclusion?",
       "options": [
-        "These ratios are soft basins, not laws — but T5 v1.1 reverting to ~2.5× suggests 64× was suboptimal",
-        "64× is the true optimum",
-        "A larger FFN ratio always lowers loss",
-        "The ratio must equal the number of heads"
+        "The ratio is a hard limit, since models beyond 4× do not train",
+        "The ratio is flexible, but 64× was probably not the best choice",
+        "The ratio is irrelevant, so 64× and 2.5× should do equally well",
+        "The ratio should rise with size, and 64× suits an 11B model"
       ],
-      "answer": 0,
-      "explain": "Kaplan 2020 shows a broad 1–10× basin. T5's radical 64× works, but its successor reverts to ~2.5× GeGLU — evidence 64× was suboptimal, not that ratio is free."
+      "answer": 1,
+      "explain": "T5-11B works, so the usual ratios are not a law, and Kaplan et al. 2020 find a flat region from about 1× to 10×. But 64× lies far outside it, and the same line of models dropped it."
     },
     {
       "id": 14,
       "section": "Hyperparameters",
-      "q": "The aspect ratio d_model/n_layers sits in a wide 100–200 band. What actually pins the value?",
+      "q": "Within the usual range of d_model / n_layers, what does the lecture give as the main reason to prefer a wider, shallower model?",
       "options": [
-        "Loss degrades sharply outside the band",
-        "Systems constraints — deep models are harder to parallelize and have higher latency — not accuracy",
-        "The vocabulary size",
-        "The weight-decay coefficient"
+        "Lower loss, since width helps accuracy more than depth",
+        "Fewer FLOPs, since wide layers cost less per parameter",
+        "Lower latency, since fewer layers run in sequence",
+        "More stability, since wide layers train without any norms"
       ],
-      "answer": 1,
-      "explain": "Loss is flat across the band; depth is limited by parallelism and latency (Tay 2021), so systems, not loss, set the aspect ratio."
+      "answer": 2,
+      "explain": "Loss is nearly flat across the range, so systems constraints decide: layers run one after another, and deep models are harder to parallelize. Matmul cost per parameter is the same for wide and narrow layers."
     },
     {
       "id": 15,
       "section": "Hyperparameters",
-      "q": "Weight tying refers to:",
+      "q": "A model has |V| = 32,000 and d_model = 4096. How many parameters does weight tying save?",
       "options": [
-        "Sharing K and V projections across attention heads",
-        "Sharing weights across transformer layers",
-        "Sharing the input embedding matrix with the output (unembedding) projection, saving |V|·d_model params",
-        "Coupling the learning rate to the batch size"
+        "16.8 million",
+        "65.5 million",
+        "131 million",
+        "262 million"
       ],
       "answer": 2,
-      "explain": "Tying (Press & Wolf 2017) reuses the embedding as the output projection; it matters most for small models / large vocab. Many large models untie since the saving is marginal."
+      "explain": "Tying reuses the input embedding as the output projection, which saves one |V| × d_model matrix: 32,000 × 4096 ≈ 131 million. 262 million counts both matrices, but one of them remains."
     },
     {
       "id": 16,
       "section": "Consensus",
-      "q": "The '2025 consensus' decoder is best summarized as:",
+      "q": "A decoder uses pre-norm, LayerNorm, a GeLU FFN, RoPE and GQA. Which two swaps bring it to the lecture's 2025 consensus design?",
       "options": [
-        "post-norm + LayerNorm + ReLU + sinusoidal + MHA",
-        "encoder–decoder + GeGLU + ALiBi + MQA",
-        "pre-norm + LayerNorm + GeLU + learned-absolute + MHA",
-        "pre-norm + RMSNorm + SwiGLU + RoPE + GQA (no biases)"
+        "RMSNorm and SwiGLU",
+        "RMSNorm and ALiBi",
+        "Post-norm and SwiGLU",
+        "ALiBi and full MHA"
       ],
-      "answer": 3,
-      "explain": "The LLaMA-style stack: pre-norm, RMSNorm, SwiGLU, RoPE, GQA, no biases — pre-norm and GQA are the load-bearing wins; the rest are cheap efficiency or small consistent gains."
+      "answer": 0,
+      "explain": "The consensus stack is pre-norm, RMSNorm, SwiGLU, RoPE and GQA, usually without biases. Pre-norm, RoPE and GQA are already in place, so only the norm type and the activation change."
     }
   ]
 });

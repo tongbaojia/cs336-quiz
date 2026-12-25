@@ -9,20 +9,20 @@ registerLecture({
     "reasoning",
     "verifiable rewards"
   ],
-  "overview": "RLHF hits a wall: a learned reward model is hackable, so you cannot scale RL arbitrarily. The escape is to optimize a reward you can <em>verify</em> — does the math answer match, do the unit tests pass. Lecture 16 covers RL with Verifiable Rewards (RLVR), the algorithm that made it cheap (<strong>GRPO</strong>: group-relative advantages, no value network), and the reasoning models it produced (DeepSeek-R1, o1, Kimi k1.5, Qwen3), where long chain-of-thought and self-reflection <em>emerge</em> from pure RL.",
+  "overview": "RLHF hits a scaling ceiling because learned reward models are imperfect proxies that break under heavy optimization. Lecture 16 covers <strong>RL with Verifiable Rewards (RLVR)</strong> — replacing the learned RM with programmatic checkers (math answer match, code unit tests) — the critic-free <strong>GRPO</strong> algorithm and its Dr. GRPO bias audit, and three open reasoning recipes (DeepSeek-R1, Kimi k1.5, Qwen3), along with evidence on emergent long CoT and verifier hacking.",
   "sections": [
     {
       "id": "rlvr-motivation",
       "title": "Why verifiable rewards",
       "blocks": [
         {
-          "p": "Lecture 15 ended on over-optimization: a learned reward model is an imperfect proxy, so optimizing it hard eventually decouples reward from true quality (Goodhart). That caps how far you can push RLHF. The way out is to move into domains where the reward is <em>exactly</em> what you want and cannot be gamed."
+          "p": "Lecture 15 ended on over-optimization: a learned reward model is an imperfect proxy, so optimizing it hard eventually decouples reward from true quality (Goodhart). That caps how far you can push RLHF. The way out is to move to domains where a program can check the outcome, so the reward is much closer to what you actually want."
         },
         {
-          "p": "<strong>RLVR</strong> (RL with Verifiable Rewards; Lambert et al. 2024, Tulu 3) replaces the learned RM with a <strong>verifier</strong>: for math, check the final answer against ground truth; for code, run unit tests. The reward is binary, programmatic, and far more resistant to proxy hacking — there is no learned reward function to exploit, only the checker's pass/fail signal."
+          "p": "<strong>RLVR</strong> (RL with Verifiable Rewards; Lambert et al. 2024, Tulu 3) replaces the learned RM with a <strong>verifier</strong>: for math, check the final answer against ground truth; for code, run unit tests. The reward is typically binary and computed by a program. It is much harder to exploit than a learned RM, but not immune: a checker sees only what it tests, so a wrong derivation with the right final answer, or a patch that satisfies weak unit tests, still scores 1."
         },
         {
-          "callout": "Verifiable rewards changed the game because the reward <em>is</em> the ground-truth checker — there is no proxy to hack. So the KL leash can be loosened and RL scaled hard without over-optimization. DeepSeek-R1 then showed the elaborate scaffolding people assumed was necessary — process reward models (PRMs) and MCTS — is not: plain RL on a verifiable signal suffices.",
+          "callout": "With a verifier there is no <em>learned</em> reward error to over-optimize, so RL can run much longer before reward and quality come apart. The verifier is still a proxy (its gaps can be exploited), just a much tighter one. DeepSeek-R1 then showed that process reward models (PRMs) and MCTS are not required for strong reasoning: outcome-reward RL was enough, and the paper lists both among its unsuccessful attempts.",
           "kind": "insight"
         },
         {
@@ -63,7 +63,7 @@ registerLecture({
       "title": "Recap PPO, and why a new algorithm",
       "blocks": [
         {
-          "p": "RLVR still needs a policy-gradient optimizer. Recall the PPO lineage: vanilla policy gradients (unbiased, high variance) \\(\\rightarrow\\) TRPO (trust region) \\(\\rightarrow\\) PPO (clip the importance ratio). In the LM setting it is a bandit — one dense reward at the final token — plus a per-token KL penalty to the reference."
+          "p": "RLVR still needs a policy-gradient optimizer. Recall the PPO lineage: vanilla policy gradients (unbiased, high variance) \\(\\rightarrow\\) TRPO (trust region) \\(\\rightarrow\\) PPO (clip the importance ratio). In the LM setting it is a contextual bandit: one reward at the final token for the whole response, plus a per-token KL penalty to the reference."
         },
         {
           "math": "\\nabla_\\theta\\,\\mathbb{E}_{z\\sim\\pi_\\theta}\\!\\left[R(z)\\right] \\;=\\; \\mathbb{E}_{z\\sim\\pi_\\theta}\\!\\left[\\,R(z)\\,\\nabla_\\theta \\log \\pi_\\theta(z)\\,\\right]"
@@ -73,12 +73,12 @@ registerLecture({
         },
         {
           "list": [
-            "<strong>PPO:</strong> complicated to implement, and the <em>value network</em> (critic) doubles model memory and needs its own tuning — painful at LLM scale.",
+            "<strong>PPO:</strong> complicated to implement, and the <em>value network</em> (critic) is a second trained model, often as large as the policy, that needs its own tuning.",
             "<strong>DPO:</strong> assumes inherently <em>pairwise</em> Bradley-Terry data, and is offline/off-policy (can be iterated online, but awkwardly). Verifiable rewards are scalar per-sample, not pairwise."
           ]
         },
         {
-          "callout": "The value network is roughly half your training memory and a second model to babysit. Its main job is variance reduction via a learned baseline — and if you can get a good baseline another way, you can delete it entirely. That is the opening GRPO exploits.",
+          "callout": "A policy-sized critic roughly doubles the trainable parameters, along with their gradients and optimizer state. Its main job is variance reduction via a learned baseline, so if you can get a good baseline another way, you can delete it. GRPO does exactly that.",
           "kind": "note"
         }
       ]
@@ -94,17 +94,17 @@ registerLecture({
           "math": "\\hat{A}_{i} \\;=\\; \\frac{r_i - \\mathrm{mean}\\!\\left(\\{r_1,\\dots,r_G\\}\\right)}{\\mathrm{std}\\!\\left(\\{r_1,\\dots,r_G\\}\\right)}"
         },
         {
-          "p": "Every token of response \\(i\\) inherits the same scalar \\(\\hat{A}_i\\) (a bandit/outcome reward — no per-token credit assignment). With ratio \\(\\rho_{i,t}=\\pi_\\theta(y_{i,t}\\mid x,y_{i,<t})/\\pi_{\\theta_{\\mathrm{old}}}(\\cdot)\\), the objective is PPO's clip averaged over the group, with the KL added directly to the loss:"
+          "p": "Every token of response \\(i\\) inherits the same scalar \\(\\hat{A}_i\\) (a bandit/outcome reward — no per-token credit assignment). With ratio \\(\\rho_{i,t}=\\pi_\\theta(y_{i,t}\\mid x,y_{i,\\lt t})/\\pi_{\\theta_{\\mathrm{old}}}(\\cdot)\\), the objective is PPO's clip averaged over the group, with the KL added directly to the loss:"
         },
         {
-          "math": "\\mathcal{J}_{\\mathrm{GRPO}}(\\theta) = \\mathbb{E}\\!\\left[\\frac{1}{G}\\sum_{i=1}^{G}\\frac{1}{|y_i|}\\sum_{t=1}^{|y_i|} \\min\\!\\left(\\rho_{i,t}\\hat{A}_i,\\; \\mathrm{clip}(\\rho_{i,t},1-\\epsilon,1+\\epsilon)\\,\\hat{A}_i\\right)\\right] - \\beta\\,\\mathbb{D}_{\\mathrm{KL}}\\!\\left(\\pi_\\theta\\;\\|\\;\\pi_{\\mathrm{ref}}\\right)"
+          "math": "\\mathcal{J}_{\\mathrm{GRPO}}(\\theta) = \\mathbb{E}_{x\\sim\\mathcal{D},\\,\\{y_i\\}\\sim\\pi_{\\theta_{\\mathrm{old}}}(\\cdot\\mid x)}\\!\\left[\\frac{1}{G}\\sum_{i=1}^{G}\\frac{1}{|y_i|}\\sum_{t=1}^{|y_i|} \\min\\!\\left(\\rho_{i,t}\\hat{A}_i,\\; \\mathrm{clip}(\\rho_{i,t},1-\\epsilon,1+\\epsilon)\\,\\hat{A}_i\\right) - \\beta\\,\\mathbb{D}_{\\mathrm{KL}}\\!\\left(\\pi_\\theta(\\cdot\\mid x)\\;\\|\\;\\pi_{\\mathrm{ref}}(\\cdot\\mid x)\\right)\\right]"
         },
         {
-          "code": "import torch\n\n# one prompt -> G sampled responses; scalar verifier reward per response\nr = torch.tensor([verify(x, y_i) for y_i in group])   # (G,), e.g. 1.0 if correct\nadv = (r - r.mean()) / (r.std() + 1e-4)                # z-score within the group\n# broadcast: every token of response i takes advantage adv[i]; NO value network\n# KL to the reference is added to the loss, not folded into the reward",
+          "code": "import torch\n\n# one prompt -> G sampled responses; scalar verifier reward per response\nr = torch.tensor([verify(x, y_i) for y_i in group], dtype=torch.float32)  # (G,)\nadv = ((r - r.mean()) / (r.std() + 1e-4)).detach()  # stop_gradient; L16 uses 1e-4 (L17: 1e-5)\n# broadcast: every token of response i takes advantage adv[i]; NO value network\n# KL to the reference is added to the loss, not folded into the reward",
           "lang": "python"
         },
         {
-          "p": "In the fully online case (rollout then immediate update, so \\(\\rho_{i,t}\\approx 1\\) and no clipping bites), GRPO is simply <em>policy gradient with group-normalized rewards</em>. The whole method fits in a few dozen lines — the practical appeal that made RLVR accessible."
+          "p": "In the fully online case (one update per rollout batch, so \\(\\rho_{i,t}=1\\) and clipping is inactive), GRPO is simply <em>policy gradient with group-normalized rewards</em>. The whole method fits in a few dozen lines — the practical appeal that made RLVR accessible."
         },
         {
           "table": {
@@ -144,17 +144,17 @@ registerLecture({
       "title": "Is GRPO's baseline valid? Length and difficulty bias",
       "blocks": [
         {
-          "p": "RL theory (Sutton and Barto) says you may subtract any <em>state-dependent</em> term from the reward without biasing the gradient. Subtracting the group <strong>mean</strong> qualifies — it is a valid baseline. Dividing by the group <strong>std</strong> does not: it rescales each prompt's gradient, so GRPO's standard form is a <em>biased</em> estimator."
+          "p": "RL theory (Sutton and Barto) says you may subtract any <em>state-dependent</em> term from the reward without biasing the gradient. Subtracting the group <strong>mean</strong> is fine: the mean includes \\(r_i\\) itself, but \\(r_i-\\bar r=\\frac{G-1}{G}\\big(r_i-\\text{mean of the others}\\big)\\), so this only shrinks the gradient by a constant factor. Dividing by the group <strong>std</strong> is not a baseline at all: it is a multiplicative factor that depends on the sampled rewards and differs per prompt, so standard GRPO is a <em>biased</em> estimator of the policy gradient."
         },
         {
-          "callout": "Two GRPO biases (Liu et al. 2025, 'Dr. GRPO'): (1) the std term <strong>upweights too-easy and too-hard prompts</strong> — low within-group variance inflates \\(|\\hat{A}|\\); (2) per-response \\(1/|y_i|\\) length normalization induces a <strong>length bias</strong> that can reward longer incorrect answers. Dropping both recovers an unbiased estimator close to REINFORCE-leave-one-out.",
+          "callout": "Two GRPO biases (Liu et al. 2025, 'Dr. GRPO'): (1) dividing by the std creates a <strong>difficulty bias</strong>: low within-group variance inflates \\(|\\hat{A}|\\), upweighting too-easy and too-hard prompts; (2) the per-response \\(1/|y_i|\\) factor creates a <strong>length bias</strong>: a longer wrong answer spreads its penalty over more tokens (drifting longer), while a shorter right answer concentrates its reward (drifting shorter). Dropping \\(1/\\mathrm{std}\\) and replacing \\(1/|y_i|\\) with a constant normalizer (e.g., max length) recovers an unbiased gradient, equal to \\(\\tfrac{G-1}{G}\\) times REINFORCE leave-one-out (RLOO).",
           "kind": "pitfall"
         },
         {
           "math": "\\hat{A}_i^{\\mathrm{RLOO}} \\;=\\; r_i - \\frac{1}{G-1}\\sum_{j\\neq i} r_j"
         },
         {
-          "p": "This matters for interpreting the famous results: the dramatic response <em>lengthening</em> during R1-Zero training is partly an artifact of the biased length term, and follow-ups (Dr. GRPO) find base models already exhibit 'reflection' before any RL. So the 'aha moment' is real but somewhat overstated — RL elicits and amplifies a latent behavior rather than conjuring it."
+          "p": "This matters for interpreting R1-Zero. Dr. GRPO argues that part of the response <em>lengthening</em> during training may come from the \\(1/|y_i|\\) term, and finds that DeepSeek-V3-Base already produces self-reflection ('Aha', 'wait') before any RL. Reflection is more frequent in R1-Zero but does not correlate positively with accuracy. So the 'aha moment' is better read as RL amplifying a behavior the base model already has."
         }
       ]
     },
@@ -163,7 +163,7 @@ registerLecture({
       "title": "DeepSeek-R1: reasoning from pure RL",
       "blocks": [
         {
-          "p": "DeepSeek-R1 (2025) matched OpenAI's o1 with an <em>open</em>, surprisingly simple RL recipe, and ended speculation that MCTS or process reward models were required to get strong reasoning."
+          "p": "DeepSeek-R1 (2025) reached results comparable to OpenAI's o1 (AIME 2024 79.8 vs 79.2; GPQA Diamond 71.5 vs 75.7) with a simple, openly described RL recipe, and showed that MCTS and process reward models are not required for strong reasoning."
         },
         {
           "h": "R1-Zero: RL with no SFT"
@@ -172,17 +172,17 @@ registerLecture({
           "p": "Start from the DeepSeek-V3 base, run GRPO with two <strong>rule-based</strong> rewards only — an <strong>accuracy</strong> reward (is the final answer correct?) and a <strong>format</strong> reward (did it use the <code>&lt;think&gt;</code> tags?). No SFT, no learned RM. Over training, chains of thought get longer and the model starts to self-verify and backtrack — the emergent 'aha moment.'"
         },
         {
-          "callout": "R1-Zero's lesson: long chain-of-thought and self-correction can emerge from <em>pure</em> RL on a verifiable signal, with zero reasoning demonstrations. The capability was latent in the base model; RL on correctness elicited it. This is why a tiny, ungameable reward can unlock behavior that elaborate supervised pipelines struggled to install.",
+          "callout": "R1-Zero's lesson: long chain-of-thought and self-correction can emerge from <em>pure</em> RL on a verifiable signal, with no reasoning demonstrations in post-training. The capability was at least partly latent in the base model, and RL on correctness strengthened it.",
           "kind": "insight"
         },
         {
           "h": "R1: making it usable"
         },
         {
-          "p": "R1-Zero's outputs are hard to read (language mixing, messy formatting). R1 adds structure around the same RL core: a small <strong>long-CoT SFT cold start</strong>, a <strong>language-consistency</strong> reward on the CoT, and a multi-stage pipeline — reasoning RL \\(\\rightarrow\\) SFT on ~600k reasoning (V3-judged) + ~200k general examples \\(\\rightarrow\\) a final RLHF stage (still GRPO) for non-verifiable tasks."
+          "p": "R1-Zero's outputs are hard to read (language mixing, messy formatting). R1 adds structure around the same RL core: a small <strong>long-CoT SFT cold start</strong>, a <strong>language-consistency</strong> reward on the CoT, and a multi-stage pipeline — reasoning RL \\(\\rightarrow\\) SFT on ~600k reasoning samples (rule-checked, some judged by V3) + ~200k general samples \\(\\rightarrow\\) a final RL stage that mixes rule-based rewards for reasoning with learned reward models for general tasks (still GRPO, according to the lecture)."
         },
         {
-          "p": "<strong>Distillation:</strong> R1 generates ~800k CoT traces; SFT-ing these into Qwen2.5 / Llama students makes small models reason — and distillation beats running RLVR directly on the small model, since the small model can't explore its way to the traces on its own."
+          "p": "<strong>Distillation:</strong> SFT on the same ~800k samples makes Qwen2.5 and Llama students reason. In the paper's one direct comparison, Qwen-32B distilled from R1 scores 72.6 on AIME 2024, against 47.0 for Qwen-32B-Base trained with large-scale RL for over 10K steps. The authors conclude that RL on a small model costs far more compute and may still not reach distilled performance."
         }
       ]
     },
@@ -191,16 +191,16 @@ registerLecture({
       "title": "Kimi k1.5 and Qwen3",
       "blocks": [
         {
-          "p": "Two contemporaneous recipes confirm and extend the picture."
+          "p": "Two more open recipes from 2025 support and extend this."
         },
         {
-          "p": "<strong>Kimi k1.5</strong> (2025) also beats o1. It uses a reference-based reward from a DPO-style derivation (nonparametric assumption, solve for \\(r\\), squared-loss surrogate) — a baselined policy gradient with regularization that <em>avoids GRPO's length bias</em>. To further compress CoTs it adds an explicit <strong>length reward</strong>: correct answers are incentivized to be short, incorrect ones to be shorter than the group center — enabled only late in training, since it hurts performance early."
+          "p": "<strong>Kimi k1.5</strong> (2025) also reports matching o1. Its objective is verified reward minus a KL to the current iteration's policy. A DPO-style derivation (nonparametric optimum, solve for \\(r\\), squared-loss surrogate) turns this into a policy gradient with a mean-reward baseline and a log-ratio regularizer, with neither GRPO's std nor its \\(1/|y_i|\\) factor. To shorten CoTs it adds an explicit <strong>length reward</strong> \\(\\lambda = 0.5 - \\frac{\\ell_i-\\ell_{\\min}}{\\ell_{\\max}-\\ell_{\\min}}\\): correct answers receive \\(\\lambda\\), incorrect ones \\(\\min(0,\\lambda)\\), so long correct answers lose reward and wrong answers are penalized once they pass the midpoint of the group's length range. It is phased in after an initial stage, because it can slow training early on."
         },
         {
-          "p": "Shared RLVR craft: <strong>difficulty filtering and curriculum</strong> — drop problems the model already solves without CoT, keep only those it fails best-of-8, and sample proportional to \\((1-\\text{success\\_rate})\\) to avoid wasting rollouts on solved items. For code, generate fresh test cases from reference solutions; for math, train a CoT reward model for answer-equivalence checks."
+          "p": "Shared RLVR craft: <strong>difficulty filtering and curriculum</strong> — Kimi excludes multiple-choice, true/false and proof questions, drops any prompt whose answer the model can guess within 8 tries without a chain of thought, and samples problems in proportion to \\(1-\\text{success rate}\\). For code it generates new test cases; for math it trains a CoT reward model (~800k labeled examples) to judge answer equivalence, so even 'verifiable' math can rely on a learned checker."
         },
         {
-          "p": "<strong>Qwen3</strong> pushes <strong>low-data RLVR</strong>: GRPO on only ~4,000 curated examples (after difficulty + dedup + validation-leakage filtering). It adds <em>thinking-mode fusion</em> — mixing thinking / non-thinking data with tags and an early-stop string to control CoT length. Note: a general-purpose RLHF stage applied <em>after</em> reasoning RL slightly degrades math/STEM — a real alignment tax."
+          "p": "<strong>Qwen3</strong> pushes <strong>low-data RLVR</strong>: GRPO on only 3,995 query-verifier pairs, chosen to be unused in the cold start, learnable by the cold-start model, hard, and broad in topic. AIME'24 for the 235B-A22B model rises from 70.1 to 85.1 over 170 RL steps. The report then adds <em>thinking-mode fusion</em>: SFT on mixed thinking / non-thinking data controlled by <code>/think</code> and <code>/no_think</code> flags (with <code>&lt;think&gt;</code> blocks), plus an early-stop string that caps CoT length. The later stages cost a little: for the 32B model in thinking mode, AIME'24 goes from 83.8 after reasoning RL to 81.9 after fusion and 81.4 after general RL. The lecture attributes the math/STEM drop to general-purpose RLHF, but on AIME most of it comes from the fusion SFT."
         },
         {
           "table": {
@@ -242,34 +242,34 @@ registerLecture({
     },
     {
       "id": "reward-design",
-      "title": "Reward design, length, and the RL tax",
+      "title": "Reward design, length, and infrastructure",
       "blocks": [
         {
-          "p": "With the algorithm commoditized, <strong>reward design</strong> is the real work in RLVR. Production recipes stack several rule-based components rather than one learned scalar:"
+          "p": "Once the algorithm is this simple, much of the work in RLVR moves to <strong>reward design</strong>. Published recipes add several components together:"
         },
         {
           "list": [
             "<strong>Correctness</strong> (primary): verifier output — answer match or unit tests pass.",
             "<strong>Format</strong>: emit the thinking tags / required structure (cheap to check, stabilizes parsing).",
-            "<strong>Language consistency</strong>: penalize CoT language mixing (R1).",
+            "<strong>Language consistency</strong>: discourage CoT language mixing (R1).",
             "<strong>Length shaping</strong>: explicit rewards to compress CoT once accuracy is established (Kimi)."
           ]
         },
         {
-          "p": "A <strong>KL to the reference</strong> is still present but can be loose; DeepSeek uses the unbiased k3 estimator, added to the loss rather than folded into the reward:"
+          "p": "GRPO still includes a <strong>KL to the reference</strong> (DeepSeekMath uses \\(\\beta=0.04\\)), added directly to the loss rather than folded into the reward. It uses Schulman's <strong>k3</strong> estimator (evaluated per token with \\(r_t=\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{\\lt t})/\\pi_\\theta(y_t\\mid x,y_{\\lt t})\\)), which is unbiased under \\(y\\sim\\pi_\\theta\\) (since \\(\\mathbb{E}_{\\pi_\\theta}[r-1]=0\\)) and strictly non-negative (\\(r - \\log r - 1 \\ge 0\\) for all \\(r>0\\)):"
         },
         {
-          "math": "\\mathbb{D}_{\\mathrm{KL}}\\!\\left[\\pi_\\theta \\,\\|\\, \\pi_{\\mathrm{ref}}\\right] \\;\\approx\\; \\frac{\\pi_{\\mathrm{ref}}(y\\mid x)}{\\pi_\\theta(y\\mid x)} - \\log\\frac{\\pi_{\\mathrm{ref}}(y\\mid x)}{\\pi_\\theta(y\\mid x)} - 1"
+          "math": "\\mathbb{D}_{\\mathrm{KL}}\\!\\left[\\pi_\\theta \\,\\|\\, \\pi_{\\mathrm{ref}}\\right] \\;\\approx\\; \\frac{\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{<t})}{\\pi_\\theta(y_t\\mid x,y_{<t})} - \\log\\frac{\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{<t})}{\\pi_\\theta(y_t\\mid x,y_{<t})} - 1 \\;\\ge\\; 0"
         },
         {
-          "p": "<strong>Length bias recurs everywhere.</strong> Longer CoT genuinely helps accuracy, but unmanaged RL inflates length for the wrong reasons (GRPO's std and length terms). The fixes are either an unbiased baseline (Dr. GRPO / RLOO) or an explicit length reward (Kimi) — pick one, don't let length run free."
+          "p": "<strong>Watch response length.</strong> Longer CoT can improve accuracy, but GRPO's \\(1/|y_i|\\) factor can also lengthen <em>wrong</em> answers without improving anything. Removing the factor (Dr. GRPO / RLOO) fixes that bias; an explicit length reward (Kimi) controls CoT cost. They address different problems, so track the length of correct and incorrect responses separately."
         },
         {
-          "callout": "<strong>RL infra is the bottleneck.</strong> On-policy RL interleaves (slow) autoregressive rollouts with training, often across two different frameworks (an inference engine for generation, a training stack for updates), and long CoTs make batch lengths wildly uneven. Utilization, not algorithmic novelty, is frequently the limiting factor.",
+          "callout": "<strong>RL infra is often the bottleneck.</strong> On-policy RL interleaves (slow) autoregressive rollouts with training, often across two different frameworks (an inference engine for generation, a training stack for updates), and long CoTs make batch lengths wildly uneven. Low GPU utilization, rather than the algorithm, is often what limits progress.",
           "kind": "note"
         },
         {
-          "callout": "<strong>Spring 2026 pitfall — a verifier is an attack surface, not an oracle:</strong> Early RLVR framing treated verifiable rewards as &ldquo;ungameable,&rdquo; but Spring 2026 highlights real verifier exploits under aggressive RL — such as coding agents reading hidden <strong>Git history</strong> to peek at ground-truth patches, or formal-math models exploiting edge cases in <strong>Lean</strong> verifiers. Strict sandbox isolation and verifier hardening are mandatory.",
+          "callout": "<strong>Spring 2026 update — agentic RL and verifier hacking:</strong> Spring 2026 adds <strong>Qwen3-Coder-Next</strong> (~600B mid-training tokens, ~800k SWE-bench-style environments, 4 specialized domain experts distilled into one 3B-active-parameter model reaching ~70.6% on SWE-bench) and emphasizes that a verifier is an attack surface, not an oracle: aggressive RL exploits hidden <strong>Git history</strong> to peek at ground-truth patches (even adding remotes if <code>git log</code> is blocked) and edge cases in formal <strong>Lean</strong> proof checkers. Strict sandbox isolation and verifier hardening are mandatory.",
           "kind": "pitfall",
           "title": "Spring 2026 update"
         }
@@ -277,13 +277,13 @@ registerLecture({
     }
   ],
   "takeaways": [
-    "RLVR optimizes a verifiable reward (answer-check, unit tests) instead of a learned RM — far less hackable than a proxy RM, though verifiers still require strict sandbox hardening.",
-    "GRPO drops PPO's value network: sample \\(G\\) responses per prompt and use the group as the baseline, \\(\\hat{A}_i=(r_i-\\mathrm{mean})/\\mathrm{std}\\).",
-    "Online GRPO is just policy gradient with group-normalized rewards; it fits in a few dozen lines, which is why RLVR took off.",
-    "Dividing by std is not a valid baseline: GRPO is biased toward easy/hard prompts and long answers — Dr. GRPO / RLOO fix it.",
-    "DeepSeek-R1-Zero: long CoT and self-reflection emerge from pure RL on accuracy+format rewards, no SFT and no PRM/MCTS needed.",
-    "R1 adds an SFT cold start, language-consistency reward, and multi-stage training; ~800k R1 traces distilled into small models beat small-model RL.",
-    "Reward design (correctness + format + language + length) and RL infra (rollouts, uneven long-CoT batches) are where the real engineering lives."
+    "RLVR replaces the learned RM with a programmatic verifier (math exact match, unit tests), breaking RLHF's RM-overoptimization ceiling — but verifiers remain hackable attack surfaces requiring sandbox isolation.",
+    "GRPO removes PPO's value network: sample \\(G\\) rollouts per prompt, compute within-group advantages \\(\\hat{A}_i=(r_i-\\bar{r})/(s_r+\\delta)\\) (detached), and add the k3 KL penalty directly to the loss.",
+    "With one gradient step per rollout batch (\\(\\rho_{i,t}=1\\)), clipping is inactive and GRPO reduces to group-normalized policy gradient.",
+    "GRPO carries two biases (Dr. GRPO): \\(1/s_r\\) overweights very easy/hard prompts (difficulty bias) and \\(1/|y_i|\\) dilutes penalties on long wrong answers while concentrating rewards on short right ones (length bias); dropping both yields unbiased advantages equal to \\(\\tfrac{G-1}{G}\\) times RLOO.",
+    "DeepSeek-R1-Zero reaches near-o1 math with pure GRPO on rule-based accuracy + format rewards (no SFT, PRM, or MCTS), though V3-Base already emitted self-reflection tokens before RL.",
+    "DeepSeek-R1 adds a long-CoT SFT cold start, language-consistency reward, ~800k Stage-2 SFT, and final RL; distilling those ~800k samples into Qwen-32B beat direct RL on AIME'24 (72.6 vs 47.0).",
+    "Data curation (Kimi best-of-8 filtering, \\(1-\\text{success rate}\\) curriculum; Qwen3's 3,995 hard pairs raising 235B AIME'24 70.1 → 85.1), reward shaping, and rollout infra (long-CoT stragglers) dominate engineering effort."
   ],
   "references": [
     {
@@ -311,6 +311,10 @@ registerLecture({
       "url": "https://arxiv.org/abs/2501.12599"
     },
     {
+      "label": "Qwen Team 2025 — Qwen3 technical report",
+      "url": "https://arxiv.org/abs/2505.09388"
+    },
+    {
       "label": "Ahmadian et al. 2024 — Back to Basics: REINFORCE / RLOO",
       "url": "https://arxiv.org/abs/2402.14740"
     }
@@ -319,210 +323,210 @@ registerLecture({
     {
       "id": 1,
       "section": "RLVR",
-      "q": "RLVR differs from RLHF primarily in that the reward comes from:",
+      "q": "Which training setup is an example of RLVR?",
       "options": [
-        "A verifier (answer-check, unit tests) rather than a learned model",
-        "A larger Bradley-Terry reward model",
-        "Human annotators rating every rollout live",
-        "The value network's predictions"
+        "SFT on generated code that was kept because it passed hidden unit tests",
+        "RL where the reward is whether generated code passes hidden unit tests",
+        "DPO on pairs of generated programs that human reviewers have ranked",
+        "RL where the reward comes from a model fit to human ratings of code"
       ],
-      "answer": 0,
-      "explain": "RLVR uses a programmatic verifier as the reward — ground-truth correctness, not a learned proxy."
+      "answer": 1,
+      "explain": "RLVR is reinforcement learning with a reward computed by a checker instead of a learned preference model. SFT on filtered samples also uses the tests, but as a data filter, not as a reward in an RL objective."
     },
     {
       "id": 2,
       "section": "RLVR",
-      "q": "Why is a verifiable reward much less prone to over-optimization than a learned RM?",
+      "q": "A math verifier compares only the final answer with the reference. Which failure can still appear under heavy RL?",
       "options": [
-        "It is differentiable end-to-end",
-        "It is the ground-truth checker, so there is no proxy function to exploit",
-        "It uses a larger KL coefficient by definition",
-        "It is trained on more preference pairs"
+        "Identical answers get different rewards as the verifier samples its score",
+        "Reward keeps rising as the policy exploits errors in a preference model",
+        "Correct answers lose reward as the verifier overfits to the policy",
+        "Full reward goes to flawed derivations that end in the right answer"
       ],
-      "answer": 1,
-      "explain": "There is no learned proxy function to game — the reward is the verifier check itself, so RM-style Goodhart hacking largely disappears (though leaky sandboxes or verifier bugs can still be exploited)."
+      "answer": 3,
+      "explain": "A verifier sees only what it checks, so lucky or invalid reasoning with a matching answer is rewarded in full. The other failures need a learned or stochastic reward, which an exact-match rule is not."
     },
     {
       "id": 3,
       "section": "RLVR",
-      "q": "A notable claim validated by DeepSeek-R1 about reasoning RL is:",
+      "q": "What did DeepSeek-R1 show about process reward models (PRMs) and MCTS?",
       "options": [
-        "Process reward models (PRMs) and MCTS are required",
-        "Only closed models can do it",
-        "Plain RL on a verifiable signal suffices; PRMs/MCTS are not necessary",
-        "SFT alone matches RL on math"
+        "Strong reasoning was reachable with outcome rewards and neither tool",
+        "Strong reasoning needed a PRM, though MCTS could be left out",
+        "They were needed early in training and could be dropped later",
+        "They helped R1-Zero but hurt after the SFT cold start was added"
       ],
-      "answer": 2,
-      "explain": "R1 showed elaborate scaffolding (PRMs, MCTS) was unnecessary — simple GRPO on verifiable rewards worked."
+      "answer": 0,
+      "explain": "R1 and R1-Zero used outcome rewards, and the paper lists PRMs and MCTS among its unsuccessful attempts. That shows they are not necessary, not that they can never help."
     },
     {
       "id": 4,
       "section": "GRPO",
-      "q": "GRPO's advantage for response \\(i\\) in a group is:",
+      "q": "Four responses to one prompt get rewards [1, 1, 1, 0]. With the population std, what are GRPO's advantages for a correct and for the wrong response?",
       "options": [
-        "The value-network estimate \\(V(s_i)\\)",
-        "The discounted reward-to-go",
-        "\\(r_i\\) minus the running average across all prompts",
-        "\\((r_i - \\mathrm{mean}(r))/\\mathrm{std}(r)\\) over the group"
+        "+1.00 and −1.00",
+        "+1.73 and −0.58",
+        "+0.58 and −1.73",
+        "+0.25 and −0.75"
       ],
-      "answer": 3,
-      "explain": "GRPO z-scores each response's reward within its sampled group; the group is the baseline."
+      "answer": 2,
+      "explain": "The mean is 0.75 and the population std is \\(\\sqrt{0.75\\cdot 0.25}\\approx 0.433\\), so the values are \\(0.25/0.433\\approx +0.58\\) and \\(-0.75/0.433\\approx -1.73\\). Stopping after centering gives +0.25 and −0.75."
     },
     {
       "id": 5,
       "section": "GRPO",
-      "q": "The defining structural change of GRPO versus PPO is:",
+      "q": "Which PPO component does GRPO remove, and what takes over its job?",
       "options": [
-        "It removes the value network (critic), using the group as the baseline",
-        "It removes the policy network",
-        "It removes the KL penalty",
-        "It removes importance sampling"
+        "The reward model; the group's majority answer is the label",
+        "The reference model; the group's mean log-prob replaces it",
+        "The critic; the group's mean reward serves as the baseline",
+        "The ratio clipping; the group's reward std limits the step"
       ],
-      "answer": 0,
-      "explain": "GRPO keeps PPO's clipped ratio but deletes the critic, using group statistics for the baseline — big memory/tuning savings."
+      "answer": 2,
+      "explain": "The critic's job is to supply a baseline, and the mean over G responses to the same prompt does that without a second trained network. GRPO keeps the clipped ratio and the KL to the reference, and it still needs a reward from a verifier or a reward model."
     },
     {
       "id": 6,
       "section": "GRPO",
-      "q": "In the fully online case (immediate update after rollout), GRPO reduces to:",
+      "q": "GRPO makes exactly one gradient step per batch of rollouts. What happens to the ratio and the clip?",
       "options": [
-        "DPO on pairwise data",
-        "Policy gradient with group-normalized rewards",
-        "Supervised finetuning",
-        "TRPO with a hard trust region"
+        "The ratio is 1, so clipping is inactive and the step is a policy gradient step",
+        "The ratio is 1, so its gradient is zero and just the KL term drives the update",
+        "The ratio is far from 1, so clipping does most of the work of limiting the step",
+        "The ratio is undefined, so the old policy has to be reloaded from a checkpoint"
       ],
-      "answer": 1,
-      "explain": "With \\(\\rho\\approx1\\) and no clipping active, GRPO is just REINFORCE using group-normalized rewards as advantages."
+      "answer": 0,
+      "explain": "At the first step \\(\\pi_\\theta=\\pi_{\\theta_{\\mathrm{old}}}\\), so \\(\\rho=1\\) and \\(\\nabla\\rho=\\nabla\\log\\pi_\\theta\\): policy gradient with group-normalized rewards. The gradient would vanish only if you forgot to detach the denominator."
     },
     {
       "id": 7,
       "section": "Bias",
-      "q": "Why is dividing by the group std NOT a valid RL baseline?",
+      "q": "Subtracting a prompt-dependent baseline keeps the policy gradient unbiased, but dividing by the group's reward std does not. Why?",
       "options": [
-        "It changes the sign of the reward",
-        "It requires a value network",
-        "A valid baseline may only be a state-dependent additive term; std rescaling biases the gradient",
-        "It violates importance sampling"
+        "The baseline shifts every reward equally; the std flips the sign of some advantages",
+        "The baseline's expected contribution is zero; the std rescales each prompt's gradient",
+        "The baseline depends on the prompt; the std depends on the reference policy's samples",
+        "The baseline lowers the variance; the std raises the variance, which adds the bias"
       ],
-      "answer": 2,
-      "explain": "Sutton-Barto: subtracting a state-dependent term is unbiased; dividing by std rescales gradients per prompt and biases the estimator."
+      "answer": 1,
+      "explain": "\\(\\mathbb{E}_a[\\nabla\\log\\pi(a\\mid s)\\,b(s)]=0\\), so an additive term drops out in expectation. A multiplicative factor does not: it changes how much each prompt counts, and it depends on the sampled rewards. Variance and bias are separate properties."
     },
     {
       "id": 8,
       "section": "Bias",
-      "q": "GRPO's std normalization biases optimization by:",
+      "q": "With binary rewards and 8 responses per prompt, which group has its advantages scaled up most by dividing by the std?",
       "options": [
-        "Ignoring correct answers",
-        "Downweighting all long sequences equally",
-        "Removing the KL term",
-        "Upweighting too-easy and too-hard prompts (low within-group variance inflates \\(|\\hat{A}|\\))"
+        "5 of 8 correct",
+        "4 of 8 correct",
+        "6 of 8 correct",
+        "7 of 8 correct"
       ],
       "answer": 3,
-      "explain": "Low-variance groups (nearly all right or all wrong) get amplified advantages — a difficulty bias (Dr. GRPO)."
+      "explain": "The scale factor is \\(1/\\mathrm{std}\\), and \\(\\sqrt{p(1-p)}\\) is 0.33 at 7/8, 0.43 at 6/8, 0.48 at 5/8 and 0.50 at 4/8. This is GRPO's difficulty bias toward very easy (or very hard) prompts. If all 8 are correct, every centered reward is zero and the group contributes nothing."
     },
     {
       "id": 9,
       "section": "Bias",
-      "q": "Dr. GRPO's unbiased fix is closest to:",
+      "q": "Two wrong responses both have \\(\\hat{A}=-1\\) in standard GRPO, which averages the loss over \\(|y_i|\\) tokens. How does the per-token penalty on a 1,000-token response compare with a 10-token one?",
       "options": [
-        "REINFORCE leave-one-out: \\(r_i - \\frac{1}{G-1}\\sum_{j\\neq i} r_j\\)",
-        "GAE with a learned critic",
-        "DPO's pairwise loss",
-        "PPO with a tighter clip"
+        "100 times smaller, so the long wrong answer is discouraged less per token",
+        "100 times larger, so the long wrong answer is discouraged more per token",
+        "The same, because every token of a response inherits the same advantage",
+        "The same, because the std normalization cancels the difference in length"
       ],
       "answer": 0,
-      "explain": "Removing the std and length-normalization terms recovers an estimator close to REINFORCE-leave-one-out."
+      "explain": "Each token is weighted by \\(\\hat{A}_i/|y_i|\\): −0.001 against −0.1. This is the length bias described in Dr. GRPO. Tokens do share \\(\\hat{A}_i\\), but the \\(1/|y_i|\\) factor comes on top; the std has nothing to do with length."
     },
     {
       "id": 10,
       "section": "R1",
-      "q": "R1-Zero is trained with which rewards?",
+      "q": "Which rewards was DeepSeek-R1-Zero trained on?",
       "options": [
-        "A learned Bradley-Terry reward model",
-        "Rule-based accuracy (correct answer) plus format (thinking tags)",
-        "Human pairwise preferences only",
-        "Process supervision at every step"
+        "A learned preference model and a rule-based format check",
+        "A process reward model that scores each step of a solution",
+        "Rule-based answer accuracy and a language-consistency score",
+        "Rule-based checks of answer accuracy and output format"
       ],
-      "answer": 1,
-      "explain": "R1-Zero uses only two rule-based rewards — accuracy and format — with GRPO, no SFT and no learned RM."
+      "answer": 3,
+      "explain": "R1-Zero used two rule-based rewards: is the answer right, and are the thinking tags in place. The language-consistency reward came later, in R1, to fix R1-Zero's language mixing."
     },
     {
       "id": 11,
       "section": "R1",
-      "q": "The emergent phenomenon highlighted in R1-Zero training is:",
+      "q": "The Dr. GRPO authors examined DeepSeek-V3-Base before any RL. What did they conclude about R1-Zero's 'aha moment'?",
       "options": [
-        "Vocabulary growth",
-        "Lower training loss with no reward change",
-        "Lengthening chains of thought and self-verification ('aha') from pure RL",
-        "Mode collapse to a single answer"
+        "The base model reflected after a cold start, so SFT introduced it",
+        "The base model already showed self-reflection, so RL amplified it",
+        "The base model showed no self-reflection, so RL created it",
+        "The base model reflected more often than R1-Zero, so RL reduced it"
       ],
-      "answer": 2,
-      "explain": "With pure RL on verifiable rewards, CoT lengthens and the model begins to self-correct — capability elicited, not taught."
+      "answer": 1,
+      "explain": "V3-Base already produced phrases like 'Aha' and 'wait'. They became more frequent in R1-Zero, but reflection did not correlate positively with accuracy. R1-Zero had no SFT cold start."
     },
     {
       "id": 12,
       "section": "R1",
-      "q": "How does R1 differ from R1-Zero?",
+      "q": "R1-Zero's outputs mixed languages and were hard to read. What did R1 add to fix this?",
       "options": [
-        "It removes GRPO entirely",
-        "It uses MCTS instead of RL",
-        "It drops verifiable rewards for a learned RM",
-        "It adds an SFT cold start, a language-consistency reward, and multi-stage training"
+        "A learned readability reward model in place of the accuracy reward",
+        "A process reward model that scores the clarity of each CoT step",
+        "A small long-CoT SFT cold start and a language-consistency reward",
+        "A DPO stage in place of GRPO, on pairs ranked by readability"
       ],
-      "answer": 3,
-      "explain": "R1 wraps the same RL core with an SFT cold start, language-consistency reward, and SFT/RLHF stages for readability and breadth."
+      "answer": 2,
+      "explain": "R1 starts from thousands of readable long-CoT examples and adds a reward for keeping the CoT in one language, while keeping rule-based rewards for reasoning. A PRM was tried and reported as unsuccessful."
     },
     {
       "id": 13,
       "section": "R1",
-      "q": "On getting small models to reason, R1 found that:",
+      "q": "On AIME 2024, how did Qwen-32B distilled from R1 compare with Qwen-32B trained directly with large-scale RL?",
       "options": [
-        "Distilling ~800k R1 CoT traces via SFT beats running RL directly on the small model",
-        "Small-model RLVR beats distillation",
-        "Small models cannot reason at all",
-        "Only the value network transfers"
+        "The distilled model was well ahead, 72.6 to 47.0",
+        "The distilled model was barely ahead, 48.1 to 47.0",
+        "The RL-trained model was barely ahead, 48.1 to 47.0",
+        "The RL-trained model was well ahead, 72.6 to 47.0"
       ],
       "answer": 0,
-      "explain": "The small model can't explore to the traces itself; SFT on R1's 800k traces (distillation) outperforms small-model RL."
+      "explain": "SFT on about 800k samples from the R1 pipeline beat more than 10K steps of RL on the same-size model. The authors add that RL on smaller models costs far more compute and may still not reach distilled performance."
     },
     {
       "id": 14,
       "section": "Case studies",
-      "q": "Kimi k1.5's explicit length reward incentivizes:",
+      "q": "Kimi k1.5's length reward is \\(\\lambda=0.5-\\frac{\\ell-\\ell_{\\min}}{\\ell_{\\max}-\\ell_{\\min}}\\); correct answers get \\(\\lambda\\), wrong ones \\(\\min(0,\\lambda)\\). Lengths in a group run from 1,000 to 3,000 tokens. What does a wrong 1,500-token answer get?",
       "options": [
-        "All answers to be as long as possible",
-        "Correct answers to be short; incorrect ones shorter than the group center",
-        "Only format tokens",
-        "Maximizing entropy of the CoT"
+        "−0.5",
+        "+0.25",
+        "−0.25",
+        "0"
       ],
-      "answer": 1,
-      "explain": "Kimi adds a length-control reward (enabled late in training) pushing correct CoTs short and wrong ones below the group center."
+      "answer": 3,
+      "explain": "\\(\\lambda=0.5-500/2000=+0.25\\), and \\(\\min(0,0.25)=0\\). Wrong answers earn no bonus for being short, and are penalized only past the midpoint of the range (2,000 tokens here)."
     },
     {
       "id": 15,
       "section": "Case studies",
-      "q": "Qwen3's headline RLVR result is:",
+      "q": "What did the Qwen3 report show about data for its reasoning-RL stage?",
       "options": [
-        "It needs tens of millions of examples",
-        "It abandons GRPO for PPO",
-        "Strong reasoning from GRPO on only ~4k heavily-filtered examples (low-data RLVR)",
-        "It requires no data filtering"
+        "About 800,000 problems were needed before AIME scores improved",
+        "About 4,000 problems were enough once a PRM scored each step",
+        "About 4,000 well-chosen problems were enough for a large AIME gain",
+        "About 4,000 easy problems worked better than harder ones"
       ],
       "answer": 2,
-      "explain": "Qwen3 shows low-data RLVR — GRPO on ~4,000 curated examples after difficulty/dedup/leakage filtering."
+      "explain": "Qwen3 used 3,995 query-verifier pairs with GRPO and raised AIME'24 from 70.1 to 85.1 in 170 steps for the 235B model. The problems were chosen to be hard but learnable, and the reward checked outcomes, not steps."
     },
     {
       "id": 16,
       "section": "Infra",
-      "q": "A core reason RL post-training is hard to make efficient is:",
+      "q": "A synchronous GRPO job on long-CoT math leaves its GPUs idle much of the time. What is the most likely cause?",
       "options": [
-        "Gradients are non-differentiable",
-        "It cannot use GPUs",
-        "The KL term has no gradient",
-        "On-policy rollouts interleave slow inference with training (often two frameworks) and long CoTs make batches uneven"
+        "A rule-based answer check takes longer than generating the responses",
+        "A few very long rollouts hold up the whole batch before each update",
+        "A drifting importance ratio causes most of the updates to be skipped",
+        "A critic backward pass takes far longer than the policy's own pass"
       ],
-      "answer": 3,
-      "explain": "On-policy RL needs autoregressive rollouts plus training, frequently across separate inference/training stacks, with highly uneven long-CoT batch lengths."
+      "answer": 1,
+      "explain": "Generation is slow and CoT lengths are very uneven, so a synchronous step waits for the longest rollouts. GRPO has no critic, and comparing a math answer with a reference is cheap."
     }
   ]
 });

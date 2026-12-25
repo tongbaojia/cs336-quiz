@@ -16,7 +16,7 @@
 
 > "There is no LLM scaling without GPU scaling." — [Lecture 5 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%205%20-%20GPUs.pdf)
 
-Compute buys predictable capability gains for language models (Kaplan et al. scaling laws). After single-thread **Dennard scaling** tapered off in the 2000s, hardware progress shifted to **parallel scaling**, driving >1000× growth in GPU throughput over ~10 years (Bill Dally, HotChips keynote).
+Compute buys predictable capability gains for language models (Kaplan et al. scaling laws). After single-thread **Dennard scaling** tapered off in the 2000s, hardware progress shifted to **parallel scaling**, driving >1000× growth in single-chip inference throughput over ~10 years (Bill Dally's HotChips figure, part of it from lower-precision number formats).
 
 However, **compute (especially matrix multiplication) has scaled dramatically faster than memory bandwidth**. Making GPUs fast is therefore less about shaving nominal FLOPs and far more about **respecting the memory hierarchy and minimizing expensive data movement**. The lecture builds this from first principles in three parts:
 1. GPU anatomy, execution model, and memory hierarchy (plus a comparison with TPUs).
@@ -47,16 +47,16 @@ However, **compute (especially matrix multiplication) has scaled dramatically fa
 ### 3. GPU Memory Hierarchy
 Closer to the SM means smaller, dramatically faster, and far more expensive per byte (SRAM is ~100× more expensive per byte than DRAM, yet ~8× faster in the slide summary).
 
-| Level | Scope | Location | Approximate Latency (Slide / Notes) |
-| --- | --- | --- | --- |
-| **Registers** | Per-thread | Inside SM | Fastest (~1 cycle in hardware; diagram groups L1/SMEM/reg) |
-| **Shared Memory / L1 (SRAM)** | Per-block / SM | Inside SM | ~20–33 cycles ([Qihong Ruan's notes](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec05.md)) |
-| **L2 Cache** | Whole GPU | On-die | ~200 cycles ([Qihong Ruan's notes](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec05.md)) |
-| **Global Memory (HBM / DRAM)** | Whole GPU | Off-chip next to die | ~290 cycles in slide diagram ([Qihong Ruan's notes](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec05.md)); ~400–800 cycles on modern H100 in practice |
-| **Host Memory** | CPU | System RAM | Much slower (over PCIe/NVLink interconnect) |
+| Level | Scope | Location | H100 Size & Bandwidth | Approximate Latency (Slide / Notes) |
+| --- | --- | --- | --- | --- |
+| **Registers** | Per-thread | Inside SM | 256 KB / SM · ~401 TB/s agg. | ~1 cycle |
+| **Shared Memory / L1 (SRAM)** | Per-block / SM | Inside SM | Up to 228 KB shared / SM (256 KB L1+SMEM) · ~33 TB/s agg. | ~20–33 cycles ([Qihong Ruan's notes](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec05.md)) |
+| **L2 Cache** | Whole GPU | On-die | ~50 MB · ~12 TB/s | ~150–250 cycles (~200 in [Qihong Ruan's notes](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec05.md)) |
+| **Global Memory (HBM / DRAM)** | Whole GPU | Off-chip next to die | 80 GB · 3.35 TB/s | ~290 cycles in slide diagram; ~400–800 cycles on H100 in practice |
+| **Host Memory** | CPU | System RAM | Hundreds of GB–TB · PCIe / NVLink | Orders of magnitude slower than HBM |
 
 - **Factory vs. Warehouse analogy** (Horace He): DRAM/HBM is the warehouse; SRAM is the factory floor. Fast kernels minimize round-trips to the warehouse by staging data into SRAM, doing all intermediate work on-chip, and writing back once.
-- **Hardware scaling gap** ([Qihong Ruan's notes](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec05.md), Gholami et al. *AI and Memory Wall*): over 20 years, HW FLOPs scaled ~60,000× (~3.0× / 2 yr), DRAM bandwidth ~100× (~1.2× / 2 yr), and interconnect bandwidth ~20× (~1.1× / 2 yr).
+- **Hardware scaling gap** ([Qihong Ruan's notes](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec05.md), Gholami et al. *AI and Memory Wall*): over 20 years, HW FLOPs scaled ~60,000× (~3.0× / 2 yr), DRAM bandwidth ~100× (~1.6× / 2 yr), and interconnect bandwidth ~30× (~1.4× / 2 yr).
 
 ### 4. Tensor Cores & TPUs
 - **Tensor Cores** (introduced in NVIDIA Volta/Turing): specialized matrix-multiply-accumulate circuits that make matmuls **>10× faster** than ordinary floating-point ops ([Lecture 5 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%205%20-%20GPUs.pdf)).
@@ -69,7 +69,7 @@ Closer to the SM means smaller, dramatically faster, and far more expensive per 
 2. **Low / mixed precision:** Fewer bits mean fewer bytes moved (higher effective bandwidth) and faster Tensor Core throughput. Mixed precision keeps low-precision operands with higher-precision accumulators (e.g., FP32) and sensitive ops (softmax/exponentials/reductions).
 3. **Operator fusion:** Combine sequential pointwise kernels into one kernel so intermediates stay in registers/SRAM. Example: $\sin^2 x + \cos^2 x$ launches **5 CUDA kernels** naively vs. **1 fused kernel** (automated by `torch.compile` / XLA).
 4. **Recomputation:** Trade cheap FLOPs for scarce memory bandwidth and capacity. Example: 3 stacked sigmoids require **8** global memory read/writes naively, vs. **5** (**5/8** traffic) when discarding intermediates and recomputing during backward ([Lecture 5 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%205%20-%20GPUs.pdf)).
-5. **Memory coalescing:** DRAM serves contiguous **bursts** (e.g., 128 bytes) because copying a row to sense amplifiers is the slow step. A warp's accesses are coalesced when consecutive threads access consecutive addresses within the same burst.
+5. **Memory coalescing:** DRAM serves contiguous **bursts** (e.g., 128 bytes) because copying a row to sense amplifiers is the slow step. Uncoalesced fp32 loads use 4 bytes of each 32-byte sector fetched, about 8× wasted bandwidth. A warp's accesses are coalesced when consecutive threads access consecutive addresses within the same burst.
 6. **Tiling (the big one):** Partition matrices into tiles loaded into shared memory, compute partial results locally, and reuse each loaded value $T$ times before moving on. Reduces global memory reads by factor $T$ and enables coalesced loads.
 
 ### 6. Matrix Multiply Mystery & Wave Quantization
@@ -100,11 +100,11 @@ $$\text{Attainable FLOP/s} \;\le\; \min\big(P_{\max},\; B \cdot I\big), \qquad I
 - 1 read ($x$), 1 write ($x$ if $x<0$), 1 comparison / 1 FLOP:
   - **FP32:** $8\text{ bytes/FLOP} \iff I = 0.125\text{ FLOP/byte}$
   - **FP16/BF16:** $4\text{ bytes/FLOP} \iff I = 0.25\text{ FLOP/byte}$
-  - Both are ~1000× below the H100 ridge point $\implies$ strictly memory-bound.
+  - These are ~2,400× and ~1,200× below the H100 ridge point $\implies$ strictly memory-bound.
 
-### Square Matmul Intensity (No Reuse, FP16/BF16)
+### Square Matmul Intensity (Ideal On-Chip Reuse, FP16/BF16)
 $$I_{\text{matmul}}(n) = \frac{2n^3}{2\cdot(3n^2)} = \frac{n}{3}\ \text{FLOP/byte}$$
-Crosses the H100 ridge ($\approx 295$) around $n \gtrsim 900$.
+This assumes each element crosses HBM once. It crosses the H100 ridge ($\approx 295$) around $n \gtrsim 900$. With no reuse, both operands are fetched per multiply-add and $I \approx 0.5$ at any $n$; with tiles of side $T$, $I \approx T/2$ for large $n$.
 
 ### Tiling Global Read Reduction
 - Non-tiled $N \times N$ matmul: each input read $N$ times from global memory.
@@ -113,7 +113,7 @@ Crosses the H100 ridge ($\approx 295$) around $n \gtrsim 900$.
 ### Wave Quantization Worked Example
 Using tile size $256 \times 128$ on an A100 with **108 SMs**:
 - $N = 1792$: $\frac{1792}{256} \times \frac{1792}{128} = 7 \times 14 = 98\text{ tiles} \le 108$ (fits in **1 wave**).
-- $N = 1793$: $\lceil \frac{1793}{256} \rceil \times \lceil \frac{1793}{128} \rceil = 8 \times 15 = 120\text{ tiles} > 108$ (spills into **2 waves**; only 12 tiles run in wave 2 while 96 SMs sit idle!).
+- $N = 1793$: $\lceil \frac{1793}{256} \rceil \times \lceil \frac{1793}{128} \rceil = 8 \times 15 = 120\text{ tiles} > 108$ (spills into **2 waves**; only 12 tiles run in wave 2 while 96 SMs sit idle). A 0.06% longer side can cost up to ~2× the time.
 
 ### Online Softmax Recurrence (Milakov & Gimelshein 2018)
 Given running max $m$, running normalizer $\ell$, and unnormalized output accumulator $o$, when a new score tile $s$ and value tile $V_t$ arrive:
@@ -124,7 +124,7 @@ After all tiles: $O = o / \ell$.
 
 ### Note on FlashAttention Complexity
 - **HBM Memory:** $O(N^2) \to O(N)$ (avoids storing $S$ and $P$).
-- **HBM IO Traffic:** $O(Nd + N^2) \to O(N^2 d^2 / M)$ where $M$ is SRAM capacity (asymptotically still quadratic in $N$ for fixed $d, M$, but drastically smaller by a factor proportional to $M/d$—not literally $O(N)$ traffic).
+- **HBM IO Traffic:** $\Theta(Nd + N^2) \to \Theta(N^2 d^2 / M)$ where $M$ is SRAM capacity. Still quadratic in $N$ for fixed $d, M$, but smaller by a factor of about $M/d^2$ when $N \gg d$.
 
 ---
 
@@ -163,7 +163,7 @@ out = acc / l
 
 - **Retitled:** *GPUs* (Spring 2025) → *GPUs, TPUs* (Spring 2026).
 - **Expanded TPU coverage:** Explicitly covers systolic-array MXUs, TPU batch-size constraint example (sweep stopping at 64), and the GPU "tensor core" vs. TPU "TensorCore" terminology pitfall.
-- **Added FP8 & Microscaling Formats:** Covers **E4M3** (precision) vs. **E5M2** (range), **MXFP8** (E4M3 data + E8M0 power-of-two scale per block of 32 elements, noting that **transpose changes block scale groupings** so both layouts may be retained), and **MXFP4** (E4M3 scale per 16 elements in the slide example). Estimates ~20–30% training savings for FP8 in relevant regimes rather than a full 2× due to quantization/scaling overhead.
+- **Added FP8 & Microscaling Formats:** Covers **E4M3** (precision) vs. **E5M2** (range), **MXFP8** (E4M3 data + E8M0 power-of-two scale per block of 32 elements, noting that **transpose changes block scale groupings** so both layouts may be retained), and **MXFP4** (E4M3 scale per 16 elements in the slide; that matches NVIDIA's NVFP4, while OCP MXFP4 uses 32-element blocks with an E8M0 scale). Estimates ~20–30% training savings for FP8 in relevant regimes rather than a full 2× due to quantization/scaling overhead.
 - **Added explicit roofline equations** and clarified the coalescing rule ("consecutive lanes → consecutive memory addresses") to avoid row/column wording confusion.
 
 ---

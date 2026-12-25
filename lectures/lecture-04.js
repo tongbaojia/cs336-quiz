@@ -9,20 +9,20 @@ registerLecture({
     "expert parallelism",
     "DeepSeek"
   ],
-  "overview": "Mixture-of-Experts replaces the transformer's dense feedforward block with many <strong>expert</strong> FFNs plus a <strong>router</strong> that activates only the top-\\(k\\) per token — <em>decoupling parameter count from per-token FLOPs</em>. Lecture 4 walks the routing zoo, the heuristic load-balancing losses that make sparse training actually work, the all-to-all systems cost, and the DeepSeek-MoE recipe that defines today's open frontier.",
+  "overview": "Mixture-of-Experts replaces a Transformer's dense FFN with \\(N\\) parallel <strong>expert</strong> FFNs and a lightweight <strong>router</strong> that activates only the top-\\(k\\) per token (\\(k \\ll N\\)) — decoupling total parameter count (\\(\\propto N\\)) from per-token FLOPs (\\(\\propto k\\)). Lecture 4 covers token- vs. expert-choice routing, load-balancing objectives (Switch auxiliary loss, router z-loss, DeepSeek-V3 bias balancing), all-to-all communication under expert parallelism, sparse upcycling, and the DeepSeek-MoE V1→V3 architecture.",
   "sections": [
     {
       "id": "why-moe",
       "title": "Sparsity: capacity without compute",
       "blocks": [
         {
-          "p": "A standard transformer block spends roughly two-thirds of its parameters in the FFN. A <strong>sparse MoE</strong> replaces that single FFN with \\(N\\) parallel expert FFNs \\(E_1,\\dots,E_N\\) and a router that, per token, selects only \\(k\\) of them (typically \\(k\\!=\\!1\\) or \\(2\\)). This is <em>conditional computation</em>: total capacity scales with \\(N\\), but the compute each token pays scales with \\(k\\)."
+          "p": "A standard transformer block spends roughly two-thirds of its parameters in the FFN. A <strong>sparse MoE</strong> replaces that single FFN with \\(N\\) parallel expert FFNs \\(E_1,\\dots,E_N\\) and a router that, per token, selects only \\(k\\) of them (1 or 2 in early designs, 4 to 8 with today's smaller experts). This is <em>conditional computation</em>: total capacity scales with \\(N\\), but the compute each token pays scales with \\(k\\)."
         },
         {
           "math": "\\underbrace{|\\theta|}_{\\text{capacity}\\;\\propto\\;N} \\qquad\\text{decoupled from}\\qquad \\underbrace{\\text{FLOPs}/\\text{token}}_{\\text{compute}\\;\\propto\\;k}, \\qquad k \\ll N"
         },
         {
-          "p": "Why this is suddenly everywhere: (1) at fixed FLOPs, more parameters lowers loss — MoEs sit on a better compute-vs-quality frontier (Fedus et al. 2022); (2) they train faster to a target loss (OLMoE); (3) they are competitive with dense peers — Mixtral 8×7B (~47B total, ~13B active) roughly matches Llama-2 70B; (4) experts shard cleanly across devices. The tax is memory, communication, and a heuristic, sometimes-unstable training objective."
+          "p": "Four properties drive MoE adoption: (1) at fixed FLOPs, more parameters yield lower loss — MoEs trace a better compute-vs-quality frontier (Fedus et al. 2021); (2) they train faster to a target loss (OLMoE); (3) they match larger dense peers at a fraction of the active parameters — Mixtral 8×7B (~47B total, ~13B active) roughly matches Llama-2 70B; (4) experts shard cleanly across devices. The cost is weight memory, all-to-all communication, and heuristic, sometimes-unstable routing objectives."
         },
         {
           "table": {
@@ -40,7 +40,7 @@ registerLecture({
               [
                 "Active params / token",
                 "all",
-                "≈ k/N of total"
+                "≈ k/N of the FFN params"
               ],
               [
                 "FLOPs / token",
@@ -71,9 +71,9 @@ registerLecture({
         {
           "list": [
             "<strong>Shazeer et al. 2017</strong> — sparsely-gated MoE between LSTMs; noisy top-k gating + a load-balance loss; up to 137B params.",
-            "<strong>GShard</strong> (Lepikhin 2020) — top-2 routing scaled past 600B for translation; formalized capacity factor + auxiliary loss.",
-            "<strong>Switch Transformer</strong> (Fedus 2021) — top-<strong>1</strong> routing to 1.6T params; selective-fp32 + init tricks for stability.",
-            "<strong>GLaM / ST-MoE</strong> — decoder MoE LMs; ST-MoE (Zoph 2022) adds the router z-loss.",
+            "<strong>GShard</strong> (Lepikhin 2020) — top-2 routing scaled to 600B params for translation; per-expert capacity limit + auxiliary balance loss.",
+            "<strong>Switch Transformer</strong> (Fedus 2021) — top-<strong>1</strong> routing to 1.6T params; defines the capacity factor; selective-fp32 + init tricks for stability.",
+            "<strong>GLaM / ST-MoE</strong> — GLaM is a decoder-only MoE LM; ST-MoE (Zoph 2022) is an encoder-decoder and adds the router z-loss.",
             "<strong>Mixtral, DBRX, Grok</strong> (2024) — open softmax top-2/top-4 decoder MoEs.",
             "<strong>DeepSeek-MoE, Qwen-MoE</strong> — fine-grained + shared experts; <strong>DeepSeek-V3</strong> (671B total / 37B active) sets the open frontier with aux-loss-free balancing."
           ]
@@ -91,7 +91,7 @@ registerLecture({
           "math": "y(x) \\;=\\; \\sum_{i \\in \\mathcal{T}(x)} g_i(x)\\, E_i(x), \\qquad \\mathcal{T}(x) = \\mathrm{TopK}_k\\big(h(x)\\big), \\qquad h(x) = W_r\\,x"
         },
         {
-          "p": "The router \\(W_r\\) is a tiny linear layer (\\(d_{\\text{model}}\\times N\\)) — negligible FLOPs. The pipeline per token: compute affinities \\(h(x)\\), take the top-\\(k\\) experts, turn their scores into gate weights \\(g_i\\), dispatch the token to those experts, then combine the outputs weighted by \\(g_i\\). The gate is usually a softmax over affinities:"
+          "p": "The router \\(W_r\\) is a linear projection (\\(d_{\\text{model}} \\to N\\)) with negligible FLOPs. The pipeline per token: compute affinities \\(h(x)\\), select the top-\\(k\\) experts, map their scores to gate weights \\(g_i\\), dispatch the token to those experts, then combine outputs weighted by \\(g_i\\). The gate is usually a softmax over affinities:"
         },
         {
           "math": "g_i(x) \\;=\\; \\frac{\\exp\\!\\big(h_i(x)\\big)}{\\sum_{j=1}^{N}\\exp\\!\\big(h_j(x)\\big)}"
@@ -101,7 +101,7 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "Where the softmax sits matters. <strong>Gate-then-TopK</strong> (DeepSeek V1-2, Grok, Qwen): softmax over all \\(N\\), then keep the top-\\(k\\) weights as-is. <strong>TopK-then-softmax</strong> (Mixtral, DBRX): select first, renormalize only the chosen \\(k\\) so gates sum to 1. DeepSeek-V3 swaps the softmax for a per-expert <em>sigmoid</em> affinity, then normalizes the selected gates.",
+          "callout": "Where the softmax sits matters. <strong>Gate-then-TopK</strong> (DeepSeek V1-2, Grok, Qwen): softmax over all \\(N\\), then keep the top-\\(k\\) weights as-is. <strong>TopK-then-softmax</strong> (Mixtral, DBRX): select first, renormalize only the chosen \\(k\\) so gates sum to 1. The code above looks like the first but is the second: renormalizing the kept softmax weights gives exactly a softmax over the \\(k\\) selected logits. DeepSeek-V3 swaps the softmax for a per-expert <em>sigmoid</em> affinity, then normalizes the selected gates.",
           "kind": "note"
         },
         {
@@ -202,7 +202,7 @@ registerLecture({
           "math": "\\mathcal{L}_{\\text{bal}} \\;=\\; \\alpha\\,N \\sum_{i=1}^{N} f_i\\, P_i, \\qquad f_i = \\tfrac{1}{T}\\sum_{x}\\mathbf{1}\\{\\arg\\max_j p_j(x) = i\\}, \\qquad P_i = \\tfrac{1}{T}\\sum_{x} p_i(x)"
         },
         {
-          "p": "\\(f_i\\) is the hard fraction of tokens routed to expert \\(i\\); \\(P_i\\) is its mean soft probability. The product is minimized when both are uniform (\\(f_i=P_i=1/N\\)). Crucially \\(f_i\\) is an argmax count with no gradient, so the signal flows entirely through \\(P_i\\): \\(\\;\\partial \\mathcal{L}_{\\text{bal}}/\\partial p_i(x) = \\frac{\\alpha N}{T^2}\\sum_x \\mathbf{1}\\{\\arg\\max p(x)=i\\}\\) — proportional to how often expert \\(i\\) already wins, so heavily-used experts get pushed down hardest."
+          "p": "\\(f_i\\) is the hard fraction of tokens routed to expert \\(i\\); \\(P_i\\) is its mean soft probability. When soft and hard loads agree (\\(P_i \\approx f_i\\)), the loss is approximately \\(\\alpha N\\sum_i f_i^2\\), taking value \\(\\alpha\\) under uniform load (\\(f_i=P_i=1/N\\)) and \\(\\alpha N\\) under complete collapse. (Uniform is not the global minimum over all valid routing distributions; what balances load is the gradient.) Because \\(f_i\\) is a piecewise-constant argmax count with zero gradient almost everywhere, the signal flows strictly through \\(P_i\\): \\(\\;\\partial \\mathcal{L}_{\\text{bal}}/\\partial p_i(x) = \\frac{\\alpha N}{T^2}\\sum_{x'} \\mathbf{1}\\{\\arg\\max_j p_j(x')=i\\} = \\frac{\\alpha N}{T} f_i\\) — proportional to how often expert \\(i\\) already wins, so overloaded experts are pushed down hardest."
         },
         {
           "callout": "The elegance: the loss multiplies a <strong>non-differentiable</strong> load term \\(f_i\\) by a <strong>differentiable</strong> probability term \\(P_i\\). You can't backprop through the discrete route, so you instead penalize the soft probability of whichever experts are over-chosen — a surrogate that steers routing toward balance without ever differentiating the argmax.",
@@ -238,7 +238,7 @@ registerLecture({
                 "—"
               ],
               [
-                "Switch",
+                "Switch (XXL, 395B)",
                 "64",
                 "1",
                 "0",
@@ -313,7 +313,7 @@ registerLecture({
           "list": [
             "<strong>Expert parallelism (EP):</strong> shard the \\(N\\) experts across devices; each holds \\(N/\\text{EP}\\) of them.",
             "<strong>Two all-to-all per MoE layer:</strong> a <em>dispatch</em> sends each token to its expert's device, then a <em>combine</em> gathers the weighted outputs back.",
-            "<strong>MegaBlocks</strong> (Gale 2022): recast the MoE forward as block-sparse matmuls, eliminating capacity-factor token drops and padding waste — now standard in open MoEs."
+            "<strong>MegaBlocks</strong> (Gale 2022): recast the MoE forward as block-sparse matmuls, eliminating capacity-factor token drops and padding waste — used in many open MoEs."
           ]
         },
         {
@@ -321,13 +321,13 @@ registerLecture({
           "kind": "pitfall"
         },
         {
-          "p": "MoEs are also less stable than dense models: router logits can blow up, saturating the softmax and amplifying roundoff. The standard fixes (Zoph 2022) are to compute the <strong>router in fp32</strong> even under bf16 training, and add a <strong>z-loss</strong> that penalizes large logits via the log-partition function:"
+          "p": "MoEs are also less stable than dense models: router logits can blow up, saturating the softmax and amplifying roundoff. The standard fixes are to compute the <strong>router in fp32</strong> even under bf16 training (Fedus 2021), and to add a <strong>z-loss</strong> (Zoph 2022) that penalizes large logits via the log-partition function:"
         },
         {
           "math": "\\mathcal{L}_{z} \\;=\\; \\frac{1}{T}\\sum_{x}\\Big(\\log\\!\\sum_{j=1}^{N} e^{\\,h_j(x)}\\Big)^{2}"
         },
         {
-          "callout": "MoEs add a genuine source of <em>nondeterminism</em>. Token dropping is decided at the <strong>batch</strong> level, so other users' tokens sharing your batch can push yours over an expert's capacity — identical prompts can route, and answer, differently. This was a leading theory for GPT-4's run-to-run variability.",
+          "callout": "MoEs with a hard capacity limit add a genuine source of <em>nondeterminism</em>. Token dropping is decided at the <strong>batch</strong> level, so other users' tokens sharing your batch can push yours over an expert's capacity — identical prompts can route, and answer, differently. The lecture notes speculation that this explained GPT-4's run-to-run variability; it was never confirmed. Serving stacks that never drop tokens avoid the effect.",
           "kind": "insight"
         },
         {
@@ -394,18 +394,18 @@ registerLecture({
           "p": "V1 establishes the template: standard top-k with fine-grained (64) + shared (2) experts and a classic expert + device auxiliary loss. V2 scales to 236B and adds device-limited routing plus a <em>communication</em>-balancing loss (balancing tokens in <em>and</em> out of each device). V3 drops the aux loss in favor of the per-expert bias trick, adds a light sequence-wise balance term, and switches to sigmoid gating."
         },
         {
-          "p": "<strong>Upcycling</strong> sidesteps training from scratch: clone a dense model's FFN into \\(N\\) experts and continue training (Komatsuzaki 2022). Qwen-MoE was upcycled from Qwen-1.8B (60 experts, top-4, 4 shared); MiniCPM-MoE from MiniCPM with ~520B extra tokens. It is cheap and reliably beats the dense base, though it can inherit the base model's ceiling."
+          "p": "<strong>Upcycling</strong> sidesteps training from scratch: clone a dense model's FFN into \\(N\\) experts and continue training (Komatsuzaki 2022). Qwen-MoE was upcycled from Qwen-1.8B (60 experts, top-4, 4 shared); MiniCPM-MoE from MiniCPM with ~520B extra tokens. It is cheap, and reported results beat the dense checkpoint it started from: Komatsuzaki et al. improve on T5 and ViT models with about half the original pretraining compute."
         },
         {
           "callout": "Two non-MoE pieces ship alongside DeepSeek-V3 and are easy to conflate with it: <strong>MLA</strong> (multi-head latent attention — compress K/V into a low-rank latent \\(c^{KV}_t\\) so the KV-cache is tiny) and <strong>MTP</strong> (multi-token prediction heads for a denser training signal / speculative decoding). Orthogonal to MoE, but part of why V3 is efficient end-to-end.",
           "kind": "connection"
         },
         {
-          "callout": "The summary: MoEs exploit that <em>not every token needs the full model</em>. Discrete routing is genuinely hard, but top-\\(k\\) heuristics plus balancing losses work in practice, and there is now overwhelming empirical evidence that MoEs are cost-effective — most top open models are sparse.",
+          "callout": "The summary: MoEs exploit that <em>not every token needs the full model</em>. Discrete routing is genuinely hard, but top-\\(k\\) heuristics plus balancing losses work in practice, and there is now substantial empirical evidence that MoEs are cost-effective — most top open models are sparse.",
           "kind": "key"
         },
         {
-          "callout": "<strong>Spring 2026 evolution:</strong> Retitled <em>Attention Alternatives and Mixtures of Experts</em>, adding a first half on sub-quadratic long-context attention — <strong>Linear Attention</strong> (\\(Q(K^\\top V)\\) parallel/recurrent duality), <strong>Mamba-2</strong> (gated decay), <strong>Gated DeltaNet</strong> (write/erase gate), and <strong>DeepSeek Sparse Attention</strong> — emphasizing <strong>MoE + linear/full-attention hybrids</strong> (e.g., Qwen 3.5 ~3:1, MiniMax M1 7:1) over pure fixed-state recurrence.",
+          "callout": "<strong>Spring 2026 evolution:</strong> Retitled <em>Attention Alternatives and Mixture of Experts</em>, adding a first half on cheaper long-context attention — <strong>Linear Attention</strong> (\\(Q(K^\\top V)\\) parallel/recurrent duality), <strong>Mamba-2</strong> (gated decay), <strong>Gated DeltaNet</strong> (write/erase gate), and <strong>DeepSeek Sparse Attention</strong> (its token selector is still quadratic, but low-dimensional and cheap) — emphasizing <strong>MoE + linear/full-attention hybrids</strong> (e.g., Qwen 3.5 ~3:1, MiniMax M1 7:1) over pure fixed-state recurrence.",
           "kind": "connection",
           "title": "Spring 2026 update"
         }
@@ -413,13 +413,13 @@ registerLecture({
     }
   ],
   "takeaways": [
-    "MoE swaps the dense FFN for \\(N\\) experts + a top-\\(k\\) router, decoupling parameter count (∝ N) from per-token FLOPs (∝ k): capacity without compute.",
-    "It saves FLOPs, not memory — all experts stay resident, so VRAM scales with total params. The cost is comm + a heuristic objective.",
-    "Token-choice top-k dominates; routing is non-differentiable, so training relies on heuristic balancing losses, not RL.",
-    "The Switch aux loss \\(\\alpha N\\sum_i f_i P_i\\) steers toward uniform routing; the gradient flows through soft \\(P_i\\) because the hard load \\(f_i\\) is an argmax count.",
-    "Capacity factor caps tokens/expert; overflow is dropped (residual only), and batch-level dropping makes MoEs nondeterministic.",
-    "Stability needs an fp32 router + z-loss; the dominant systems cost is two all-to-all collectives under expert parallelism.",
-    "DeepSeek's recipe — fine-grained + shared experts + aux-loss-free bias balancing — is the modern frontier template (V3: 671B total / 37B active); upcycling reuses a dense checkpoint."
+    "MoE replaces the dense FFN with \\(N\\) experts and a top-\\(k\\) router, decoupling parameter capacity (\\(\\propto N\\)) from per-token FLOPs (\\(\\propto k\\)).",
+    "MoE saves FLOPs, not VRAM: all \\(N\\) experts remain resident in memory, so weight footprint scales with total rather than active parameters.",
+    "Token-choice top-\\(k\\) dominates in practice; because discrete selection is non-differentiable and RL suffers high variance, training relies on heuristic balancing objectives.",
+    "The Switch auxiliary loss \\(\\alpha N\\sum_i f_i P_i\\) penalizes overused experts with gradient \\(\\frac{\\alpha N}{T} f_i\\) flowing strictly through soft probabilities \\(P_i\\).",
+    "Per-expert capacity \\(f_{\\text{cap}} \\cdot kT/N\\) drops overflow tokens to the residual path; because capacity is enforced per batch, dropping introduces cross-request nondeterminism.",
+    "Stability requires an fp32 router and often a logit z-loss; under expert parallelism, the primary systems bottleneck is two bandwidth-bound all-to-all collectives that stall on stragglers.",
+    "DeepSeek-V3 (671B total / 37B active) combines fine-grained + shared experts with aux-loss-free bias balancing (plus a light sequence-wise term); sparse upcycling initializes experts by cloning a dense FFN."
   ],
   "references": [
     {
@@ -435,7 +435,7 @@ registerLecture({
       "url": "https://arxiv.org/abs/2006.16668"
     },
     {
-      "label": "Fedus et al. 2022 — Switch Transformer",
+      "label": "Fedus et al. 2021 — Switch Transformer (JMLR 2022)",
       "url": "https://arxiv.org/abs/2101.03961"
     },
     {
@@ -453,216 +453,220 @@ registerLecture({
     {
       "label": "DeepSeek-AI 2024 — DeepSeek-V3 (aux-loss-free balancing, MLA, MTP)",
       "url": "https://arxiv.org/abs/2412.19437"
+    },
+    {
+      "label": "Komatsuzaki et al. 2022 — Sparse Upcycling",
+      "url": "https://arxiv.org/abs/2212.05055"
     }
   ],
   "quiz": [
     {
       "id": 1,
       "section": "Sparsity",
-      "q": "The defining property of a sparse MoE layer is that it decouples:",
+      "q": "An MoE layer uses top-\\(k\\) routing over \\(N\\) experts. You double \\(N\\) and keep \\(k\\) and the size of each expert fixed. What changes?",
       "options": [
-        "Parameter count from per-token FLOPs",
-        "Model depth from width",
-        "Batch size from sequence length",
-        "Training cost from inference cost"
+        "Expert FLOPs per token double; stored weights stay the same",
+        "Stored weights and expert FLOPs per token both double",
+        "Stored weights double; expert FLOPs per token stay the same",
+        "Stored weights stay the same; expert FLOPs per token halve"
       ],
-      "answer": 0,
-      "explain": "Capacity scales with the number of experts \\(N\\), but compute scales with the number activated \\(k\\). More params at ~constant FLOPs."
+      "answer": 2,
+      "explain": "Storage scales with \\(N\\) because every expert is kept; compute scales with \\(k\\) because only the routed experts run. The router also gets wider, but it is tiny."
     },
     {
       "id": 2,
       "section": "Why MoE",
-      "q": "Mixtral 8×7B (~47B total, ~13B active) roughly matches Llama-2 70B because:",
+      "q": "Mixtral 8×7B stores about 47B parameters. About 45B of them are expert FFNs, 8 per layer, with top-2 routing. How many parameters does one token use?",
       "options": [
-        "It activates all 47B params per token",
-        "Top-2 routing activates only ~13B params/token, getting 70B-class quality at a fraction of the FLOPs",
-        "Its FFNs are denser than standard MLPs",
-        "It removes attention to save compute"
+        "About 13B",
+        "About 8B",
+        "About 24B",
+        "About 47B"
       ],
-      "answer": 1,
-      "explain": "Only 2 of 8 experts fire per token, so active compute is ~13B even though capacity is ~47B — the core MoE win."
+      "answer": 0,
+      "explain": "Two of eight experts is \\(45\\times 2/8 \\approx 11\\)B, plus about 2B of always-used weights. Counting one expert gives about 8B; 47B is what memory has to hold."
     },
     {
       "id": 3,
       "section": "Why MoE",
-      "q": "Versus a dense model with the same active FLOPs, an MoE's main added cost is:",
+      "q": "A team picks an MoE over a dense model with the same active parameter count, hoping to serve it on fewer GPUs. How does its weight memory compare with the dense model's?",
       "options": [
-        "Higher per-token FLOPs",
-        "Longer input sequences",
-        "All experts must stay resident, so weight VRAM scales with total (not active) params, plus all-to-all comm",
-        "More attention heads"
+        "Equal, since only the routed experts are resident",
+        "Smaller, since the experts share one set of weights",
+        "Smaller, since each expert is a slice of one dense FFN",
+        "Larger, since every expert has to stay resident"
       ],
-      "answer": 2,
-      "explain": "MoE saves FLOPs, not memory: every expert is stored. You also pay router + all-to-all communication."
+      "answer": 3,
+      "explain": "Any token may route to any expert, so all \\(N\\) stay in memory and weight storage follows total parameters. MoE saves FLOPs at a given quality, not footprint."
     },
     {
       "id": 4,
       "section": "Routing",
-      "q": "Hard top-k routing is non-differentiable. The fix that practice overwhelmingly adopts is:",
+      "q": "Reinforcement learning is a principled way to train discrete routing decisions. Why do MoEs rarely use it?",
       "options": [
-        "REINFORCE / RL over routing policies",
-        "Gumbel-softmax relaxation of the router",
-        "Straight-through estimators on the argmax",
-        "Heuristic auxiliary load-balancing losses"
+        "Its reward needs a label for each token's correct expert",
+        "Its gradient estimates are noisy and it adds complexity",
+        "It balances load well but cannot optimize the LM loss",
+        "It makes the router too large to compute in full precision"
       ],
-      "answer": 3,
-      "explain": "RL is the 'right' answer but gradient variance makes it impractical; everyone ships heuristic balancing losses instead."
+      "answer": 1,
+      "explain": "REINFORCE works in principle, and the reward can simply be the LM loss, but high gradient variance and extra machinery make it lose to top-\\(k\\) with a balancing heuristic."
     },
     {
       "id": 5,
       "section": "Routing",
-      "q": "Switch Transformer's key routing change relative to GShard was:",
+      "q": "What did Switch Transformer change in its routing relative to GShard?",
       "options": [
-        "Top-1 routing (one expert per token), simplifying compute and communication",
-        "Expert-choice routing",
-        "Dropping the load-balance loss entirely",
-        "Replacing softmax gating with sigmoid"
+        "Each expert picks its tokens instead of the reverse",
+        "Each token goes to one expert instead of two",
+        "A fixed hash assigns experts instead of a learned router",
+        "A score bias balances load instead of an auxiliary loss"
       ],
-      "answer": 0,
-      "explain": "Switch showed top-1 works, cutting routed-expert compute/comm in half versus GShard's top-2."
+      "answer": 1,
+      "explain": "Top-1 routing halves expert compute and dispatch traffic relative to top-2. Switch kept learned token-choice routing and an auxiliary loss; the score bias came later, with DeepSeek-V3."
     },
     {
       "id": 6,
       "section": "Load balancing",
-      "q": "In the Switch balance loss \\(\\alpha N\\sum_i f_i P_i\\), the router learns through:",
+      "q": "In the Switch balance loss \\(\\alpha N\\sum_i f_i P_i\\), \\(f_i\\) is the fraction of tokens whose top expert is \\(i\\) and \\(P_i\\) is its mean router probability. How does the gradient act?",
       "options": [
-        "\\(f_i\\), the hard fraction of tokens routed to expert i",
-        "\\(P_i\\), the mean soft routing probability — since \\(f_i\\) is a non-differentiable argmax count",
-        "Both terms equally",
-        "Neither; it is optimized by RL"
+        "Through \\(f_i\\), scaled by \\(P_i\\), so likely experts are pushed down hardest",
+        "Through \\(P_i\\), scaled by \\(1/f_i\\), so idle experts are pulled up hardest",
+        "Through \\(f_i\\) and \\(P_i\\) equally, so every expert is pushed toward \\(1/N\\)",
+        "Through \\(P_i\\), scaled by \\(f_i\\), so busy experts are pushed down hardest"
       ],
-      "answer": 1,
-      "explain": "\\(f_i\\) is an argmax count with zero gradient; the entire learning signal flows through the differentiable soft probability \\(P_i\\)."
+      "answer": 3,
+      "explain": "\\(f_i\\) counts argmaxes, so its gradient is zero almost everywhere and it acts as a constant weight on \\(P_i\\). The softmax then hands the probability taken from busy experts to the others."
     },
     {
       "id": 7,
       "section": "Load balancing",
-      "q": "The term \\(\\sum_i f_i P_i\\) (with \\(\\sum_i f_i=\\sum_i P_i=1\\)) is minimized when:",
+      "q": "A layer has 64 experts and balance loss \\(\\alpha N\\sum_i f_i P_i\\). Compare total collapse (one expert has \\(f=P=1\\)) with perfectly uniform load. How many times larger is the loss under collapse?",
       "options": [
-        "One expert receives all tokens",
-        "Exactly half the experts are unused",
-        "Load and probability are uniform across experts (\\(f_i=P_i=1/N\\))",
-        "The softmax temperature goes to zero"
+        "64×",
+        "8×",
+        "4,096×",
+        "128×"
       ],
-      "answer": 2,
-      "explain": "The coupled product is smallest under uniform routing, which is exactly the balanced state the loss is designed to encourage."
+      "answer": 0,
+      "explain": "Collapse gives \\(\\alpha N\\cdot 1 = 64\\alpha\\); uniform gives \\(\\alpha N\\cdot N\\cdot(1/N)^2 = \\alpha\\). The ratio is \\(N\\)."
     },
     {
       "id": 8,
       "section": "Load balancing",
-      "q": "With capacity factor 1.0 and bursty routing, tokens exceeding an expert's capacity are:",
+      "q": "A Switch-style layer routes 4,096 tokens top-1 over 64 experts with capacity factor 1.25. One expert is chosen by 100 tokens. What happens?",
       "options": [
-        "Rerouted to the next-best expert",
-        "Queued for the next batch",
-        "Processed at lower precision",
-        "Dropped — they skip the FFN and pass through on the residual only"
+        "It processes 80; the other 20 go to their second-choice expert",
+        "It processes 64; the other 36 pass through on the residual alone",
+        "It processes 80; the other 20 pass through on the residual alone",
+        "It processes all 100; the other experts wait until it has finished"
       ],
-      "answer": 3,
-      "explain": "Overflow tokens are dropped: the MoE layer becomes an identity (residual) for them. Higher \\(f_{cap}\\) reduces drops at extra compute/memory."
+      "answer": 2,
+      "explain": "Capacity is \\(1.25\\times 4096/64 = 80\\) tokens. Overflow is dropped rather than rerouted, so those tokens get no expert output. Leaving out the capacity factor gives 64."
     },
     {
       "id": 9,
       "section": "Stability",
-      "q": "Why can an MoE return different outputs for the same prompt across calls (with greedy decoding)?",
+      "q": "An MoE served with greedy decoding and a hard per-expert capacity gives different answers to the same prompt. Which MoE-specific cause does the lecture describe?",
       "options": [
-        "Token dropping is computed per-batch, so other queries in the batch can push your token over an expert's capacity",
-        "Experts apply dropout at inference",
-        "The router samples stochastically at inference",
-        "Softmax is non-associative in fp16"
+        "The router adds sampling noise at inference, and your tokens change experts",
+        "The balancing bias keeps updating online, and your tokens change experts",
+        "Requests land on different replicas, and each one holds different experts",
+        "Other requests in the batch fill an expert, and some of your tokens are dropped"
       ],
-      "answer": 0,
-      "explain": "Capacity overflow is a batch-level decision, so batch composition (other users) can change which of your tokens get dropped — a real MoE nondeterminism source."
+      "answer": 3,
+      "explain": "Capacity is shared by the whole batch, so other people's tokens decide whether yours overflow. Router noise is a training-time device, and the V3-style bias is frozen at inference."
     },
     {
       "id": 10,
       "section": "Stability",
-      "q": "The router z-loss \\(\\frac{1}{T}\\sum_x(\\log\\sum_j e^{h_j})^2\\) improves stability by:",
+      "q": "The router z-loss is \\(\\frac{1}{T}\\sum_x\\big(\\log\\sum_j e^{h_j(x)}\\big)^2\\). What does it keep under control?",
       "options": [
-        "Balancing expert load",
-        "Penalizing large router logits (the log-partition magnitude), preventing softmax blow-up and roundoff",
-        "Forcing top-1 routing",
-        "Regularizing the expert FFN weights"
+        "The magnitude of the router logits",
+        "The evenness of the expert loads",
+        "The norm of the expert weights",
+        "The entropy of the routing choice"
       ],
-      "answer": 1,
-      "explain": "z-loss shrinks the logsumexp, keeping router logits small so the gating softmax stays numerically well-behaved (Zoph 2022)."
+      "answer": 0,
+      "explain": "The penalized term is the log-partition function, which grows with the logits, so the loss keeps the softmax input in a well-behaved range. Evenness of load is the job of the separate balance loss."
     },
     {
       "id": 11,
       "section": "Stability",
-      "q": "A standard MoE stability trick from Zoph et al. 2022 is to:",
+      "q": "Training an MoE in bf16, you trace loss spikes to roundoff in the router's softmax. What is the cheapest standard fix?",
       "options": [
-        "Train experts in fp8",
-        "Freeze the router for the first 10k steps",
-        "Compute the router/gating in fp32 even when the rest of the model is bf16",
-        "Use only top-1 routing"
+        "Run just the expert FFNs in fp32",
+        "Keep the router in bf16 and raise \\(k\\)",
+        "Run just the router computation in fp32",
+        "Keep the router in bf16 and freeze it"
       ],
       "answer": 2,
-      "explain": "The router is tiny but precision-sensitive; running just the gating in fp32 (often with z-loss) tames instability."
+      "explain": "The router is one small linear layer plus a softmax, so fp32 there costs almost nothing. Moving the experts to fp32 would double the size of most of the weights and leave the unstable softmax alone."
     },
     {
       "id": 12,
       "section": "Routing",
-      "q": "Expert-choice routing (each expert selects its top tokens) differs from token-choice in that it:",
+      "q": "You switch a layer from token-choice to expert-choice routing. What do you gain, and what do you give up?",
       "options": [
-        "Is fully causal and needs no global batch view",
-        "Still requires an auxiliary balance loss to avoid collapse",
-        "Always activates every expert",
-        "Guarantees perfect load balance by construction, but can leave some tokens routed to zero experts"
+        "Every token gets exactly \\(k\\) experts, but load may become uneven",
+        "Load becomes exactly even, but some tokens may get no expert",
+        "Load becomes exactly even, but the router can no longer learn",
+        "Routing becomes causal, but some experts may get no tokens"
       ],
-      "answer": 3,
-      "explain": "Expert-choice balances perfectly but at the cost of some tokens getting no expert, and it is awkward to keep autoregressive since experts look across the batch."
+      "answer": 1,
+      "explain": "Each expert takes a fixed number of its top-scoring tokens, so balance holds by construction and unpopular tokens can be missed. It is also not causal, because an expert ranks tokens across the whole sequence or batch."
     },
     {
       "id": 13,
       "section": "DeepSeek",
-      "q": "DeepSeek-MoE's 'shared experts' are:",
+      "q": "What do the shared experts in DeepSeekMoE do?",
       "options": [
-        "Always-on experts every token uses, capturing common knowledge so routed experts can specialize",
-        "Experts shared across layers to save parameters",
-        "Experts replicated across devices for load balance",
-        "A top-1 fallback used only when routing drops a token"
+        "Process every token, so the routed experts can specialize",
+        "Process the tokens that overflow a routed expert's capacity",
+        "Reuse one set of expert weights across all of the layers",
+        "Sit on every device, so dispatch needs no communication"
       ],
       "answer": 0,
-      "explain": "Shared experts run for all tokens, absorbing common computation and freeing the routed (fine-grained) experts to specialize."
+      "explain": "Shared experts bypass the router and absorb common computation. OLMoE's ablation found no gain from them, so their value is still debated."
     },
     {
       "id": 14,
       "section": "Load balancing",
-      "q": "DeepSeek-V3's 'aux-loss-free' balancing works by:",
+      "q": "In DeepSeek-V3, expert \\(i\\) was overloaded in the last step. How does its main balancing mechanism respond?",
       "options": [
-        "Removing all balancing and relying purely on data scale",
-        "Adding a per-expert bias to the top-k selection score only (not the gate weight), updated online toward balanced load",
-        "Learning routes with an RL policy",
-        "Switching to expert-choice routing"
+        "Lowers \\(b_i\\), which shrinks its gate value for every token that selects it",
+        "Raises its auxiliary loss, which sends a gradient into the router weights",
+        "Lowers its capacity, which drops tokens until the load is even again",
+        "Lowers \\(b_i\\), which affects who selects the expert but not its gate value"
       ],
-      "answer": 1,
-      "explain": "A per-expert bias shifts who gets selected without adding a competing gradient to the gate, so balance no longer taxes the LM loss."
+      "answer": 3,
+      "explain": "The bias is added to the scores only when choosing the top-\\(k\\); the gate uses the unbiased score, so the LM loss sees no competing gradient. V3 also keeps a light sequence-wise auxiliary loss as a complement."
     },
     {
       "id": 15,
       "section": "Systems",
-      "q": "Under expert parallelism, the dominant added systems cost per MoE layer is:",
+      "q": "Under expert parallelism, one expert receives three times the average load. Why does the whole layer slow down?",
       "options": [
-        "Extra matmul FLOPs inside the router",
-        "A gradient all-reduce across experts",
-        "Two all-to-all collectives (dispatch + combine) that are bandwidth-bound and stall on load imbalance",
-        "Duplicating the KV-cache per expert"
+        "The dispatch all-to-all sends every token to all of the experts",
+        "The combine all-to-all waits for the device holding that expert",
+        "The router recomputes its softmax for each overflowing token",
+        "The gradient all-reduce averages that expert over all devices"
       ],
-      "answer": 2,
-      "explain": "Routing tokens to remote experts needs all-to-all dispatch and combine; it is comm-bound and one overloaded expert stalls the whole collective."
+      "answer": 1,
+      "explain": "Outputs can only be combined once the slowest device is done, so the layer runs at the pace of the busiest expert. Dispatch sends each token only to the experts it chose."
     },
     {
       "id": 16,
       "section": "Upcycling",
-      "q": "'Upcycling' a dense checkpoint into an MoE means:",
+      "q": "In sparse upcycling (Komatsuzaki et al. 2022), how are the experts initialized?",
       "options": [
-        "Distilling the dense model into a smaller MoE",
-        "Pruning experts out of a larger MoE",
-        "Quantizing the dense FFN into experts",
-        "Initializing each expert from the dense model's FFN, then continuing training (e.g. Qwen-MoE from Qwen-1.8B)"
+        "Split the dense model's FFN across the experts, then keep training",
+        "Train the experts separately on different domains, then merge them",
+        "Copy the dense model's FFN into each expert, then keep training",
+        "Distill the dense model into randomly initialized experts, then fine-tune"
       ],
-      "answer": 3,
-      "explain": "Upcycling clones the dense FFN into N experts and keeps training — cheaper than from scratch and reliably beats the dense base (Komatsuzaki 2022; Qwen-MoE, MiniCPM)."
+      "answer": 2,
+      "explain": "Every expert starts as the same copy of the dense FFN and they diverge as training continues. Splitting would leave each expert only a fraction of the trained function."
     }
   ]
 });

@@ -24,12 +24,12 @@
 A **Mixture of Experts (MoE)** replaces a Transformer's dense FFN with $N$ parallel expert FFNs $E_1, \dots, E_N$ and a lightweight **router** that activates only a small subset ($k \ll N$) per token. This **decouples total parameter count (capacity) from per-token FLOPs (compute)**.
 
 Why MoEs dominate modern open frontier models:
-1. **Same FLOPs, more parameters → lower loss** (Fedus et al. 2022).
-2. **Faster training to target perplexity** (Switch: cited ~7× speedup; OLMoE: ~3× fewer FLOPs / ~2× faster wall-clock).
+1. **Same FLOPs, more parameters → lower loss** (Fedus et al. 2021).
+2. **Faster training to target perplexity** (Switch: up to ~7× pretraining speedup over T5-Base; OLMoE: ~3× fewer FLOPs / ~2× faster wall-clock).
 3. **Competitive vs. dense peers** at matched *active* parameters (e.g., Mixtral, DeepSeek-V2/V3, Grok, Llama 4 Maverick).
 4. **Natural multi-device parallelism** (each expert fits on a device via **expert parallelism**).
 
-*The trade-off (not a free lunch):* MoEs save **FLOPs**, *never* **VRAM**—all $N$ experts must remain resident in memory. They also add routing complexity, **all-to-all communication**, heuristic load-balancing objectives, and training instability.
+*Trade-offs:* MoEs reduce per-token **FLOPs**, never **VRAM**—all $N$ experts must remain resident in HBM. They add routing complexity, **all-to-all communication**, heuristic load-balancing objectives, and training instability.
 
 ---
 
@@ -49,14 +49,14 @@ Three axes vary across MoE designs: **routing function**, **expert size/count**,
 
 **Where softmax sits in Top-$k$ gating:**
 - **Softmax-then-TopK:** DeepSeek V1–V2, Grok, Qwen.
-- **TopK-then-Softmax:** Mixtral, DBRX.
+- **TopK-then-Softmax:** Mixtral, DBRX. Same result as softmax over all $N$ followed by renormalizing the selected $k$ weights.
 - **Sigmoid + TopK + normalized:** DeepSeek-V3.
 
 ### 3.2 Fine-Grained & Shared Experts
 | Model | Routed Experts ($N$) | Active ($k$) | Shared Experts | Fine-grained Ratio |
 |---|---|---|---|---|
 | **GShard** | 2048 | 2 | 0 | — |
-| **Switch Transformer** | 64 | 1 | 0 | — |
+| **Switch Transformer** (XXL, 395B; the 1.6T Switch-C has 2048 experts) | 64 | 1 | 0 | — |
 | **ST-MoE** | 64 | 2 | 0 | — |
 | **Mixtral** | 8 | 2 | 0 | — |
 | **DBRX** | 16 | 4 | 0 | — |
@@ -81,11 +81,11 @@ Because discrete top-$k$ selection is non-differentiable, three approaches exist
 
 ### 3.4 Systems, Stability, Fine-Tuning & Upcycling
 - **Expert parallelism (EP):** Place different experts on different GPUs. Requires **all-to-all** collectives to dispatch tokens to experts and combine outputs back—bandwidth-bound and vulnerable to stragglers if one expert is overloaded.
-- **Block-sparse kernels:** Libraries like **MegaBlocks** eliminate capacity-factor padding waste and token drops.
-- **Nondeterminism / batch-level token dropping:** Tokens overflowing an expert's capacity are dropped (pass through on residual only). Because capacity is computed per **batch**, other users' queries sharing a batch can change whether your token is dropped—a leading theory for GPT-4's run-to-run variability.
-- **Stability (Zoph et al. 2022):** Compute the tiny **router in fp32** even during bf16 training, and optionally add a **router z-loss** to keep logits bounded.
+- **Block-sparse kernels:** Libraries like **MegaBlocks** (used in many open MoEs) eliminate capacity-factor padding waste and token drops.
+- **Nondeterminism / batch-level token dropping:** With a hard capacity limit, tokens overflowing an expert's capacity are dropped (pass through on residual only). Because capacity is computed per **batch**, other users' queries sharing a batch can change whether your token is dropped. The lecture mentions speculation that this explained GPT-4's run-to-run variability; it was never confirmed.
+- **Stability:** Compute the tiny **router in fp32** even during bf16 training (Fedus et al. 2021), and optionally add a **router z-loss** (Zoph et al. 2022) to keep logits bounded.
 - **Fine-tuning overfitting:** Sparse MoEs can overfit small SFT datasets. Fixes: freeze experts / fine-tune non-MoE MLPs (Zoph et al. 2022), or use much more SFT data (DeepSeek: ~1.4M examples).
-- **Upcycling:** Initialize an MoE from a pretrained dense model by cloning its FFN into $N$ experts and continuing training (e.g., MiniCPM: top-2, 8 experts, ~4B active, +520B tokens; Qwen-MoE from Qwen-1.8B: top-4, 60 routed + 4 shared).
+- **Upcycling:** Initialize an MoE from a pretrained dense model by cloning its FFN into $N$ experts and continuing training (e.g., MiniCPM: top-2, 8 experts, ~4B active, +520B tokens; Qwen-MoE from Qwen-1.8B: top-4, 60 routed + 4 shared). Komatsuzaki et al. 2022 report upcycled T5/ViT models beating their dense starting checkpoints with ~50% of the original pretraining compute.
 
 ### 3.5 Case Study: DeepSeek-MoE V1 → V2 → V3 (+ MLA & MTP)
 | Feature | DeepSeek-V1 | DeepSeek-V2 | DeepSeek-V3 |
@@ -93,7 +93,7 @@ Because discrete top-$k$ selection is non-differentiable, three approaches exist
 | **Total / Active params** | 16B / 2.8B | 236B / 21B | 671B / 37B |
 | **Routed / Active $k$ / Shared** | 64 / 6 / 2 | 160 / 6 / 2 | 256 / 8 / 1 |
 | **Balancing** | Expert + device aux loss | Top-$M$ device routing + comm-balance loss | Aux-loss-free bias + seq-wise aux |
-| **Gating** | Softmax | Softmax | Sigmoid + Softmax topK + topM |
+| **Gating** | Softmax | Softmax | Sigmoid, normalized over the selected top-$k$ |
 | **Companion innovations** | Fine-grained + shared | **MLA** (Multi-Head Latent Attention) | **MLA + MTP** (Multi-Token Prediction, 1 step ahead) |
 
 - **MLA (orthogonal to MoE):** Compresses $K, V$ into a low-rank latent vector $c_t^{KV}$ for tiny KV caches ($W^{UK}$ merges into $W^Q$). Because RoPE breaks that matrix merge, DeepSeek allocates a few *decoupled* non-latent dimensions for RoPE.
@@ -108,18 +108,23 @@ Because discrete top-$k$ selection is non-differentiable, three approaches exist
 
 2. **Switch Transformer load-balancing auxiliary loss ([Lecture 4 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%204%20-%20MoEs.pdf)):**
    $$\mathcal{L}_{\text{bal}} = \alpha N \sum_{i=1}^{N} f_i P_i, \qquad f_i = \frac{1}{T}\sum_x \mathbf{1}\{\arg\max p(x) = i\}, \qquad P_i = \frac{1}{T}\sum_x p_i(x)$$
-   - Gradient flows strictly through $P_i$ (since $f_i$ is an argmax indicator with zero gradient):
-     $$\frac{\partial \mathcal{L}_{\text{bal}}}{\partial p_i(x)} \propto \frac{\alpha N}{T} \sum_{x'} \mathbf{1}\{\arg\max p(x') = i\}$$
+   - Gradient flows strictly through $P_i$ (since $f_i$ is an argmax indicator with zero gradient almost everywhere):
+     $$\frac{\partial \mathcal{L}_{\text{bal}}}{\partial p_i(x)} = \frac{\alpha N}{T^2} \sum_{x'} \mathbf{1}\{\arg\max p(x') = i\} = \frac{\alpha N}{T} f_i$$
      Heavily used experts get pushed down hardest.
+   - When $P \approx f$, the loss is approximately $\alpha N \sum_i f_i^2$: $\alpha$ at uniform load, $\alpha N$ at full collapse. Uniform is not the global minimum over all valid routing distributions; the gradient is what balances load.
 
-3. **DeepSeek-V3 aux-loss-free bias update:**
+3. **Per-expert capacity limit:**
+   $$\text{capacity} = f_{\text{cap}} \cdot \frac{kT}{N}\ \text{tokens/expert}$$
+   Overflow tokens are dropped and pass through on the residual connection only.
+
+4. **DeepSeek-V3 aux-loss-free bias update:**
    $$\mathcal{T}(x) = \mathrm{TopK}_k(s(x) + b), \qquad g_i \propto s_i(x), \qquad b_i \leftarrow b_i + \gamma\,\mathrm{sign}(\bar c - c_i)$$
 
-4. **Router z-loss:**
+5. **Router z-loss:**
    $$\mathcal{L}_z = \frac{1}{T} \sum_x \left(\log \sum_{j=1}^N e^{h_j(x)}\right)^2$$
 
-5. **Decoupled capacity vs. compute worked example:**
-   - **DeepSeek-V3:** `671B` total params (VRAM footprint) vs. `37B` active params (~`5.5%` active per token → ~`18×` more total params than active!).
+6. **Decoupled capacity vs. compute worked example:**
+   - **DeepSeek-V3:** `671B` total params (VRAM footprint) vs. `37B` active params (~`5.5%` active per token; ~`18×` more total than active parameters).
 
 ---
 
@@ -144,8 +149,8 @@ def moe_layer(x, W_r, experts, k):
 
 ## 6. Spring 2025 → Spring 2026 Delta
 
-**Major curriculum expansion!** In Spring 2025, Lecture 4 was purely **Mixture of Experts**. In Spring 2026 ([narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-04.md)), it became **Attention Alternatives and Mixtures of Experts**, adding the first half of the lecture on long-context sub-quadratic attention:
-1. **Linear Attention via associativity:** Dropping softmax turns $(QK^\top)V$ ($O(n^2 d)$) into $Q(K^\top V)$ ($O(2 n d_k d_v)$), yielding a **parallel training / recurrent inference duality** ($S_t = S_{t-1} + k_t v_t^\top$, $y_t = q_t^\top S_t$).
+In Spring 2025, Lecture 4 covered **Mixture of Experts** exclusively. In Spring 2026 ([narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-04.md)), it was retitled **Attention Alternatives and Mixture of Experts**, adding a first half on sub-quadratic long-context attention:
+1. **Linear Attention via associativity:** Dropping softmax turns $(QK^\top)V$ ($O(n^2 d)$) into $Q(K^\top V)$ ($O(n d_k d_v)$; $4 n d_k d_v$ FLOPs), yielding a **parallel training / recurrent inference duality** ($S_t = S_{t-1} + k_t v_t^\top$, $y_t = q_t^\top S_t$).
 2. **Mamba-2 (gated linear attention):** Adds an input-dependent retention gate $\gamma_t = f(x_t)$: $S_t = \gamma_t S_{t-1} + k_t v_t^\top$ (used in hybrids like Nemotron 3).
 3. **Gated DeltaNet:** Adds a write/erase gate $\beta_t = g(x_t)$: $S_t = \gamma_t(I - \beta_t k_t k_t^\top)S_{t-1} + \beta_t k_t v_t^\top$ (Qwen 3.5 / Qwen Next ~3:1 hybrid with full attention).
 4. **DeepSeek Sparse Attention (DSA):** Cheap low-dim quadratic indexer selects top-$k$ past tokens, then exact attention runs on that bounded subset (DeepSeek-V3.2, GLM-5).
@@ -159,7 +164,7 @@ The MoE half (routing, aux losses, EP/all-to-all, stability, DeepSeek-V1→V3) r
 
 1. **MoE does NOT save VRAM:** A 671B MoE with 37B active still needs memory to store all 671B parameters.
 2. **Don't conflate MLA or MTP with MoE:** They ship alongside DeepSeek-V3, but they are orthogonal attention/objective optimizations.
-3. **Batch-level token dropping causes nondeterminism:** Other users' tokens in the same batch can trigger overflow on an expert and drop your token.
+3. **Batch-level token dropping causes nondeterminism (when capacity is enforced):** Other users' tokens in the same batch can trigger overflow on an expert and drop your token.
 4. **"Aux-loss-free" in DeepSeek-V3 isn't completely free of aux losses:** It still uses a light sequence-wise auxiliary loss alongside the online per-expert bias.
 5. **OLMoE vs. DeepSeek on shared experts:** Evidence is mixed—fine-grained experts consistently help, while shared experts helped DeepSeek but showed no gain in OLMoE.
 
@@ -178,6 +183,7 @@ The MoE half (routing, aux losses, EP/all-to-all, stability, DeepSeek-V1→V3) r
 
 ## 9. Errata in the Official Materials
 
+- S2025 slides, DeepSeek-V3 gating ("Sigmoid+Softmax topK + topM"): the [V3 paper](https://arxiv.org/abs/2412.19437) uses a per-expert sigmoid affinity normalized over the selected top-$k$, with no softmax.
 - S2025 slides, DeepSeek summary: the 671B-parameter (37B active) model is headed "V2" and given 258 fine-grained experts. It is V3, with 256 routed experts, as the table earlier in the same deck shows.
 - S2025 slides, routing overview: "DeepSeek (7)" for top-$k$ does not match the deck's own table (6 active routed experts for V1, 8 for V3), so it is probably a typo.
 
@@ -189,4 +195,4 @@ The MoE half (routing, aux losses, EP/all-to-all, stability, DeepSeek-V1→V3) r
 - **Spring 2026 lecture:** [slides (PDF)](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_04.pdf)
 - **Community notes:** [Qihong Ruan, Spring 2025](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec04.md), [narain1, Spring 2026](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-04.md)
 - **Companion lesson and quiz:** [Lecture 4](https://tongbaojia.github.io/cs336-quiz/lecture.html?id=4)
-- Key papers cited: Shazeer et al. 2017 (`arxiv:1701.06538`), Lepikhin et al. 2020 (GShard, `arxiv:2006.16668`), Fedus et al. 2022 (Switch, `arxiv:2101.03961`), Zoph et al. 2022 (ST-MoE, `arxiv:2202.08906`), Zhou et al. 2022 (Expert Choice, `arxiv:2202.09368`), Dai et al. 2024 (DeepSeekMoE, `arxiv:2401.06066`), DeepSeek-V3 (`arxiv:2412.19437`), Gale et al. 2022 (MegaBlocks), Komatsuzaki et al. 2022 (Upcycling).
+- Key papers cited: Shazeer et al. 2017 (`arxiv:1701.06538`), Lepikhin et al. 2020 (GShard, `arxiv:2006.16668`), Fedus et al. 2022 (Switch, `arxiv:2101.03961`), Zoph et al. 2022 (ST-MoE, `arxiv:2202.08906`), Zhou et al. 2022 (Expert Choice, `arxiv:2202.09368`), Dai et al. 2024 (DeepSeekMoE, `arxiv:2401.06066`), DeepSeek-V3 (`arxiv:2412.19437`), Gale et al. 2022 (MegaBlocks), Komatsuzaki et al. 2022 (Upcycling, `arxiv:2212.05055`).

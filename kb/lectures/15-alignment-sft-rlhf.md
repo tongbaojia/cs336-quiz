@@ -19,14 +19,14 @@
 
 ## 2. Core Thesis & Big Picture
 
-Pretraining produces a capable next-token predictor (e.g., GPT-3), **not** a controllable, helpful, or safe assistant (e.g., InstructGPT / ChatGPT). Post-training (alignment) does not manufacture intelligence from a weak base model; it **steers and extracts latent behaviors** installed during pretraining.
+Pretraining produces a next-token predictor (e.g., GPT-3), **not** a controllable, helpful, or safe assistant (e.g., InstructGPT). Post-training does not manufacture capability from a weak base model; it **steers and extracts latent behaviors** installed during pretraining.
 
-The canonical InstructGPT recipe (Ouyang et al. 2022) decomposes post-training into two conceptual paradigms:
+The canonical InstructGPT recipe (Ouyang et al. 2022) splits alignment into two paradigms:
 
-1. **Imitation — Supervised Fine-Tuning (SFT):** Minimize autoregressive cross-entropy on curated `(prompt, response)` demonstrations to fit $\hat{p}(y \mid x) \approx p^*(y \mid x)$.
-2. **Optimization — Reinforcement Learning from Human Feedback (RLHF):** Treat the LM as a policy $\pi_\theta$ and maximize expected reward $\mathbb{E}_{y \sim \pi_\theta(\cdot \mid x)}[R(x, y)]$ subject to a KL leash toward the SFT reference policy $\pi_{\text{ref}}$.
+1. **Imitation — Supervised Fine-Tuning (SFT):** Minimize response-masked autoregressive cross-entropy on curated `(prompt, response)` pairs; its nonparametric optimum is the demonstrator distribution $p^*(y \mid x)$.
+2. **Optimization — Reinforcement Learning from Human Feedback (RLHF):** Treat the LM as a policy $\pi_\theta$ maximizing $\mathbb{E}_{x}[\mathbb{E}_{y\sim\pi_\theta}[r_\phi(x, y)] - \beta D_{\mathrm{KL}}(\pi_\theta(\cdot\mid x)\,\|\,\pi_{\text{ref}}(\cdot\mid x))]$ via on-policy PPO/PPO-ptx or its closed-form supervised reparameterization DPO, bounded in practice by Goodhart reward overoptimization and mode collapse.
 
-In practice, post-training is **"artisanal"**: algorithms are public, while production data mixtures, annotation guidelines, and quality-control procedures are closely guarded trade secrets (S2026 recording, `00:00:21–00:00:27`).
+Post-training remains **"artisanal"**: algorithms are public, while production data mixtures, annotation guidelines, and quality-control pipelines are closely guarded trade secrets (S2026 recording, `00:00:21–00:00:27`).
 
 ---
 
@@ -42,19 +42,23 @@ Mechanically, SFT is standard teacher-forced next-token prediction with loss mas
 | **Alpaca** | Self-Instruct style distillation from a stronger LM seeded by human prompts | Natural chat-like responses and formatting; uneven quality and shorter/less diverse prompts |
 | **OpenAssistant (Oasst)** | Crowdsourced community conversations | Long, detailed human responses with structure and citations; hard and expensive to scale |
 
+**LIMA & the Superficial Alignment Hypothesis (Zhou et al. 2023):**
+- Finetuning LLaMA-65B on just **1,000** carefully curated examples beat a 65B Alpaca reproduction trained on **52,000** noisier examples in human preference evaluations.
+- **Claim:** Pretraining installs almost all knowledge and capability; SFT mostly selects the sub-distribution of assistant formats and styles (quality dominates quantity for style/format, though long-tail tasks and safety edge cases still benefit from broader coverage).
+
 **Modern extensions (S2026):**
 - **Synthetic/filtered pipelines:** WizardLM, Tulu 3, UltraChat/UltraFeedback.
 - **Agentic SFT traces (e.g., Nemotron):** Supervise not just prose but structured tool calls, plans, parallel actions, and state transitions.
 
 ### 3.2 Style, Capability, and Length Bias
 
-Instruction-tuning datasets vary sharply in length, bullet lists, formatting, citations, scale, and safety. Both human raters and LLM-as-a-judge evaluations exhibit **very strong length and formatting biases** (Dubois et al. 2023; Wang et al. 2023). Crucially:
+Instruction-tuning datasets vary sharply in length, bullet lists, formatting, citations, scale, and safety. Both human raters and LLM-as-a-judge evaluations exhibit **very strong length and formatting biases** (Dubois et al. 2023 — where humans preferred the longer output **62%** of the time and simulated GPT annotators **64%** — and Wang et al. 2023; Singhal et al. 2024 / Chen et al. 2024 show RLHF amplifies length effects further). Crucially:
 - Style factors strongly move pairwise preference win rates (e.g., AlpacaEval) while leaving core capability benchmarks (e.g., MMLU) largely unchanged.
 - Evaluation must decouple **style control** (formatting, politeness, verbosity) from **capability control** (factuality, correctness, calibration).
 
 ### 3.3 Knowledge Extraction vs. Injection (Hallucination Risk)
 
-Folklore formalized by Schulman (2023) and Gekhman et al. (2023): **fine-tuning on facts the base model does not already know teaches it to hallucinate.**
+Argued by Schulman (2023 talk) and tested by Gekhman et al. (2024; the slides say 2023): **fine-tuning on facts the base model does not already know encourages hallucination.** In closed-book QA, examples with unknown facts are learned much more slowly than known ones, and as they are eventually fitted, hallucination on other questions rises roughly linearly.
 - Example from Oasst ([Lecture 15 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2015%20-%20RLHF%20Alignment.pdf)): training on an answer that cites *Bivens & Mishel (2013)* teaches two things simultaneously: (1) that specific fact, and (2) the behavioral template *"emit a formal citation when asked."*
 - If the model lacks the underlying tail knowledge, it generalizes the **format** more easily than the **fact**, fabricating citations on future queries.
 - Takeaway: SFT works best for **extracting** pretraining behaviors, not injecting tail facts; RL-style correctness feedback can in principle calibrate when to answer vs. abstain.
@@ -84,7 +88,7 @@ Two core reasons drive the shift from SFT to RLHF:
 | **Annotation cost** | `$0` | `$25k` | `$4k` | `$0` | `$50` |
 
    *(Note: The slide table omits the exact dataset size/count; do not assume "per 100 examples.")*
-2. **Generator-Validator (G-V) gap:** People do not always write what they prefer. In news summarization (Zhang et al. 2023), experts sometimes preferred LM outputs over their own reference summaries. Verification is often easier than generation.
+2. **Generator-Validator (G-V) gap:** People do not always write what they prefer. In news summarization (Zhang et al. 2023), freelance writers and Instruct Davinci were preferred equally often overall, and one annotator who had also written reference summaries preferred the LM's 57% of the time. Verification is also easier than generation on some tasks (e.g. math proofs).
 
 ### 3.7 RLHF Data Collection & AI Feedback
 
@@ -99,10 +103,10 @@ Two core reasons drive the shift from SFT to RLHF:
 
 ### 3.8 Reward Optimization: PPO vs. DPO
 
-**PPO (Proximal Policy Optimization):**
+**PPO (Proximal Policy Optimization) & PPO-ptx:**
 - Train a separate Bradley-Terry **reward model (RM)** $r_\phi(x, y)$ from pairwise preferences.
-- Optimize policy $\pi_\theta$ with on-policy rollouts against $r_\phi$ plus a KL penalty to $\pi_{\text{ref}}$ (and, in InstructGPT, a pretraining loss term to prevent forgetting).
-- Lineage: naive policy gradients (high variance) $\rightarrow$ **TRPO** (hard KL trust region) $\rightarrow$ **PPO** (clipped probability ratio $\rho_t$). Operationally complex and memory-heavy (covered deeply in [Lecture 16](16-alignment-rlvr.md) and [Lecture 17](17-alignment-policy-gradients.md)).
+- Optimize policy $\pi_\theta$ with on-policy rollouts against $r_\phi$ plus a global reverse-KL leash $\beta D_{\mathrm{KL}}(\pi_\theta \| \pi_{\text{ref}})$. To mitigate the "alignment tax" (regressions on public NLP benchmarks), InstructGPT adds a pretraining log-likelihood term $+\gamma\,\mathbb{E}_{x\sim\mathcal{D}_{\mathrm{pretrain}}}[\log \pi_\theta(x)]$ (**PPO-ptx**); human raters preferred the **1.3B** InstructGPT PPO-ptx model to the **175B** GPT-3.
+- Lineage: naive policy gradients (unbiased, high variance) $\rightarrow$ **TRPO** (local KL trust region $D_{\mathrm{KL}}(\pi_{\mathrm{old}} \| \pi_\theta)$) $\rightarrow$ **PPO** (clipped probability ratio $\rho_t$). Operationally complex and memory-heavy — 4 models in VRAM (actor, critic, frozen ref, frozen RM); covered deeply in [Lecture 16](16-alignment-rlvr.md) and [Lecture 17](17-alignment-policy-gradients.md).
 
 **Naive alternatives before DPO** ([Lecture 15 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2015%20-%20RLHF%20Alignment.pdf)):
 - Control tokens (`[GOOD]`/`[BAD]` prepended in SFT)
@@ -119,7 +123,7 @@ Two core reasons drive the shift from SFT to RLHF:
 
 ### 3.9 Failure Modes of RLHF
 
-1. **Reward-model overoptimization (Goodhart's Law):** Optimizing a learned proxy reward past a point causes proxy score to keep rising while true human preference plateaus and declines. Holds for **human preferences** and **noisy LM preferences**, but **not noiseless LM preferences** ([Lecture 15 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2015%20-%20RLHF%20Alignment.pdf))—proving the failure is driven by proxy *error*.
+1. **Reward-model overoptimization (Goodhart's Law):** Optimizing a learned proxy reward past a point causes proxy score to keep rising while true human preference plateaus and declines. In AlpacaFarm (Dubois et al. 2023) this shows up with **human preferences** and **noisy LM preferences**, but **not noiseless LM preferences** ([Lecture 15 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2015%20-%20RLHF%20Alignment.pdf)), which suggests label noise is a major driver. It is not the only one: Gao et al. (2023) still see overoptimization with noiseless labels from a synthetic gold reward model, because the proxy RM has limited data and capacity. They also find that a KL penalty does not improve the gold-reward vs. KL frontier; it acts like early stopping.
 2. **Mode collapse, entropy loss, and uncalibration:** Because RLHF maximizes reward rather than fitting a distribution, mass concentrates on narrow high-reward modes. Models lose entropy, diversity, and probability calibration by default (S2026 recording, `01:17:59–01:18:10`).
 
 ---
@@ -140,7 +144,9 @@ $$\mathcal{L}_{\mathrm{RM}}(\phi) = -\,\mathbb{E}_{(x, y_w, y_l)\sim\mathcal{D}}
 
 ### 4.3 KL-Regularized RLHF Objective
 
-$$\max_{\pi_\theta}\; \mathbb{E}_{x\sim\mathcal{D},\, y\sim\pi_\theta(\cdot\mid x)}\!\left[r(x, y)\right] - \beta\,\mathbb{E}_{x}\!\left[D_{\mathrm{KL}}\!\left(\pi_\theta(\cdot\mid x)\,\|\,\pi_{\mathrm{ref}}(\cdot\mid x)\right)\right]$$
+$$\max_{\pi_\theta}\; \mathbb{E}_{x\sim\mathcal{D}}\!\left[\,\mathbb{E}_{y\sim\pi_\theta(\cdot\mid x)}\!\left[r(x, y)\right] - \beta\,D_{\mathrm{KL}}\!\left(\pi_\theta(\cdot\mid x)\,\|\,\pi_{\mathrm{ref}}(\cdot\mid x)\right)\right]$$
+
+*(Reverse KL $D_{\mathrm{KL}}(\pi_\theta \| \pi_{\mathrm{ref}})$ is estimated under on-policy samples $y\sim\pi_\theta$ and is mode-seeking/zero-forcing: it heavily penalizes mass where $\pi_{\mathrm{ref}}\approx 0$, keeping $\pi_\theta$ inside the RM's reliable support while allowing low-reward modes to collapse.)*
 
 ### 4.4 DPO Derivation (Closed-Form Optimum → Implied Reward → Loss)
 
@@ -201,18 +207,18 @@ Adapted from [Qihong Ruan's alignment notes](https://github.com/QihongRuan/stanf
 
 ## 7. Common Pitfalls, Gotchas & Subtle Facts
 
-1. **Fine-tuning on unknown facts increases hallucination:** Even factually *correct* SFT demonstrations harm truthfulness if the base model cannot retrieve those facts, because the gradient reinforces the *style* of answering confidently.
+1. **Fine-tuning on unknown facts increases hallucination:** Even factually *correct* SFT demonstrations can harm truthfulness if the base model does not know those facts, because the *style* of answering confidently is easier to learn than the fact.
 2. **Length/style confounding:** Optimizing win rates on human or LM judges often rewards verbosity and bullet lists rather than accuracy.
 3. **Forgetting to freeze $\pi_{\text{ref}}$ in DPO:** `ref_model` must be in `.eval()` mode, excluded from the optimizer, and run under `torch.no_grad()`.
 4. **Computing log-probs over prompt tokens:** Sequence log-probabilities in both SFT and DPO must mask out prompt tokens and padding tokens (common off-by-one bug in A5).
-5. **Two distinct KL roles:** In DPO / overall RLHF objective, $\beta D_{\mathrm{KL}}(\pi_\theta \| \pi_{\text{ref}})$ is a **global behavioral constraint** against the fixed SFT model. In PPO/TRPO inner loops, $D_{\mathrm{KL}}(\pi_\theta \| \pi_{\text{old}})$ (or clipping) is a **local update stabilizer** against the frequently updated rollout policy.
+5. **Two distinct KL roles:** In DPO / overall RLHF objective, $\beta D_{\mathrm{KL}}(\pi_\theta \| \pi_{\text{ref}})$ is a **global behavioral constraint** against the fixed SFT model. In TRPO/PPO inner loops, $D_{\mathrm{KL}}(\pi_{\text{old}} \| \pi_\theta)$ (or clipping) is a **local update stabilizer** against the frequently updated rollout policy.
 6. **Only one $\beta$ in the DPO gradient:** $\hat{r}_\theta$ already contains $\beta$, so the gradient weight is $\sigma(\hat{r}_\theta(x, y_l) - \hat{r}_\theta(x, y_w))$ with no extra $\beta$ inside $\sigma(\cdot)$. It multiplies $\beta(\nabla \log \pi_\theta(y_w) - \nabla \log \pi_\theta(y_l))$ (Rafailov et al. 2023).
 
 ---
 
 ## 8. Cross-Lecture Connections & Assignments
 
-- **Next lecture:** [Lecture 16: Alignment — RLVR](16-alignment-rlvr.md) escapes RLHF's reward-model overoptimization ceiling by replacing learned RMs with verifiable rewards.
+- **Next lecture:** [Lecture 16: Alignment — RLVR](16-alignment-rlvr.md) raises RLHF's reward-model overoptimization ceiling by replacing learned RMs with verifiable rewards.
 - **Deep mechanics:** [Lecture 17: Policy Gradients](17-alignment-policy-gradients.md) implements policy gradients, baselines, advantage functions, clipping, and KL estimation from scratch in PyTorch.
 - **Unit synthesis:** [Unit 5: Alignment](../units/05-alignment.md) unifies SFT, RLHF/DPO, and RLVR/GRPO.
 - **Memory & compute accounting:** [Lecture 2: PyTorch & Resource Accounting](02-pytorch-resource-accounting.md) quantifies why holding 4 models in PPO (actor, ref, critic, RM) vs. 2 in DPO changes VRAM budgets.
@@ -236,3 +242,7 @@ Adapted from [Qihong Ruan's alignment notes](https://github.com/QihongRuan/stanf
   - Zhou et al. (2023), *LIMA: Less Is More for Alignment* ([arXiv:2305.11206](https://arxiv.org/abs/2305.11206))
   - Rafailov et al. (2023), *Direct Preference Optimization* ([arXiv:2305.18290](https://arxiv.org/abs/2305.18290))
   - Gao et al. (2023), *Scaling Laws for Reward Model Overoptimization* ([arXiv:2210.10760](https://arxiv.org/abs/2210.10760))
+  - Dubois et al. (2023), *AlpacaFarm* ([arXiv:2305.14387](https://arxiv.org/abs/2305.14387))
+  - Gekhman et al. (2024), *Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?* ([arXiv:2405.05904](https://arxiv.org/abs/2405.05904))
+  - Zhang et al. (2023), *Benchmarking Large Language Models for News Summarization* ([arXiv:2301.13848](https://arxiv.org/abs/2301.13848))
+  - Bianchi et al. (2023), *Safety-Tuned LLaMAs* ([arXiv:2309.07875](https://arxiv.org/abs/2309.07875))

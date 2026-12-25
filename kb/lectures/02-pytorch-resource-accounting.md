@@ -21,11 +21,11 @@
 
 ## 2. Core Thesis & Big Picture
 
-Lecture 2 builds the **primitives** needed to train a neural network—tensors, dtypes, storage/views, `einops`, autograd, optimizers, training loop, checkpointing, and mixed precision—through one unifying mindset: **resource accounting**.
+Lecture 2 builds PyTorch's core training primitives — tensors, dtypes, storage views, `einops`, autograd, optimizers, training loops, checkpointing, and mixed precision — under one discipline: **resource accounting**.
 
-Two budgets govern every downstream design decision in the course:
-1. **Memory (bytes / GB):** determined by tensor element counts (`numel`) and dtype size (`element_size`).
-2. **Compute (FLOPs) & Time (s):** dominated by matrix multiplications, converted to wall-clock time via hardware peak FLOP/s and **Model FLOPs Utilization (MFU)**, and diagnosed as compute-bound vs. memory-bound via **arithmetic intensity / roofline analysis** (added directly in Spring 2026).
+Two hard budgets govern every downstream design choice:
+1. **Memory (bytes / GB):** `numel × element_size` across parameters, gradients, optimizer states, and activations.
+2. **Compute (FLOPs) & Wall-Clock Time (s):** dominated by matrix multiplications (`6ND`), converted to runtime via dense peak FLOP/s and **MFU**, and separated into compute-bound vs. memory-bound regimes via **roofline arithmetic intensity** (explicitly added in Spring 2026).
 
 ---
 
@@ -35,13 +35,13 @@ Two budgets govern every downstream design decision in the course:
 | dtype | Exponent / Mantissa bits | Bytes | Range / Notes | Typical Role |
 |---|---|---|---|---|
 | **fp32** (`float32`) | 8 / 23 | 4 | $\sim 10^{\pm 38}$ | Default; master weights, optimizer states (`m`, `v`) |
-| **fp16** (`float16`) | 5 / 10 | 2 | Smallest subnormal $\approx 6\times 10^{-8}$, max `65504` | Underflows (`torch.tensor([1e-8], dtype=torch.float16) == 0`) → instability |
+| **fp16** (`float16`) | 5 / 10 | 2 | Min normal $\approx 6.1\times 10^{-5}$, min subnormal $\approx 6\times 10^{-8}$, max `65504` | Underflows (`torch.tensor([1e-8], dtype=torch.float16) == 0`) → instability |
 | **bf16** (`bfloat16`) | 8 / 7 | 2 | Same range as fp32 ($\sim 10^{\pm 38}$), coarser precision | Training default (`1e-8` does **not** underflow) |
 | **fp8 E4M3** | 4 / 3 | 1 | `[-448, 448]` | Weights / activations GEMMs (H100+ native) |
 | **fp8 E5M2** | 5 / 2 | 1 | `[-57344, 57344]` | Gradients (wider dynamic range) |
-| **nvfp4** *(S2026)* | 4 bits + block scale | 0.5 | Representable values: `{0, ±0.5, ±1, ±1.5, ±2, ±3, ±4, ±6}` | Next-gen low-precision training (e.g., Nemotron 3 Super) |
+| **nvfp4** *(S2026)* | 4 bits (E2M1) + FP8 block scale | 0.5 (+ scale) | Values `{0, ±0.5, ±1, ±1.5, ±2, ±3, ±4, ±6}` with per-16-element block scale | Next-gen low-precision training (e.g., Nemotron 3 Super) |
 
-- **Mixed precision:** keep fast bf16 (or fp8) for forward/backward matmuls and activations, while keeping fp32 for optimizer states (and typically an fp32 master copy of parameters to prevent small updates from rounding away in bf16). Note: adding an fp32 master copy alongside bf16 params+grads+fp32 Adam moments gives `2 + 2 + 4 + (4 + 4) = 16 bytes/param`—the **same** steady-state footprint as naive fp32 Adam (`4 + 4 + 4 + 4 = 16 bytes/param`). Its benefit is **throughput** (bf16 tensor cores are ~15× faster than fp32 on H100), *not* reduced weight+optimizer memory.
+- **Mixed precision:** keep fast bf16 (or fp8) for forward/backward matmuls and activations, while keeping fp32 for optimizer states (and typically an fp32 master copy of parameters to prevent small updates from rounding away in bf16). Note: adding an fp32 master copy alongside bf16 params+grads+fp32 Adam moments gives `2 + 2 + 4 + (4 + 4) = 16 bytes/param`—the **same** steady-state footprint as naive fp32 Adam (`4 + 4 + 4 + 4 = 16 bytes/param`). Its benefit is **throughput** (bf16 peak FLOP/s is ~15× the fp32 peak on H100) and activations at half the fp32 size, *not* reduced weight+optimizer memory.
 
 ### 3.2 Tensor Storage, Strides, Views vs. Copies
 - A PyTorch tensor is a pointer into a flat 1-D allocated buffer (`untyped_storage()`) plus metadata (`size`, `stride`).
@@ -60,16 +60,16 @@ Two budgets govern every downstream design decision in the course:
 - **FLOPs** = floating-point operations (total work). **FLOP/s** (sometimes written FLOPS) = operations per second (hardware rate).
 - Anchor numbers cited in `lecture_02.py`: GPT-3 ≈ `3.14e23` FLOPs; GPT-4 speculated ≈ `2e25` FLOPs; (revoked) US executive order reporting threshold = `1e26` FLOPs.
 - Peak specs in `lecture_02.py`:
-  - **A100:** `19.5e12` FLOP/s (fp32), `312e12` FLOP/s (bf16/fp16 dense).
-  - **H100:** `67.5e12` FLOP/s (fp32, as written in `lecture_02.py:943`), `1979e12 / 2 = 989.5e12` FLOP/s (bf16/fp16 **dense**; `1979` TFLOP/s is 2:4 **sparse**), HBM bandwidth `3.35e12` bytes/s (S2026 `lecture_02.py:351`).
+  - **A100 (SXM):** `19.5e12` FLOP/s (fp32), `312e12` FLOP/s (bf16/fp16 **dense**; `624` TFLOP/s with 2:4 sparsity).
+  - **H100 (SXM):** `67.5e12` FLOP/s (fp32, as written in `lecture_02.py:943`; NVIDIA's spec sheet says `67`), `1979e12 / 2 = 989.5e12` FLOP/s (bf16/fp16 **dense**; `1979` TFLOP/s is 2:4 **sparse**), HBM3 bandwidth `3.35e12` bytes/s (S2026 `lecture_02.py:351`).
 - **Arithmetic intensity** $= \text{FLOPs} / \text{bytes transferred}$. Compare against **accelerator intensity** $= \text{peak FLOP/s} / \text{bandwidth}$ (`989.5e12 / 3.35e12 ≈ 295.4 FLOP/byte` for H100 bf16 dense):
   - **Memory-bound** if arithmetic intensity < accelerator intensity (ReLU, GeLU, dot product, matrix-vector product → decode!).
   - **Compute-bound** if arithmetic intensity > accelerator intensity (large matrix-matrix multiplications → training & prefill!).
-- **MFU** $= \frac{\text{actual FLOP/s}}{\text{promised peak FLOP/s}}$ (ignoring communication/overhead). $\ge 0.5$ is considered very good.
+- **MFU** $= \frac{\text{actual FLOP/s}}{\text{promised peak FLOP/s}}$ where “actual” counts only the model's FLOPs per second of wall-clock time. Communication and overhead add time but no model FLOPs, so they lower MFU. $\ge 0.5$ is considered very good.
 
 ### 3.5 Memory-Saving Techniques *(Explicitly added in Spring 2026)*
 - **Gradient accumulation:** run multiple micro-batches of size `micro_batch_size`, accumulate `.grad`, step/zero only every `B / micro_batch_size` micro-batches. Preserves global-batch optimization semantics while shrinking peak activation memory proportionally.
-- **Activation checkpointing (rematerialization):** store activations only at a subset of layers during forward and recompute missing ones during backward. Checkpointing every $\sqrt{L}$ layers yields $O(\sqrt{L})$ activation memory and $O(L)$ recomputation (vs. $O(L)$ memory / no recompute when storing all, or $O(1)$ memory / $O(L^2)$ compute when storing none).
+- **Activation checkpointing (rematerialization):** store activations only at a subset of layers during forward and recompute missing ones during backward. Checkpointing every $\sqrt{L}$ layers yields $O(\sqrt{L})$ activation memory and $O(L)$ recomputation ($\approx 1$ extra forward pass, shifting training FLOPs from $6ND \to 8ND$; vs. $O(L)$ memory / no recompute when storing all, or $O(1)$ memory / $O(L^2)$ compute when storing none). Standard LLM block-level checkpointing saves each block's input and recomputes intra-block intermediates, also pushing compute toward $8ND$.
 
 ### 3.6 Training Loop, Data Loading, Optimizers & Checkpointing
 - **Randomness:** seed `torch.manual_seed`, `np.random.seed`, and `random.seed`.
@@ -78,7 +78,7 @@ Two budgets govern every downstream design decision in the course:
   - `momentum` = SGD + EMA of gradient
   - `AdaGrad` = SGD + scaling by $\sqrt{\sum g_i^2}$ (`4 B/param` state in fp32)
   - `RMSProp` = AdaGrad + EMA of $g_i^2$
-  - `Adam` = RMSProp + momentum (`8 B/param` state in fp32 for `m, v`)
+  - `Adam` = RMSProp + momentum (`8 B/param` state in fp32 for `m, v`); `AdamW` decouples weight decay from the adaptive gradient step with identical `8 B/param` state (typical LLM defaults in Assignment 1 / pretraining: $\beta_1 = 0.9, \beta_2 = 0.95, \epsilon = 10^{-8}, \lambda = 0.1$).
 - Always call `optimizer.zero_grad(set_to_none=True)` to release gradient memory.
 - **Checkpointing:** periodically `torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict()}, path)` because long runs will crash.
 
@@ -109,6 +109,7 @@ Two budgets govern every downstream design decision in the course:
    - Naive fp32 AdamW (or mixed precision with fp32 master copy): `16 bytes/param`
    - 8× H100 (80 GB each = 640 GB):
      $$640 \times 10^9 / 16 = \mathbf{40\text{B parameters}}$$
+   - This assumes the state is sharded evenly across the 8 GPUs (ZeRO/FSDP). Plain data parallelism replicates it, so the limit is $80 \times 10^9 / 16 = 5\text{B}$.
    - *(S2026 napkin math omits fp32 master copy: `2 + 2 + 4 + 4 = 12 B/param` → `53.33B` upper bound.)*
 
 5. **Concrete bf16 arithmetic intensities (`n = 1024`, H100 bf16 accel. intensity ≈ `295.37 FLOP/byte`):**
@@ -116,7 +117,7 @@ Two budgets govern every downstream design decision in the course:
    - GeLU (~20n FLOPs): $20n / (4n) = \mathbf{5.0}$ FLOP/byte → memory-bound
    - Dot product ($n = 1024^2$): $(2n-1)/(4n+2) \approx \mathbf{0.50}$ FLOP/byte → memory-bound
    - Matrix-vector ($n = 1024$): $n(2n-1)/(2n^2 + 4n) \approx \mathbf{1.00}$ FLOP/byte → memory-bound
-   - Matrix-matrix ($n = 1024$): $n^2(2n-1)/(6n^2) \approx \mathbf{341.17}$ FLOP/byte → **compute-bound**
+   - Matrix-matrix ($n = 1024$): $n^2(2n-1)/(6n^2) \approx \mathbf{341.17}$ FLOP/byte → **compute-bound** (square bf16 matmul crosses the H100 ridge of `295.4` at $n \approx 3 \times 295.4 \approx 886$)
 
 ---
 
@@ -194,8 +195,8 @@ def forward(blocks, x, remat=True):
 
 1. **H100 sparse vs. dense peak FLOP/s:** NVIDIA headlines `1979 TFLOP/s` bf16, which is **2:4 structured sparsity**. Dense peak is half: **`989.5 TFLOP/s`**. Using the wrong denominator cuts your reported MFU in half.
 2. **CUDA is asynchronous:** Timing GPU ops without `torch.cuda.synchronize()` before and after measures *kernel launch latency*, not execution time.
-3. **`6ND` is a lower bound for Transformers:** It omits quadratic attention FLOPs ($QK^\top$, softmax·$V$), embeddings, norms, and activation recomputation (full checkpointing pushes effective cost toward `8ND`).
-4. **Mixed precision doesn't shrink steady-state optimizer+weight memory:** With an fp32 master copy, it's still `16 B/param`. Sharding (ZeRO/FSDP) and activation checkpointing are what reduce memory.
+3. **`6ND` is a first-order estimate that usually runs low for Transformers:** It omits quadratic attention FLOPs ($QK^\top$, softmax·$V$), norms, and activation recomputation (full checkpointing pushes effective cost toward `8ND`). It is not a strict bound: $N$ includes the input embedding, which is a lookup and costs no matmul.
+4. **Mixed precision doesn't shrink steady-state optimizer+weight memory:** With an fp32 master copy, it's still `16 B/param`. bf16 does halve activations. Sharding (ZeRO/FSDP) reduces the per-GPU state, and activation checkpointing reduces activations further.
 5. **Bug in S2025 `train()` helper (`lecture_02.py:854–858`):** The function accepts `num_layers` and `lr`, then hardcodes `num_layers=0` and `lr=0.01`.
 6. **ReLU isn't faster than GeLU in isolation:** Both are severely memory-bound (`0.25` vs `5.0` FLOP/byte on H100 bf16); bandwidth dominates, not FLOPs.
 

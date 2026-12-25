@@ -11,7 +11,7 @@
       "key_topics": [
         "Start Here",
         "Reading Paths",
-        "Complete Catalog: 5 Units & 19 Lectures",
+        "Complete Catalog: 5 Units & 19 Lecture Pages",
         "How to Read the Citations",
         "Editing",
         "Credits & License"
@@ -29,7 +29,7 @@
         "Assignment 2: Systems",
         "Assignment 3: Scaling",
         "Assignment 4: Data",
-        "Assignment 5: Alignment & Reasoning RL (+ Optional Part 2: Safety & RLHF)",
+        "Assignment 5: Alignment & Reasoning RL",
         "Sources & References"
       ]
     },
@@ -81,7 +81,8 @@
         "Visual DAG Grouped by Unit",
         "Unit-Level Handoff Summary",
         "Complete Lecture-by-Lecture Dependency Table",
-        "Assignment Dependency Path"
+        "Assignment Dependency Path",
+        "Related Maps"
       ]
     },
     {
@@ -92,6 +93,7 @@
       "lecture_id": null,
       "key_topics": [
         "High-Level Summary",
+        "Major Curriculum & Structural Shifts",
         "Key Structural Change: L07 / L08 Executable ↔ PDF Swap",
         "Topic-by-Topic Evolution & Video Crosswalk",
         "Helper Scripts & Execution Infrastructure Delta",
@@ -206,7 +208,7 @@
     },
     {
       "path": "lectures/06-kernels-triton.md",
-      "title": "Lecture 6: Kernels, Triton (Spring 2026: Kernels, Triton, XLA)",
+      "title": "Lecture 6: Kernels, Triton",
       "type": "lecture",
       "unit": "02-systems",
       "lecture_id": 6,
@@ -447,8 +449,8 @@
       "unit": null,
       "lecture_id": 19,
       "key_topics": [
-        "Not to be confused with",
-        "Related pages"
+        "Spring 2026 Disambiguation",
+        "Related Pages"
       ]
     },
     {
@@ -481,26 +483,27 @@
     },
     {
       "path": "units/03-scaling-laws.md",
-      "title": "Unit 3: Scaling Laws",
+      "title": "Unit 3: Scaling Laws — Synthesis (Lectures 09 & 11)",
       "type": "unit",
       "unit": "03-scaling-laws",
       "lecture_id": null,
       "key_topics": [
         "Core Mental Model: From Small Runs to Big Decisions",
-        "Quick Comparison Matrix",
+        "Quick Comparison & Equations Matrix",
+        "Spring 2025 → Spring 2026 Unit Evolution *(see [Editions 2025 vs 2026](../editions-2025-vs-2026.md))*",
         "Cross-Unit Connections"
       ]
     },
     {
       "path": "units/04-data.md",
-      "title": "Unit 4: Evaluation & Data (Lectures 12–14)",
+      "title": "Unit 4: Evaluation & Data — Synthesis (Lectures 12–14)",
       "type": "unit",
       "unit": "04-data",
       "lecture_id": null,
       "key_topics": [
         "Overview",
         "Core Conceptual Arc",
-        "Key Equations Reference",
+        "Key Equations & Scale Reference",
         "Spring 2025 → Spring 2026 Curriculum Shift",
         "Errata in the Official Materials",
         "Assignments & Cross-Unit Connections"
@@ -508,7 +511,7 @@
     },
     {
       "path": "units/05-alignment.md",
-      "title": "Unit 5: Alignment — SFT, RLHF, DPO, RLVR, and Policy Gradients",
+      "title": "Unit 5: Alignment — SFT, RLHF, DPO, RLVR & Policy Gradients (Lectures 15–17)",
       "type": "unit",
       "unit": "05-alignment",
       "lecture_id": null,
@@ -516,9 +519,10 @@
         "Lectures in This Unit",
         "The Unifying Progression",
         "Algorithm Comparison Matrix",
-        "Two Roles of KL Divergence (Recurring Across L15–L17)",
+        "Two Roles & Directions of KL Divergence (L15–L17)",
+        "Key Equations & Frontier RLVR Reference",
         "Five Core Principles to Remember",
-        "Spring 2025 → Spring 2026 Summary Delta",
+        "Spring 2025 → Spring 2026 Delta & Official Errata",
         "Related Assignment & Cross-Unit Connections"
       ]
     }

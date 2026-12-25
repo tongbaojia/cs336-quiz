@@ -21,15 +21,15 @@
 
 ## 2. Core Thesis & Big Picture
 
-CS336 operates under the philosophy of **understanding via building**: researchers have steadily climbed up the abstraction stack (implement-and-train → download-and-finetune BERT → prompt proprietary APIs like GPT-4/Claude/Gemini). Unlike compilers or operating systems, LLM abstractions are **leaky**, and fundamental research still requires tearing open the stack.
+CS336 teaches **understanding via building**: research has moved up the abstraction stack (implement-and-train → fine-tune BERT → prompt proprietary APIs), but unlike compilers or operating systems, LLM abstractions remain **leaky**, and fundamental research still requires modifying the full stack.
 
-The entire course is framed as an **efficiency problem**: given a fixed compute and data budget, how do you build the best possible model?
+Every unit is framed as a constrained **efficiency problem** — maximizing model quality per unit of compute and data:
 
 $$\text{accuracy} = \text{efficiency} \times \text{resources}$$
 
-The Bitter Lesson is *not* that algorithms do not matter; it is that **algorithms that scale** are what matter. Efficiency becomes *more* important at larger scales because waste is unaffordable.
+The Bitter Lesson is not that algorithms are irrelevant; it is that **algorithms that scale** dominate. Efficiency matters *more* at frontier scale because constant fractional waste becomes unaffordable.
 
-Because frontier models (e.g., GPT-4 supposedly ~1.8T params / ~$100M, xAI 200K–230K GPU cluster, Stargate $500B over 4 years) are out of reach and lack public construction details, the course distinguishes three kinds of knowledge:
+Because frontier runs (GPT-4 reported, unconfirmed at ~1.8T params / ~$100M; xAI cluster at 200K H100s in S2025 and 230K GPUs in S2026; Stargate $500B over 4 years) are opaque and out of reach, Lecture 1 separates three types of knowledge across the 1000× scale gap:
 
 | Type | Example | Transfers from <1B to Frontier? |
 |---|---|---|
@@ -79,12 +79,12 @@ A tokenizer implements two reversible operations:
 | **BPE (Byte-level)** | Fixed target ($256 + \text{num\_merges}$) | High (corpus-adapted) | Separate non-end-to-end heuristic; quirks with whitespace/numbers/multilingual |
 
 ### 3.4 Byte-Pair Encoding (BPE)
-- **Lineage:** Philip Gage (1994, data compression) → Sennrich et al. (2016, NMT) → GPT-2 (2019, byte-level BPE with regex pre-tokenization).
-- **Training sketch:** Start with the 256 UTF-8 byte values as the initial vocab. Repeatedly count all adjacent token pairs in the corpus, find the most frequent pair `(i1, i2)`, assign it a new token id `256 + i`, record `(i1, i2) -> new_index` in `merges`, set `vocab[new_index] = vocab[i1] + vocab[i2]`, and replace all non-overlapping occurrences in the sequence.
-- **Pre-tokenization:** GPT-2 uses a regex (`GPT2_TOKENIZER_REGEX`) to split text into initial chunks so BPE merges never cross word/punctuation/space boundaries. Observed quirks:
+- **Lineage:** Philip Gage (1994, data compression) → Sennrich et al. (2016, NMT, starting from characters) → GPT-2 (2019, byte-level BPE with regex pre-tokenization).
+- **Training sketch:** Start with the 256 UTF-8 byte values as the initial vocab. Repeatedly count all adjacent token pairs in the corpus, select the most frequent pair `(i1, i2)`, assign it a new token id `256 + i`, record `(i1, i2) -> new_index` in `merges`, set `vocab[new_index] = vocab[i1] + vocab[i2]`, and replace all non-overlapping occurrences left-to-right (e.g., `"aaa"` with `('a','a')` becomes `[X, 'a']`). Note: the toy lecture loop breaks ties by dict insertion order (`max(counts, key=counts.get)`), whereas Assignment 1 breaks ties lexicographically by byte pair.
+- **Pre-tokenization:** GPT-2 uses a regex (`GPT2_TOKENIZER_REGEX`) to split text into initial chunks and runs BPE inside each chunk, so merges never cross a chunk boundary. The leading space is part of the chunk. Observed quirks:
   - Leading space is bundled with the following word (e.g., `" world"`).
   - A word at the start vs. middle of a string tokenizes differently (`"hello hello"`).
-  - Numbers split into short digit chunks.
+  - Long numbers split into few-digit tokens. The regex keeps a whole digit run as one chunk (` ?\p{N}+`); the split comes from the learned merges, which cover only short digit strings.
 - **Tokenizer-free alternatives (mentioned as future directions):** ByT5, MEGABYTE, BLT, T-FREE, and (S2026) H-Net. Promising, but not yet scaled to the frontier.
 
 ---
@@ -93,7 +93,7 @@ A tokenizer implements two reversible operations:
 
 1. **Course objective:**
    $$\text{accuracy} = \text{efficiency} \times \text{resources}$$
-   (Algorithmic efficiency gain cited: **44×** on ImageNet between 2012 and 2019, Hernandez & Brown 2020 `arxiv:2005.04305`.)
+   (Algorithmic progress cited: **44×** less compute to reach AlexNet-level ImageNet accuracy in 2019 than in 2012, Hernandez & Brown 2020 `arxiv:2005.04305`.)
 
 2. **Compression ratio (`lecture_01.py:565–569`):**
    $$\text{compression\_ratio} = \frac{\text{len}(\text{bytes}(\text{string}, \text{"utf-8"}))}{\text{len}(\text{indices})}$$
@@ -108,11 +108,13 @@ A tokenizer implements two reversible operations:
 
 4. **Training FLOPs preview (S2026 `lecture_01.py:325, 393`):**
    $$C = 6 N D$$
-   - Worked example in S2026: `6 * 70e9 * 1e12 = 4.2e23 FLOPs` (derived formally in [Lecture 02](02-pytorch-resource-accounting.md)).
+   - Worked example in S2026: `6 * 70e9 * 1e12 = 4.2e23 FLOPs` (derived formally in [Lecture 02](02-pytorch-resource-accounting.md)). Counts non-embedding parameter matmuls ($2ND$ forward + $4ND$ backward); ignores input embedding lookup (no matmul) and quadratic $O(T^2)$ attention FLOPs.
 
 ---
 
 ## 5. Code & Implementation Patterns
+
+Code excerpts from the Spring 2025 course repo are © 2025 Stanford University, used under the [MIT License](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/LICENSE).
 
 **Source:** [`lecture_01.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_01.py) (Spring 2025)
 
@@ -176,8 +178,8 @@ def train_bpe(string: str, num_merges: int) -> BPETokenizerParams:
 
 | Area | Spring 2025 ([`lecture_01.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_01.py)) | Spring 2026 ([`lecture_01.py`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_01.py)) |
 |---|---|---|
-| **Compute sponsor & A1 leaderboard** | Together AI; **90 min on H100** | Modal; **45 min on B200** (notes B200 = 2.25 PFLOP/s bf16, 8 TB/s HBM) |
-| **Tokenizer demo** | `tiktoken.get_encoding("gpt2")` | `tiktoken.get_encoding("o200k_base")` (referred to as GPT-5 tokenizer) + dumps vocab to file |
+| **Compute sponsor & A1 leaderboard** | Together AI; **90 min on H100** | Modal; **45 min on B200** (notes B200 = 2.25 PFLOP/s bf16 dense, 8 TB/s HBM) |
+| **Tokenizer demo** | `tiktoken.get_encoding("gpt2")` | `tiktoken.get_encoding("o200k_base")` (200,019 tokens; referred to as GPT-5 tokenizer) + dumps vocab to file |
 | **AI policy** | Brief warning ("use at your own risk") | Dedicated AI policy section requiring a pedagogical `AGENTS.md` guide |
 | **New model / tech landscape** | Up to Llama 3.3, DeepSeek-V3/R1, Qwen 2.5 Max | Adds Kimi K1.5/K2.5, GLM-4.5/5, MiniMax M2.5, Xiaomi MiMo-V2, Qwen 3, OLMo 3, Nemotron 3, Marin 8B/32B; frames 2026 LMs as **autonomous agents** |
 | **Architecture & training preview** | Transformer, RoPE, RMSNorm, SwiGLU, GQA, MLA, MoE, AdamW/Muon/SOAP | Adds **QK norm**, **Mamba-2/3**, **Gated DeltaNet**, **MTP**, **muP**, **aux-free MoE load balancing**, **H-Net** |
@@ -193,7 +195,7 @@ def train_bpe(string: str, num_merges: int) -> BPETokenizerParams:
 2. **Decode can fail on arbitrary byte slices:** In `BPETokenizer.decode()`, `b"".join(bytes_list).decode("utf-8")` assumes valid UTF-8 sequences; partial multi-byte characters (like half of an emoji) raise `UnicodeDecodeError` unless `errors="replace"` is used.
 3. **Byte-level BPE eliminates `UNK`, word-level does not:** Any valid UTF-8 string can be encoded starting from the 256 byte base tokens.
 4. **Compression ratio ≠ vocabulary quality alone:** A huge vocab boosts compression ratio trivially while making embeddings sparse and bloating the softmax matrix (`|V| × d_model`).
-5. **Small-scale intuitions don't automatically transfer:** What looks optimal at 100M params (e.g., attention vs. MLP FLOP balance) can invert at 70B+.
+5. **Small-scale intuitions don't automatically transfer:** What looks optimal at 100M params (e.g., attention vs. MLP FLOP balance) can change at 70B+.
 
 ---
 

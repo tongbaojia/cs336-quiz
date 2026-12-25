@@ -1,11 +1,11 @@
-# Lecture 6: Kernels, Triton (Spring 2026: Kernels, Triton, XLA)
+# Lecture 6: Kernels, Triton
 
 | Field | Value |
 | --- | --- |
 | **Lecture #** | 6 (`s2025-L06`) |
-| **Title** | Kernels, Triton (Spring 2025) / Kernels, Triton, XLA (Spring 2026) |
+| **Title** | Kernels, Triton (both editions; the Spring 2026 video title adds "XLA", which the lecture code does not cover) |
 | **Unit** | Systems ([Unit 2 Overview](../units/02-systems.md)) |
-| **Instructor** | Tatsunori Hashimoto (2025/2026 metadata; Spring 2025 executable trace authored by Percy Liang / Tatsu Hashimoto) |
+| **Instructor** | Tatsunori Hashimoto (Spring 2025), Percy Liang (Spring 2026), per the course sites |
 | **Editions** | Spring 2025 (2025-04-17, executable `.py` + `gelu.cu`) · Spring 2026 (executable `.py` + video) |
 | **Video (Spring 2025)** | https://www.youtube.com/watch?v=E8Mju53VB00 (playlist: `PLoROMvodv4rOY23Y0BoGoBGgQ1zmU_MT_`) |
 | **Video (Spring 2026)** | https://www.youtube.com/watch?v=xnDHaNUvHBg&list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV&index=6 (1:26:41) |
@@ -51,11 +51,12 @@ The lecture walks up and down the kernel abstraction stack using **GeLU** (eleme
 ### 3. Five Ways to Write a Kernel
 | Approach | Abstraction Level | You Control | Automated |
 | --- | --- | --- | --- |
-| **PyTorch eager** | Python tensor ops | Nothing | Op dispatch (unfused) |
+| **PyTorch eager** (manual) | Python tensor ops | Which ops you call | Op dispatch (one kernel per op) |
+| **Built-in op** (`F.gelu`, `F.softmax`) | One library call | Nothing | A pre-written fused kernel |
 | **`torch.compile`** | Python → Triton codegen | Graph capture | Fusion + codegen |
 | **Triton** | Python, block-level JIT | Grid, `BLOCK_SIZE`, tiles, masks | Coalescing, shared mem, intra-SM scheduling |
 | **CUDA / C++ (`load_inline`)** | Thread-level C++ | Threads, shared mem, `__syncthreads()`, everything | Almost nothing |
-| **CUTLASS / ThunderKittens** | C++ templates / tile DSL | GEMM/tile primitives | Tensor-core MMA pipelines |
+| *CUTLASS / ThunderKittens* (not among the lecture's five) | C++ templates / tile DSL | GEMM/tile primitives | Tensor-core MMA pipelines |
 
 **CUDA vs. Triton responsibility split (`lecture_06.py:488-493`):**
 - Memory coalescing (DRAM transfer): CUDA = **manual** · Triton = **automatic**
@@ -65,7 +66,7 @@ The lecture walks up and down the kernel abstraction stack using **GeLU** (eleme
 
 ### 4. Kernel-Level Hardware Effects (Spring 2026 Deep Dive)
 - **Register pressure & occupancy:** More registers/thread lowers the number of resident blocks and warps per SM. Low occupancy is not automatically bad (thread coarsening lets each thread handle multiple elements).
-- **Shared-memory bank conflicts:** Shared memory has **32 banks × 4 bytes wide**. If distinct addresses requested by threads in a warp map to the same bank (e.g., column read of a row-major 32-column tile), accesses serialize (up to 32-way conflict). Fix: **swizzling** (e.g., XOR row/col mapping). Bank conflicts happen in **SRAM**, NOT HBM!
+- **Shared-memory bank conflicts:** Shared memory has **32 banks × 4 bytes wide**. If distinct addresses requested by threads in a warp map to the same bank (e.g., column read of a row-major 32-column tile), accesses serialize (up to 32-way conflict). Fix: **swizzling** (e.g., XOR row/col mapping). Bank conflicts occur in **SRAM**, not HBM.
 - **HBM memory coalescing:** 32 threads loading adjacent 4-byte floats = **128 bytes** = one full DRAM cache-line transaction. Poor coalescing wastes **HBM** transactions.
 - **Wave quantization:** Blocks are indivisible scheduling units assigned to SMs in waves. Launching 160 blocks on a 148-SM B200 leaves 136 SMs idle in wave 2 ([narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-06.md)). Rule of thumb (`lecture_06.py:89`): `num_blocks >= 4 * num_SMs` to amortize tail effects.
 
@@ -81,6 +82,7 @@ Triton compiles Python kernels to **PTX** (NVIDIA's intermediate virtual ISA). I
 3. **Tiled Row Sum (Spring 2026 "baby tiling"):** When a row exceeds `BLOCK_SIZE`, keep 1 program per row and loop over column tiles accumulating partial sums in registers before a final `tl.sum`.
 4. **Tiled Matmul (+ Fused ReLU in Spring 2026):** 2D grid `(cdiv(M, BLOCK_M), cdiv(N, BLOCK_N))`, loop over `K` in chunks of `BLOCK_K`, compute `tl.dot(a, b)` into an FP32 accumulator, apply activation (ReLU) *before* the single HBM store.
    - **L2 cache ordering (`lecture_06.py:806-813`):** Grouped block ordering loads **54 blocks** where naive row-major sweep loads **90 blocks**.
+   - **Next step (Assignment 2):** Combining 2D tiling with [Lecture 5](05-gpus.md)'s online softmax yields a fused Triton **FlashAttention-2** kernel ($O(N)$ extra memory, backward recomputation in SRAM).
 
 ---
 
@@ -101,16 +103,27 @@ For an $M \times N$ matrix:
 - `x = x - x_max[:, None]`: $MN + M$ reads, $MN$ writes
 - `numerator = torch.exp(x)`: $MN$ reads, $MN$ writes
 - `denominator = numerator.sum(dim=1)`: $MN$ reads, $M$ writes
-- `y = numerator / denominator[:, None]`: $MN$ reads, $MN$ writes
-- **Naive total:** $5MN + M$ reads, $3MN + 2M$ writes ($\approx 8MN$ total transfers).
+- `y = numerator / denominator[:, None]`: $MN + M$ reads, $MN$ writes
+- **Naive total:** $5MN + 2M$ reads, $3MN + 2M$ writes ($\approx 8MN$ total transfers). The lecture code's comments say $5MN + M$; they leave out the $M$ reads of the denominator in the last step.
 - **Fused ideal:** $MN$ reads, $MN$ writes ($2MN$ total) $\implies$ **~4× traffic reduction**.
 
 ### GeLU Approximation Formula (`gelu.cu:11`, `lecture_06.py:571-574`)
 $$\mathrm{GeLU}(x) \approx 0.5x \left(1 + \tanh\!\left(\sqrt{\frac{2}{\pi}}\left(x + 0.044715 x^3\right)\right)\right), \qquad \sqrt{\frac{2}{\pi}} \approx 0.79788456$$
 Since `tl.tanh` was unavailable in the Triton version used, `lecture_06.py:570-574` computes $\tanh(a) = \frac{e^{2a} - 1}{e^{2a} + 1}$.
 
-### Recorded GeLU Benchmark (`16384 × 16384`, Spring 2026 Trace)
-Source: [narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-06.md):
+### Recorded Benchmarks (`16384 × 16384`)
+Spring 2025 ([trace](https://cs336.stanford.edu/spring2025-lectures/?trace=var/traces/lecture_06.json), hardware not stated; GeLU runs vary by a few percent):
+| Implementation | GeLU | Softmax |
+| --- | ---: | ---: |
+| Manual PyTorch | 8.1 ms | 3.7 ms |
+| Built-in PyTorch | 1.1 ms | 1.5 ms |
+| `torch.compile` | 1.5 ms | 1.4 ms |
+| Inline CUDA | 1.8 ms | — |
+| Triton (hand-written) | 1.8 ms | 1.9 ms |
+
+The hand-written Triton kernels beat the manual versions by 2–4.5× but trail PyTorch's built-in kernels (note that `gelu.cu` also uses untyped `double` literals and `tanh` rather than `float` literals and `tanhf`, promoting scalar arithmetic to FP64 on the GPU).
+
+Spring 2026 GeLU ([narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-06.md)):
 | Implementation | Mean Time |
 | --- | ---: |
 | Naive PyTorch (`manual_gelu`) | 3.7583 ms |
@@ -203,10 +216,10 @@ Uses `torch.cuda.cudart().cudaProfilerStart()` after 10 warmup steps, wrapping `
 
 ## Spring 2025 → Spring 2026 Delta
 
-- **Retitled:** *Kernels, Triton* (Spring 2025) → *Kernels, Triton, XLA* (Spring 2026).
+- **Title:** *Kernels, Triton* on both course sites; the Spring 2026 video title adds "XLA".
 - **Hardware specs updated:** Added **B200** alongside A100 and H100 (148 SMs, 192 GB HBM, 8 TB/s HBM BW, `sm_100a` PTX target).
 - **Expanded low-level mechanics:** Added explicit **register-pressure occupancy calculation** (18.75% worked example), **shared-memory bank conflicts & swizzling**, **CUDA Events** for timing, **tiled row sum** ("baby tiling"), and **tiled matmul with fused ReLU** (`BLOCK_M=64, BLOCK_N=64, BLOCK_K=32`).
-- **Scope:** Spring 2025 executable includes inline `gelu.cu` via `load_inline` and PTX inspection; Spring 2026 shifts focus toward PyTorch/Triton/XLA compilation and drops inline CUDA compilation from the main flow (note: `triton_matmul_main()` in Spring 2025 `lecture_06.py:765` is defined but not called from `main()`!).
+- **Scope:** Spring 2025 executable includes inline `gelu.cu` via `load_inline` and PTX inspection; Spring 2026 shifts focus toward PyTorch and Triton and drops inline CUDA compilation from the main flow (note: `triton_matmul_main()` in Spring 2025 `lecture_06.py:765` is defined but not called from `main()`).
 
 ---
 
@@ -214,7 +227,7 @@ Uses `torch.cuda.cudart().cudaProfilerStart()` after 10 warmup steps, wrapping `
 
 - **Wave vs. Warp confusion:** A **warp** is 32 threads executing in lockstep; a **wave** is a batch of thread blocks simultaneously resident across all SMs.
 - **Bank conflicts vs. uncoalesced access:** Bank conflicts serialize **shared memory (SRAM)** accesses; uncoalesced accesses waste **HBM/DRAM** cache-line transactions.
-- **Forgetting `other=-inf` in masked softmax load:** If padded lanes default to `0.0` instead of `-inf`, they contribute $e^0 = 1$ to the denominator and corrupt the softmax!
+- **Forgetting `other=-inf` in masked softmax load:** If padded lanes are loaded as `0.0` instead of `-inf`, each one acts like an extra logit of 0: it enlarges the denominator and can shift the max, so the real probabilities come out too small. Without `other`, masked lanes are undefined.
 - **Forgetting `TRITON_INTERPRET=0`:** Triton's Python interpreter mode is great for step-debugging, but orders of magnitude slower for benchmarking and produces no PTX (`lecture_06.py:514,597`).
 - **Setting `CUDA_LAUNCH_BLOCKING=1`:** Helpful for locating async CUDA errors (`lecture_06.py:446`), but never leave it on when benchmarking.
 - **Note on `triton_matmul_main()`:** Defined in `lecture_06.py:765` in Spring 2025, but not invoked inside `main()` (`lecture_06.py:16-51`), and its `triton_matmul` reference isn't defined in that file.

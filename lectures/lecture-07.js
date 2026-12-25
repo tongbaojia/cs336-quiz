@@ -9,14 +9,14 @@ registerLecture({
     "ZeRO/FSDP",
     "3D parallelism"
   ],
-  "overview": "Once a model or its optimizer state stops fitting on one GPU, training becomes a <strong>communication</strong> problem. This lecture builds the parallelism taxonomy &mdash; <em>data</em>, <em>tensor</em>, <em>pipeline</em>, and <em>sequence</em> parallelism &mdash; from the collective-communication primitives up, prices each one in bytes moved, and shows how frontier runs stack all of them into <em>3D parallelism</em>.",
+  "overview": "Once a model or its optimizer state exceeds a single GPU's HBM, training becomes a <strong>communication</strong> problem governed by the interconnect hierarchy. This lecture builds the parallelism taxonomy &mdash; <em>data (DDP/ZeRO/FSDP)</em>, <em>pipeline</em>, <em>tensor</em>, <em>sequence</em>, <em>context</em>, and <em>expert</em> parallelism &mdash; from collective primitives up, prices each in memory and bytes moved, and stacks them into <em>3D/ND parallelism</em>.",
   "sections": [
     {
       "id": "why-parallel",
       "title": "Why go multi-GPU at all",
       "blocks": [
         {
-          "p": "Single-GPU scaling hits two walls. <strong>Compute</strong>: even at hundreds of TFLOP/s, a trillion-param run would take lifetimes on one device. <strong>Memory</strong>: an H100 holds 80&nbsp;GB, but a 70B model in mixed-precision Adam needs <em>~16 bytes/param</em> &mdash; over 1&nbsp;TB just for weights, gradients, and optimizer state. The model literally does not fit."
+          "p": "Single-GPU scaling hits two walls. <strong>Compute</strong>: a \\(10^{26}\\)-FLOP frontier run would take about 6,000 years on one device sustaining 500&nbsp;TFLOP/s. <strong>Memory</strong>: an H100 holds 80&nbsp;GB, but a 70B model in mixed-precision Adam needs <em>~16 bytes/param</em> &mdash; about 1.1&nbsp;TB just for weights, gradients, and optimizer state. The model literally does not fit."
         },
         {
           "p": "So the unit of compute becomes the <strong>datacenter</strong>, and we split memory and compute across many GPUs and machines. The whole game is doing that split while paying as little communication as possible."
@@ -42,8 +42,8 @@ registerLecture({
           "list": [
             "On-chip SRAM / shared memory &mdash; tiny, blazing fast.",
             "HBM &mdash; the GPU's own DRAM (single device).",
-            "<strong>NVLink</strong> &mdash; direct GPU&harr;GPU <em>within</em> a node, bypassing the CPU.",
-            "<strong>NVSwitch / InfiniBand</strong> &mdash; <em>across</em> nodes; an order of magnitude slower than NVLink."
+            "<strong>NVLink / NVSwitch</strong> &mdash; direct GPU&harr;GPU <em>within</em> a node, bypassing the CPU; 900&nbsp;GB/s bidirectional (450&nbsp;GB/s each way) per H100. NVSwitch connects NVLinks all-to-all.",
+            "<strong>InfiniBand / Ethernet</strong> &mdash; <em>across</em> nodes; 50&nbsp;GB/s each way per 400&nbsp;Gb/s NDR InfiniBand port (~9&times; slower than H100 NVLink per port)."
           ]
         },
         {
@@ -90,19 +90,19 @@ registerLecture({
           }
         },
         {
-          "p": "Mnemonic: <em>reduce</em> = an associative/commutative op (sum, min, max); <em>broadcast/scatter</em> is the inverse of <em>gather</em>; the <em>all-</em> prefix means the result lands on every device."
+          "p": "Mnemonic: <em>reduce</em> = an associative/commutative op (sum, min, max); <em>scatter</em> (one rank hands each rank a different slice) is the inverse of <em>gather</em>; the <em>all-</em> prefix means the result lands on every device."
         },
         {
           "h": "All-reduce = reduce-scatter + all-gather"
         },
         {
-          "p": "The key identity for cost accounting: an all-reduce decomposes into a reduce-scatter followed by an all-gather. The <strong>ring</strong> implementation makes each of those two phases move \\(\\frac{n-1}{n}\\) of the message past each GPU, so total bytes crossing any link per GPU is:"
+          "p": "The key identity for cost accounting: an all-reduce decomposes into a reduce-scatter followed by an all-gather. The <strong>ring</strong> implementation makes each of those two phases move \\(\\frac{n-1}{n}\\) of the message past each GPU, so each GPU sends (and receives) in total:"
         },
         {
           "math": "\\text{bytes per GPU} \\;\\approx\\; \\frac{2(n-1)}{n}\\,\\cdot\\,(\\text{message bytes}) \\;\\xrightarrow{\\;n\\,\\text{large}\\;}\\; 2 \\times \\text{message bytes}"
         },
         {
-          "callout": "In the <strong>bandwidth-limited regime this is optimal</strong> &mdash; you cannot all-reduce in fewer bytes. That is why every later cost is quoted in units of &ldquo;\\(2\\times\\) #params&rdquo;: one all-reduce of the gradients. Latency (the \\(\\frac{n-1}{n}\\) hop count) is a separate, small-message concern.",
+          "callout": "In the <strong>bandwidth-limited regime this is optimal</strong> &mdash; if the GPUs themselves do the reducing, none can send less (switches that reduce in the network can beat it). That is why every later cost is quoted relative to &ldquo;\\(2\\times\\) #params&rdquo;: one all-reduce of the gradients. Latency is a separate cost that dominates for small messages: the ring takes \\(2(n-1)\\) steps, each paying a fixed delay.",
           "kind": "insight"
         },
         {
@@ -119,7 +119,7 @@ registerLecture({
           "p": "Start with plain SGD on a batch of size \\(B\\), then split the batch across \\(M\\) machines and synchronize gradients each step:"
         },
         {
-          "math": "\\theta_{t+1} \\;=\\; \\theta_t \\;-\\; \\eta \\sum_{i=1}^{B} \\nabla f(x_i)"
+          "math": "\\theta_{t+1} \\;=\\; \\theta_t \\;-\\; \\frac{\\eta}{B} \\sum_{i=1}^{B} \\nabla f(x_i)"
         },
         {
           "p": "Each GPU runs forward/backward on \\(B/M\\) local examples, then an <strong>all-reduce</strong> averages the gradients so every replica steps identically."
@@ -135,7 +135,7 @@ registerLecture({
           "h": "Why the memory is actually terrible"
         },
         {
-          "p": "Mixed-precision Adam keeps ~5 copies of each weight, totaling <strong>~16 bytes/param</strong>:"
+          "p": "Mixed-precision Adam keeps five weight-sized tensors, totaling <strong>~16 bytes/param</strong>:"
         },
         {
           "list": [
@@ -158,33 +158,44 @@ registerLecture({
       "title": "ZeRO & FSDP: shard the redundant state",
       "blocks": [
         {
-          "p": "<strong>ZeRO</strong> (Rajbhandari et al. 2020) attacks the replication: shard the expensive state across data-parallel ranks and reconstruct it on demand using the reduce-scatter / all-gather equivalence. Three progressively aggressive stages:"
+          "p": "<strong>ZeRO</strong> (Rajbhandari et al. 2020) eliminates redundant state across \\(N\\) data-parallel ranks using the reduce-scatter / all-gather equivalence. Write static memory per parameter as \\(4 + K\\) bytes, where \\(4\\)&nbsp;B = 2&nbsp;B BF16 weights + 2&nbsp;B BF16 gradients, and \\(K\\) = optimizer state (\\(K = 12\\)&nbsp;B/param for FP32 master weights + FP32 Adam \\(m, v\\), or \\(K = 8\\)&nbsp;B/param with BF16 moments). Communication costs below are in parameter-sized units (\\(\\times 2\\)&nbsp;B in BF16):"
         },
         {
           "table": {
             "head": [
               "Stage",
               "Sharded",
+              "Memory / param",
               "Communication",
               "Cost"
             ],
             "rows": [
               [
+                "DDP",
+                "none",
+                "\\(4 + K\\)",
+                "1 all-reduce (grads)",
+                "2&times; #params"
+              ],
+              [
                 "ZeRO-1",
-                "optimizer state",
+                "optimizer state (\\(K\\))",
+                "\\(4 + K/N\\)",
                 "reduce-scatter grads + all-gather params",
                 "2&times; #params"
               ],
               [
                 "ZeRO-2",
                 "+ gradients",
-                "incremental reduce during backward + all-gather",
+                "\\(2 + (2+K)/N\\)",
+                "incremental reduce-scatter + all-gather",
                 "2&times; #params"
               ],
               [
                 "ZeRO-3 / FSDP",
                 "+ parameters",
-                "2 all-gather (params) + 1 reduce-scatter (grads)",
+                "\\((4 + K)/N\\)",
+                "2 all-gathers (params) + 1 reduce-scatter (grads)",
                 "3&times; #params"
               ]
             ]
@@ -198,30 +209,38 @@ registerLecture({
           "p": "<strong>FSDP</strong> (Fully Sharded Data Parallel = ZeRO-3) shards <em>everything</em>, including parameters. The trick that makes it fast is <strong>incremental, overlapped</strong> communication: all-gather a layer's params just before you need them, free them right after, and reduce-scatter its gradients in the backward pass &mdash; while the all-gather of the <em>next</em> layer runs concurrently with the current layer's compute, hiding the comm cost behind the matmul."
         },
         {
-          "h": "Will it fit? (8&times;A100-80G, ~12 bytes/param)"
+          "h": "Will it fit? (8&times;A100-80G, 12 bytes/param: 4 + K with K = 8)"
+        },
+        {
+          "p": "The slides use 12 bytes/param here rather than 16: BF16 weights (2&nbsp;B) + BF16 grads (2&nbsp;B) + \\(K = 8\\)&nbsp;B optimizer state (FP32 master 4&nbsp;B + BF16 Adam moments 2+2&nbsp;B). Limits count static state only, excluding activations and comm buffers."
         },
         {
           "table": {
             "head": [
               "Scheme",
+              "Bytes / param",
               "Max model size"
             ],
             "rows": [
               [
                 "Baseline DDP",
-                "~6.7B params"
+                "12.00",
+                "6.67B params"
               ],
               [
                 "ZeRO-1",
-                "~16B"
+                "5.00",
+                "16.00B"
               ],
               [
                 "ZeRO-2",
-                "~24.6B"
+                "3.25",
+                "24.62B"
               ],
               [
                 "ZeRO-3 / FSDP",
-                "~53.3B"
+                "1.50",
+                "53.33B"
               ]
             ]
           }
@@ -243,30 +262,50 @@ registerLecture({
           "h": "Pipeline parallel (depth, GPipe)"
         },
         {
-          "p": "Assign contiguous layers to each GPU. Naively, a GPU is busy only \\(1/n\\) of the time &mdash; the rest is the &ldquo;<strong>bubble</strong>&rdquo; waiting on neighbors. Split the batch into \\(n_{\\text{micro}}\\) microbatches and stream them so stages overlap. The wasted fraction is:"
+          "p": "Assign contiguous layers to each GPU. Naively, a GPU is busy only \\(1/n\\) of the time &mdash; the rest is the &ldquo;<strong>bubble</strong>&rdquo;, spent waiting on neighbors. Split the batch into \\(n_{\\text{micro}}\\) microbatches and stream them so stages overlap. The ratio of bubble time to useful compute becomes:"
         },
         {
-          "math": "\\text{bubble fraction} \\;=\\; \\frac{n_{\\text{stages}} - 1}{n_{\\text{micro}}}"
+          "math": "\\frac{T_{\\text{bubble}}}{T_{\\text{useful}}} \\;=\\; \\frac{n_{\\text{stages}} - 1}{n_{\\text{micro}}}"
         },
         {
-          "callout": "Pipeline's payoff: communication is <strong>point-to-point</strong> and depends only on activation size (\\(b\\,s\\,h\\)), not params &mdash; cheap enough to run <em>across nodes</em>. Its cost: you need a large batch (many microbatches) to shrink the bubble, so it degrades badly at small batch size.",
+          "p": "As a share of <em>total</em> time, the bubble fraction is \\((p-1)/(m+p-1)\\) for \\(p = n_{\\text{stages}}\\) stages and \\(m = n_{\\text{micro}}\\) microbatches. With 4 stages and 4 microbatches, bubble-to-useful is 3/4 and idle share is 3/7 &asymp; 43%; 32 microbatches cut idle share to 3/35 &asymp; 9%. Scheduling refinements attack memory and bubbles:"
+        },
+        {
+          "list": [
+            "<strong>GPipe</strong>: runs all \\(m\\) forwards then all \\(m\\) backwards; peak activation memory scales as \\(O(m)\\) microbatches.",
+            "<strong>1F1B</strong> (Narayanan et al. 2021): interleaves one forward and one backward per stage in steady state; <em>same</em> bubble fraction \\((p-1)/(m+p-1)\\), but caps peak activations at \\(O(p)\\) microbatches regardless of \\(m\\).",
+            "<strong>Interleaved 1F1B</strong>: assigns \\(v\\) non-contiguous virtual stages per GPU, cutting bubble-to-useful to \\((p-1)/(vm)\\) at \\(v\\times\\) point-to-point communication.",
+            "<strong>Zero-Bubble PP</strong> (Qi et al. 2024): splits backward into activation gradients (\\(B\\), critical path) and weight gradients (\\(W\\), no stage dependency), scheduling \\(W\\) into idle bubble slots."
+          ]
+        },
+        {
+          "callout": "Pipeline's payoff: communication is <strong>point-to-point</strong> and scales only with boundary activations (\\(b\\,s\\,h\\) per direction per microbatch), not params &mdash; cheap enough to span nodes. Its cost: you need many microbatches (large global batch) to shrink the bubble.",
           "kind": "key"
         },
         {
           "h": "Tensor parallel (width, Megatron)"
         },
         {
-          "p": "Decompose a single matmul into column/row submatrices on different GPUs and add the partial sums. In a Megatron block, the forward pass has \\(f =\\) identity and \\(g =\\) <strong>all-reduce</strong>; in the backward pass they swap (\\(f =\\) all-reduce, \\(g =\\) identity). That is one all-reduce per block of attention and per block of MLP."
+          "p": "Megatron-LM pairs a <strong>column-parallel</strong> linear layer (\\(W_{Q,K,V}\\) in attention; up-projection in MLP) with a <strong>row-parallel</strong> linear layer (\\(W_O\\) in attention; down-projection in MLP), summing partial outputs via one all-reduce. In each block, forward has \\(f =\\) identity and \\(g =\\) <strong>all-reduce</strong>; backward swaps them (\\(f =\\) all-reduce, \\(g =\\) identity). That yields <strong>2 all-reduces per Transformer layer in forward + 2 in backward = 4 per layer per step</strong>, moving \\(4 \\times 2\\frac{t-1}{t}\\,b\\,s\\,h = 8\\,b\\,s\\,h\\frac{t-1}{t}\\) activation elements per GPU per layer."
         },
         {
-          "callout": "Tensor parallel issues a large all-reduce (\\(\\sim\\!8\\,b\\,s\\,h\\) per layer) on the <em>critical path</em>, so it only pays off over NVLink: keep it <strong>within a node (\\(\\le 8\\) GPUs)</strong>. Cross-node tensor parallel drowns in communication. Upside: no bubble, no large-batch requirement, easy to wrap.",
+          "callout": "Because those 4 per-layer all-reduces (\\(8\\,b\\,s\\,h\\frac{t-1}{t}\\) elements/GPU) sit on the <em>critical path</em>, tensor parallel only pays off over NVLink: keep it <strong>within a node (\\(\\le 8\\) GPUs)</strong>. Cross-node TP stalls on inter-node bandwidth. Upside: zero pipeline bubble and no large-batch requirement.",
           "kind": "pitfall"
         },
         {
           "h": "Sequence parallel (the activation leftovers)"
         },
         {
-          "p": "Tensor parallel shards the matmuls but leaves ~\\(10\\,b\\,s\\,h\\) of LayerNorm/Dropout/IO activations replicated. Those ops are <em>pointwise over the sequence</em>, so shard them along the sequence axis too (\\(g =\\) all-gather, \\(\\bar g =\\) reduce-scatter; reversed in backward). Combined, this finally makes activation memory scale linearly with device count."
+          "p": "With BF16 activations and 1-byte dropout masks (Korthikanti et al. 2022), full per-layer activation memory is \\(sbh(34 + 5as/h)\\) <strong>bytes</strong>. TP shards the matmul terms to \\(sbh(10 + 24/t + 5as/(ht))\\) bytes, leaving \\(10\\,sbh\\) bytes replicated across ranks: LayerNorm (4), dropout masks (2), and attention/MLP inputs (4). Because those ops are pointwise over tokens, <strong>sequence parallelism</strong> shards them along the sequence axis &mdash; replacing each TP all-reduce with an <strong>all-gather</strong> (\\(g\\)) before the block and a <strong>reduce-scatter</strong> (\\(\\bar g\\)) after it (reversed in backward) at <em>identical</em> total communication volume. Combined with FlashAttention / selective recomputation (dropping \\(5as/h\\)), per-GPU activation memory falls cleanly to \\(34\\,sbh/t\\) bytes."
+        },
+        {
+          "h": "Context parallel &amp; expert parallel"
+        },
+        {
+          "list": [
+            "<strong>Context Parallelism (CP / Ring Attention)</strong>: shards long sequences and KV state across ranks; blocks of keys and values circulate in a ring while each rank accumulates online softmax for its local queries. Unlike SP (which only shards pointwise ops around TP), CP distributes the attention computation itself.",
+            "<strong>Expert Parallelism (EP)</strong>: assigns whole MoE experts to distinct ranks and routes tokens via two <code>all-to-all</code> collectives per MoE layer (dispatch to experts, combine back). Preserves large expert GEMMs without slicing them via TP, but requires load balancing and overlap."
+          ]
         }
       ]
     },
@@ -326,7 +365,7 @@ registerLecture({
           "ordered": true
         },
         {
-          "callout": "\\(\\text{TP}=8\\) (exactly one node) is usually optimal; e.g., 64 GPUs &rarr; an \\(8\\times 8\\) tensor&times;pipeline grid. Done carefully, 3D parallelism keeps per-GPU utilization roughly <em>flat</em> as you add machines &mdash; the linear-scaling goal from Part 1.",
+          "callout": "\\(\\text{TP}=8\\) (exactly one node) is usually optimal; e.g., 64 GPUs &rarr; an \\(8\\times 8\\) tensor&times;pipeline grid. Done carefully, 3D parallelism keeps per-GPU utilization roughly <em>flat</em> as you add machines &mdash; the linear compute scaling we asked for at the start.",
           "kind": "insight"
         },
         {
@@ -345,7 +384,7 @@ registerLecture({
               ],
               [
                 "DeepSeek-V3",
-                "ZeRO-1 + pipeline (16) + expert (64-way) + tensor/sequence"
+                "ZeRO-1 + pipeline (16) + expert (64-way, across 8 nodes); no tensor parallelism. The earlier DeepSeek LLM used ZeRO-1 + tensor + sequence + pipeline"
               ],
               [
                 "Llama 3 405B",
@@ -359,11 +398,11 @@ registerLecture({
           }
         },
         {
-          "callout": "At 405B scale, hardware <strong>failures are routine</strong> &mdash; Llama 3's run logged frequent GPU faults. Beyond a point, fault tolerance and checkpointing are as much a part of &ldquo;parallelism&rdquo; as the collectives themselves.",
+          "callout": "At 405B scale, hardware <strong>failures are routine</strong>: Llama 3's report counts 419 unexpected interruptions in a 54-day window, almost 8 a day, with about 78% traced to confirmed or suspected hardware faults. Beyond a point, fault tolerance and checkpointing are as much a part of &ldquo;parallelism&rdquo; as the collectives themselves.",
           "kind": "note"
         },
         {
-          "callout": "<strong>Spring 2026 evolution:</strong> Lectures 7 and 8 <strong>swapped formats</strong> — Spring 2026 Lecture 7 became the executable <code>torch.distributed</code> walkthrough (<code>lecture_07.py</code>) while Lecture 8 became the theory slides. Hardware topology also scaled up with <strong>GB200 NVL72</strong>, expanding a single NVLink domain from 8 GPUs to 72 GPUs (1.8 TB/s NVLink 5.0) and shifting the intra-node vs. inter-node cliff.",
+          "callout": "<strong>Spring 2026 evolution:</strong> Lectures 7 and 8 <strong>swapped formats</strong> — Spring 2026 Lecture 7 became the executable <code>torch.distributed</code> walkthrough (<code>lecture_07.py</code>) while Lecture 8 became the theory slides. Hardware topology also scaled up with <strong>GB200 NVL72</strong>, expanding a single NVLink domain from 8 GPUs to 72 GPUs (NVLink 5.0, 1.8 TB/s per GPU) and shifting the intra-node vs. inter-node cliff.",
           "kind": "connection",
           "title": "Spring 2026 update"
         }
@@ -371,13 +410,13 @@ registerLecture({
     }
   ],
   "takeaways": [
-    "Multi-GPU training is a communication problem: every scheme trades recompute vs. store-locally vs. communicate, governed by the NVLink&ndash;vs&ndash;inter-node bandwidth cliff.",
-    "All-reduce = reduce-scatter + all-gather; a ring moves \\(\\approx 2(n-1)/n\\) &times; bytes per GPU, optimal in the bandwidth-limited regime &mdash; hence costs quoted as &ldquo;2&times; #params&rdquo;.",
-    "Naive data parallel costs 2&times; #params/step but replicates ~16 bytes/param everywhere &mdash; zero memory scaling.",
-    "ZeRO-1/2 shard optimizer state/gradients essentially for free (still 2&times;); ZeRO-3 / FSDP shards params too at 3&times;, but does not touch activation memory.",
-    "Pipeline cuts depth (cheap point-to-point, but needs big batch to hide the (p-1)/n_micro bubble); tensor cuts width (all-reduce per block &mdash; keep it on NVLink within a node).",
-    "Sequence parallel shards the leftover pointwise activations to make activation memory linear.",
-    "Frontier runs stack data &times; pipeline &times; tensor (+sequence/expert) into 3D parallelism: TP&le;8 in-node, PP across nodes, DP for the rest."
+    "Multi-GPU training is constrained by the interconnect cliff: H100 NVLink 4.0 delivers 450&nbsp;GB/s unidirectional (900&nbsp;GB/s bidirectional) intra-node vs. 50&nbsp;GB/s per 400&nbsp;Gb/s NDR InfiniBand port inter-node (~9&times; slower).",
+    "\\(\\mathrm{AllReduce} = \\mathrm{AllGather} \\circ \\mathrm{ReduceScatter}\\); a ring moves \\(2(n-1)/n \\cdot M\\) bytes per rank in \\(2(n-1)\\) steps, bandwidth-optimal without in-network reduction.",
+    "Mixed-precision Adam requires \\(4 + K = 16\\)&nbsp;B/param (2&nbsp;B weights + 2&nbsp;B grads + \\(K = 12\\)&nbsp;B FP32 optimizer state; or \\(K = 8\\)&nbsp;B with BF16 moments). Plain DDP replicates all of it at \\(2\\times\\) #params traffic/step.",
+    "ZeRO-1 (\\(4 + K/N\\)) and ZeRO-2 (\\(2 + (2+K)/N\\)) keep traffic at \\(2\\times\\) #params; ZeRO-3 / FSDP (\\((4+K)/N\\)) pays \\(3\\times\\) #params (2 all-gathers + 1 reduce-scatter) and still leaves activations unsharded.",
+    "Pipeline cuts depth (point-to-point \\(bsh\\) activations; bubble fraction \\((p-1)/(m+p-1)\\); 1F1B caps activations at \\(O(p)\\); interleaved cuts bubble by \\(v\\) at \\(v\\times\\) comm). Megatron TP cuts width (column then row parallel; 2 all-reduces fwd + 2 bwd = \\(8bsh(t-1)/t\\) elements/layer &rarr; keep intra-node on NVLink).",
+    "Sequence parallel replaces each TP all-reduce with all-gather + reduce-scatter at zero extra comm, cutting per-layer activations (with FlashAttention) from \\(sbh(10 + 24/t)\\) to \\(34sbh/t\\) bytes; CP shards long-context attention and EP shards MoE experts via all-to-all.",
+    "3D/ND rule of thumb: TP&le;8 intra-node (or EP for MoE), PP across nodes until the model fits, DP for the rest, and CP when sequence length dominates memory."
   ],
   "references": [
     {
@@ -407,216 +446,224 @@ registerLecture({
     {
       "label": "Zhao et al. 2023 — PyTorch FSDP",
       "url": "https://arxiv.org/abs/2304.11277"
+    },
+    {
+      "label": "Llama Team 2024 — The Llama 3 Herd of Models (failure counts, Section 3.3.4)",
+      "url": "https://arxiv.org/abs/2407.21783"
+    },
+    {
+      "label": "DeepSeek-AI 2024 — DeepSeek-V3 Technical Report (parallelism, Section 3.2)",
+      "url": "https://arxiv.org/abs/2412.19437"
     }
   ],
   "quiz": [
     {
       "id": 1,
       "section": "Collectives",
-      "q": "An all-reduce is exactly equivalent to which two-phase composition?",
+      "q": "Which two collectives, run in order, leave every rank with what an all-reduce would produce?",
       "options": [
-        "reduce-scatter then all-gather",
-        "broadcast then reduce",
-        "scatter then gather",
-        "gather then broadcast"
+        "all-gather, then reduce-scatter",
+        "scatter from one rank, then all-gather",
+        "reduce-scatter, then all-gather",
+        "gather to one rank, then broadcast"
       ],
-      "answer": 0,
-      "explain": "All-reduce = reduce-scatter + all-gather; in the bandwidth-limited regime this decomposition is provably optimal."
+      "answer": 2,
+      "explain": "Reduce-scatter leaves each rank with one reduced slice, and all-gather then gives every rank all the slices. Running all-gather first undoes the idea: the final reduce-scatter leaves each rank with only its own slice. Gather then broadcast copies data without ever reducing it."
     },
     {
       "id": 2,
       "section": "Collectives",
-      "q": "For a ring all-reduce over \\(n\\) GPUs, the bytes crossing each link per GPU scale as:",
+      "q": "A ring all-reduce runs over 8 GPUs on a 4&nbsp;GB gradient buffer. How much data does each GPU send?",
       "options": [
-        "\\(n \\times\\) message bytes",
-        "\\(\\frac{2(n-1)}{n} \\times\\) message bytes, approaching \\(2\\times\\) for large \\(n\\)",
-        "\\((n-1) \\times\\) message bytes",
-        "\\(\\frac{1}{n} \\times\\) message bytes"
+        "3.5 GB",
+        "7 GB",
+        "8 GB",
+        "28 GB"
       ],
       "answer": 1,
-      "explain": "Reduce-scatter and all-gather each move \\((n-1)/n\\) of the message; together \\(2(n-1)/n \\to 2\\) as \\(n\\) grows."
+      "explain": "Each GPU sends \\(2(n-1)/n\\) times the message: \\(2 \\cdot 7/8 \\cdot 4 = 7\\) GB. One phase alone is 3.5&nbsp;GB, and 8&nbsp;GB is the large-\\(n\\) limit."
     },
     {
       "id": 3,
       "section": "Collectives",
-      "q": "The &ldquo;all-&rdquo; prefix in all-reduce / all-gather signifies that:",
+      "q": "Four ranks each hold one shard of a tensor. What does an all-gather leave behind that a plain gather does not?",
       "options": [
-        "the op is associative",
-        "all devices send to rank 0",
-        "the result ends up on every device",
-        "it consumes all available bandwidth"
+        "The four shards summed into one tensor on rank 0",
+        "A different one of the four shards on each rank",
+        "The four shards summed into one tensor on every rank",
+        "The four shards concatenated on every rank"
       ],
-      "answer": 2,
-      "explain": "&ldquo;All&rdquo; = destination is all ranks. Reduce/gather alone leave the result on a single rank."
+      "answer": 3,
+      "explain": "The &ldquo;all-&rdquo; prefix means the result lands on every rank; a plain gather leaves it on one. Neither version applies a reduction, so nothing is summed."
     },
     {
       "id": 4,
       "section": "Data parallel",
-      "q": "Per-step communication cost of naive data parallelism is:",
+      "q": "A data-parallel run doubles its per-GPU batch size. What happens to the gradient traffic per step?",
       "options": [
-        "proportional to the batch size",
-        "zero, since parameters are local",
-        "#params &times; #layers",
-        "about 2&times; #params (one gradient all-reduce), independent of batch size"
+        "It is unchanged, since gradients are parameter-sized.",
+        "It doubles, since twice as many examples are averaged.",
+        "It halves, since an epoch now takes half as many steps.",
+        "It doubles, since the activations are twice as large."
       ],
-      "answer": 3,
-      "explain": "One gradient all-reduce per step ~ 2&times; #params; it is independent of batch size, so big batches amortize it."
+      "answer": 0,
+      "explain": "The all-reduce moves about \\(2\\times\\) #params per step whatever the batch size. Halving the steps per epoch does cut traffic per <em>epoch</em>, which is why large batches amortize communication, but not per step."
     },
     {
       "id": 5,
       "section": "Data parallel",
-      "q": "How does naive data parallelism scale memory across GPUs?",
+      "q": "A 10B-parameter model needs 16 bytes/param of training state. Under plain data parallelism on 8 GPUs, how much state sits on each GPU?",
       "options": [
-        "it does not &mdash; every GPU stores full params + grads + optimizer state",
-        "linearly &mdash; the model is split",
-        "sublinearly via gradient sharding",
-        "only the optimizer state is replicated"
+        "20 GB",
+        "55 GB",
+        "160 GB",
+        "1,280 GB"
       ],
-      "answer": 0,
-      "explain": "Naive DP replicates everything; adding GPUs adds throughput but no memory headroom."
+      "answer": 2,
+      "explain": "Data parallelism replicates everything, so each GPU holds the full \\(10^{10} \\times 16\\) bytes = 160&nbsp;GB. Dividing by 8 (20&nbsp;GB) is what ZeRO-3 achieves; 55&nbsp;GB is ZeRO-1, which shards only 12 of the 16 bytes."
     },
     {
       "id": 6,
       "section": "Data parallel",
-      "q": "Mixed-precision Adam costs roughly how many bytes per parameter?",
+      "q": "Parameters and gradients are BF16; the master weights and both Adam moments are FP32. How many bytes of state does each parameter need?",
       "options": [
-        "2 bytes",
-        "~16 bytes (BF16 weight + BF16 grad + FP32 master + FP32 m + FP32 v)",
-        "4 bytes",
-        "8 bytes"
+        "8 bytes",
+        "12 bytes",
+        "20 bytes",
+        "16 bytes"
       ],
-      "answer": 1,
-      "explain": "2+2+4+4+4 = 16 bytes/param across ~5 copies; the FP32 master + moments dominate."
+      "answer": 3,
+      "explain": "\\(2 + 2 + 4 + 4 + 4 = 16\\). Forgetting the master copy gives 12, and counting all five tensors as FP32 gives 20."
     },
     {
       "id": 7,
       "section": "ZeRO",
-      "q": "ZeRO-1 shards what, at what communication cost relative to DDP?",
+      "q": "A run on \\(N\\) ranks switches from plain data parallelism to ZeRO-1. What changes?",
       "options": [
-        "parameters; 3&times; #params",
-        "gradients; 1&times; #params",
-        "optimizer states only; still 2&times; #params &mdash; an essentially free memory win",
-        "activations; 0.5&times; #params"
+        "Per-rank gradients fall to \\(1/N\\); traffic rises to about 3&times; #params.",
+        "Per-rank optimizer state falls to \\(1/N\\); traffic stays at about 2&times; #params.",
+        "Per-rank optimizer state falls to \\(1/N\\); traffic rises to about 3&times; #params.",
+        "Per-rank parameters fall to \\(1/N\\); traffic stays at about 2&times; #params."
       ],
-      "answer": 2,
-      "explain": "ZeRO-1 shards optimizer state with the same 2&times; traffic as DDP but \\(N\\times\\) less optimizer memory &mdash; nearly always worth it."
+      "answer": 1,
+      "explain": "ZeRO-1 replaces the all-reduce with a reduce-scatter of gradients and an all-gather of updated parameters, which is the same traffic. The third parameter-sized transfer appears only in ZeRO-3, where parameters are sharded too."
     },
     {
       "id": 8,
       "section": "ZeRO",
-      "q": "ZeRO-3 / FSDP communication cost is:",
+      "q": "A 7B-parameter model trains with ZeRO-3 on many ranks. Roughly how many elements does each rank send per step?",
       "options": [
-        "2&times; #params, identical to DDP",
-        "6&times; #params",
-        "proportional to batch size",
-        "3&times; #params (2 all-gather + 1 reduce-scatter), about 1.5&times; DDP"
+        "7 billion",
+        "14 billion",
+        "21 billion",
+        "28 billion"
       ],
-      "answer": 3,
-      "explain": "FSDP all-gathers params twice (fwd+bwd) and reduce-scatters grads once: ~3&times; #params."
+      "answer": 2,
+      "explain": "Parameters are all-gathered twice (forward and backward) and gradients reduce-scattered once: \\(3 \\times 7 = 21\\) billion. Plain data parallelism and ZeRO-1 move 14 billion."
     },
     {
       "id": 9,
       "section": "ZeRO",
-      "q": "Which memory does ZeRO-3 / FSDP NOT reduce?",
+      "q": "A ZeRO-3 run fits in memory until the sequence length is doubled. Which tensors does ZeRO-3 leave unsharded on each rank?",
       "options": [
-        "activation memory",
-        "optimizer-state memory",
-        "parameter memory",
-        "gradient memory"
+        "Adam moments",
+        "master weights",
+        "gradient buffers",
+        "saved activations"
       ],
-      "answer": 0,
-      "explain": "FSDP shards params/grads/optimizer state but leaves activation memory untouched &mdash; that needs tensor/sequence parallel or recomputation."
+      "answer": 3,
+      "explain": "ZeRO-3 shards parameters, gradients and optimizer state, none of which depend on sequence length. Activations do, and reducing them takes tensor/sequence parallelism or recomputation."
     },
     {
       "id": 10,
       "section": "Pipeline",
-      "q": "With \\(p\\) pipeline stages and \\(m\\) microbatches, the bubble (idle) fraction is:",
+      "q": "A 4-stage pipeline processes 12 equal microbatches. Ignoring communication, what share of the total time is each GPU idle?",
       "options": [
-        "\\(p/m\\)",
-        "\\((p-1)/m\\)",
-        "\\(m/(p-1)\\)",
-        "\\((p-1)/(p\\,m)\\)"
+        "20%",
+        "25%",
+        "33%",
+        "75%"
       ],
-      "answer": 1,
-      "explain": "Fill+drain wastes \\(p-1\\) slots out of \\(m\\) microbatches; many microbatches shrink the bubble."
+      "answer": 0,
+      "explain": "The run lasts \\(m + p - 1 = 15\\) slots and each GPU works in 12, so 3/15 = 20% is idle. The usual \\((p-1)/m = 25\\%\\) is bubble time relative to useful compute, not to total time; 75% is the figure without microbatches."
     },
     {
       "id": 11,
       "section": "Pipeline",
-      "q": "Why is pipeline parallel preferred for slow inter-node links?",
+      "q": "Why does pipeline parallelism tolerate slow inter-node links better than tensor parallelism does?",
       "options": [
-        "it requires no batching",
-        "it has exactly zero bubble",
-        "its communication is point-to-point and only activation-sized (\\(b\\,s\\,h\\)), so it tolerates low bandwidth",
-        "it removes optimizer state"
+        "Stages exchange gradients just once, at the end of each step.",
+        "Adjacent stages exchange just their boundary activations.",
+        "Each stage holds full parameters, so nothing is all-gathered.",
+        "The bubble leaves idle time in which transfers can finish."
       ],
-      "answer": 2,
-      "explain": "Pipeline transfers only activations between adjacent stages, point-to-point &mdash; cheap enough to span nodes."
+      "answer": 1,
+      "explain": "A stage sends one \\(b\\,s\\,h\\) activation tensor point to point per microbatch, while tensor parallelism all-reduces inside every layer. The bubble is idle time caused by waiting for the neighbor; it does not absorb transfer cost."
     },
     {
       "id": 12,
       "section": "Tensor",
-      "q": "In a Megatron tensor-parallel block, the forward-pass operator \\(g\\) is:",
+      "q": "In a Megatron parallel block, the forward pass has \\(f\\) = identity at the input and \\(g\\) = all-reduce at the output. What are they in the backward pass?",
       "options": [
-        "the identity",
-        "a broadcast",
-        "a reduce-scatter",
-        "an all-reduce (and in the backward pass \\(f\\) is the all-reduce, \\(g\\) the identity)"
+        "\\(f\\) = all-reduce, \\(g\\) = identity",
+        "\\(f\\) = identity, \\(g\\) = all-reduce",
+        "\\(f\\) = all-gather, \\(g\\) = identity",
+        "\\(f\\) = identity, \\(g\\) = reduce-scatter"
       ],
-      "answer": 3,
-      "explain": "Forward: \\(f\\)=identity, \\(g\\)=all-reduce to sum partial outputs; backward swaps them."
+      "answer": 0,
+      "explain": "The input is copied to all ranks in the forward pass, so its gradient is the sum of the ranks' contributions: \\(f\\) becomes an all-reduce. The gradient of a sum passes through unchanged, so \\(g\\) becomes the identity."
     },
     {
       "id": 13,
       "section": "Tensor",
-      "q": "Why is tensor parallelism kept within a single node?",
+      "q": "Raising tensor parallelism from 8 GPUs in one node to 32 GPUs across four nodes cuts throughput per GPU sharply. What is the main cause?",
       "options": [
-        "it puts a large all-reduce (~8 b s h) on the critical path each layer, so it needs NVLink; cross-node TP collapses throughput",
-        "it requires large batches",
-        "it cannot be combined with data parallel",
-        "NCCL cannot do it across nodes"
+        "The pipeline bubble grows with the number of ranks.",
+        "Each GPU's share of the batch becomes too small.",
+        "Full parameters are now all-gathered at every layer.",
+        "All-reduces in every layer now cross slow links."
       ],
-      "answer": 0,
-      "explain": "TP communicates per layer on the critical path; only intra-node NVLink bandwidth keeps it efficient (TP &le; 8)."
+      "answer": 3,
+      "explain": "Tensor parallelism puts about \\(8\\,b\\,s\\,h\\) of all-reduce traffic per layer on the critical path, so it needs NVLink bandwidth. It splits matrices rather than the batch, and it has no bubble."
     },
     {
       "id": 14,
       "section": "Sequence",
-      "q": "Sequence parallelism is introduced to shard which cost?",
+      "q": "Tensor parallelism alone leaves some activations replicated on every rank. Which ones does sequence parallelism then split?",
       "options": [
-        "optimizer state",
-        "the leftover pointwise activations (LayerNorm/Dropout/IO, ~10 b s h) that tensor parallel leaves replicated",
-        "parameter memory",
-        "the KV cache at inference"
+        "attention scores and softmax outputs",
+        "LayerNorm, dropout and block-input activations",
+        "hidden activations inside the MLP",
+        "query, key and value projections"
       ],
       "answer": 1,
-      "explain": "Those ops are pointwise over the sequence, so sharding along the sequence axis makes activation memory scale linearly."
+      "explain": "About \\(10\\,b\\,s\\,h\\) bytes per layer stays replicated: LayerNorm (4), dropout masks (2) and the inputs to attention and MLP (4). These operations act on each position independently, so they can be split along the sequence axis. The other activations are already split by tensor parallelism."
     },
     {
       "id": 15,
       "section": "3D",
-      "q": "The standard 3D-parallelism rule of thumb is:",
+      "q": "You have 512 GPUs in 8-GPU nodes, and the model needs 16 GPUs' worth of memory. Which layout follows the Narayanan et al. rule of thumb (TP = tensor, PP = pipeline, DP = data)?",
       "options": [
-        "data parallel within a node, tensor across nodes, pipeline to fill",
-        "pipeline within a node, data across nodes, tensor last",
-        "tensor parallel within a node (&le;8, NVLink), pipeline across nodes, data parallel for the rest",
-        "always equal-sized splits on all three axes"
+        "TP 8, PP 2, DP 32",
+        "TP 16, PP 1, DP 32",
+        "TP 2, PP 8, DP 32",
+        "TP 8, PP 64, DP 1"
       ],
-      "answer": 2,
-      "explain": "TP&le;8 in-node on NVLink; PP across nodes to fit the model; DP spends remaining GPUs."
+      "answer": 0,
+      "explain": "Use tensor parallelism up to the node size (8), pipeline across nodes until the model fits (\\(8 \\times 2 = 16\\) GPUs), then data parallelism for the remaining factor of 32. TP 16 would push per-layer all-reduces across nodes."
     },
     {
       "id": 16,
       "section": "3D",
-      "q": "Large frontier runs (DeepSeek-V3, Llama 3, Gemma 2) typically use:",
+      "q": "Which combination does the DeepSeek-V3 report describe for its training run?",
       "options": [
-        "pure data parallelism only",
-        "tensor parallelism only, with TP=64",
-        "pipeline parallelism only",
-        "a stack of sharded-DP/ZeRO + tensor/sequence + pipeline (+ expert) &mdash; i.e. 3D+ parallelism"
+        "8-way tensor, 16-way pipeline and ZeRO-1 data parallelism",
+        "64-way expert, 8-way tensor and ZeRO-3 data parallelism",
+        "16-way pipeline, 64-way expert and ZeRO-1 data parallelism",
+        "16-way tensor, 8-way context and ZeRO-2 data parallelism"
       ],
-      "answer": 3,
-      "explain": "Each reported config combines several axes; no single scheme suffices at frontier scale."
+      "answer": 2,
+      "explain": "V3 spreads its experts across 64 ranks on 8 nodes and avoids tensor parallelism, which the report calls costly. Tensor plus sequence, pipeline and ZeRO-1 was the setup of the earlier DeepSeek LLM."
     }
   ]
 });
