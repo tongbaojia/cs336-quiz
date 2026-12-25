@@ -8,7 +8,7 @@
   function navLink(id, dir) {
     const c = C.catalogEntry(id);
     if (!c || c.type === "guest" || !C.hasContent(id)) return `<span></span>`;
-    return `<a class="${dir}" href="lecture.html?id=${id}"><div class="dir">${dir === "prev" ? "\u2190 Previous" : "Next \u2192"}</div><div class="ttl">L${String(id).padStart(2, "0")} \u00b7 ${C.esc(c.title)}</div></a>`;
+    return `<a class="${dir}" href="lecture.html?id=${id}"><div class="dir">${dir === "prev" ? "Previous" : "Next"}</div><div class="ttl">L${String(id).padStart(2, "0")} \u00b7 ${C.esc(c.title)}</div></a>`;
   }
 
   function render() {
@@ -34,7 +34,7 @@
     const takeaways = (L.takeaways && L.takeaways.length)
       ? `<div class="takeaways"><h2>Key takeaways</h2><ol>${L.takeaways.map(t => `<li>${t}</li>`).join("")}</ol></div>` : "";
     const refs = (L.references && L.references.length)
-      ? `<div class="refs"><h3>References</h3><ul>${L.references.map(r => `<li>\u2022 ${r.url ? `<a href="${r.url}" target="_blank" rel="noopener">${C.esc(r.label)}</a>` : C.esc(r.label)}</li>`).join("")}</ul></div>` : "";
+      ? `<div class="refs"><h3>References</h3><ul>${L.references.map(r => `<li>${r.url ? `<a href="${r.url}" target="_blank" rel="noopener">${C.esc(r.label)}</a>` : C.esc(r.label)}</li>`).join("")}</ul></div>` : "";
 
     const switcher = `<select class="lec-switch" id="lecSwitch" aria-label="Jump to another lecture">`
       + C.UNITS.filter(u => u !== "Guest").map(u => {
@@ -46,12 +46,12 @@
 
     const meta = C.lectureMeta ? C.lectureMeta(id) : null;
     const resPills = [];
-    if (meta && meta.kb) resPills.push(`<a class="res-pill kb" href="kb.html#doc=${encodeURIComponent(meta.kb)}">KB Deep Dive &rarr;</a>`);
-    resPills.push(`<a class="res-pill essay" href="book.html#l-${id}">The Why Essay &rarr;</a>`);
-    if (meta && meta.v25) resPills.push(`<a class="res-pill" href="${meta.v25}" target="_blank" rel="noopener">S2025 Video &#8599;</a>`);
-    if (meta && meta.v26) resPills.push(`<a class="res-pill" href="${meta.v26}" target="_blank" rel="noopener">S2026 Video &#8599;</a>`);
-    if (meta && meta.src) resPills.push(`<a class="res-pill" href="${meta.src}" target="_blank" rel="noopener">${cat.type === "exec" ? "Source .py" : "Slides PDF"} &#8599;</a>`);
-    if (meta && meta.asnUrl) resPills.push(`<a class="res-pill asn" href="${meta.asnUrl}" target="_blank" rel="noopener">${C.esc(meta.asn.split(":")[0])} &#8599;</a>`);
+    if (meta && meta.kb) resPills.push(`<a href="kb.html#doc=${encodeURIComponent(meta.kb)}">Knowledge Base notes</a>`);
+    resPills.push(`<a href="book.html#l-${id}">Essay</a>`);
+    if (meta && meta.v25) resPills.push(`<a href="${meta.v25}" target="_blank" rel="noopener">2025 video</a>`);
+    if (meta && meta.v26) resPills.push(`<a href="${meta.v26}" target="_blank" rel="noopener">2026 video</a>`);
+    if (meta && meta.src) resPills.push(`<a href="${meta.src}" target="_blank" rel="noopener">${cat.type === "exec" ? "Source code" : "Slides (PDF)"}</a>`);
+    if (meta && meta.asnUrl) resPills.push(`<a href="${meta.asnUrl}" target="_blank" rel="noopener">${C.esc(meta.asn.split(":")[0])}</a>`);
     const resourcesBar = resPills.length ? `<div class="res-bar" aria-label="Quick resources">${resPills.join("")}</div>` : "";
 
     const connChip = (n, kind) => {
@@ -63,19 +63,18 @@
     const connBox = meta ? `
       <div class="kb-graph-box lec-conn">
         <div class="kb-gb-head">
-          <h3>Cross-Lecture Connections</h3>
+          <h3>Where this lecture fits</h3>
           <div class="kb-gb-links">
-            ${meta.kb ? `<a href="kb.html#doc=${encodeURIComponent(meta.kb)}" class="chip cyan">KB Notes &rarr;</a>` : ""}
-            <a href="kb.html#doc=dependency-graph.md" class="chip accent">Interactive DAG &rarr;</a>
+            <a href="kb.html#doc=dependency-graph.md" class="chip">Dependency map</a>
           </div>
         </div>
         <div class="kb-gb-grid">
           <div>
-            <div class="kb-gb-lbl prereq">&larr; Prerequisites</div>
+            <div class="kb-gb-lbl prereq">Builds on</div>
             <div class="kb-pills">${meta.prereqs.length ? meta.prereqs.map(n => connChip(n, "prereq")).join("") : `<span class="kb-muted">Entry lecture</span>`}</div>
           </div>
           <div>
-            <div class="kb-gb-lbl next">Feeds into &rarr;</div>
+            <div class="kb-gb-lbl next">Leads to</div>
             <div class="kb-pills">${meta.next.length ? meta.next.map(n => connChip(n, "next")).join("") : `<span class="kb-muted">Capstone lecture</span>`}</div>
           </div>
         </div>
@@ -86,9 +85,7 @@
         <div class="tlabel">On this page</div>
         <nav id="tocnav">${tocItems}</nav>
         <div class="progress-mini">
-          <div class="bar"><span id="readbar"></span></div>
-          <div class="t" id="readpct">0% read</div>
-          <button class="btn" id="readBtn" style="width:100%;margin-top:10px">Mark as read</button>
+          <button type="button" class="btn" id="readBtn">Mark as read</button>
         </div>
       </aside>
       <article class="article">
@@ -96,14 +93,13 @@
           <div class="crumb"><a href="index.html">All lectures</a> <span>/</span> <span class="tag ${C.UNIT_CLASS[cat.unit]}">${C.esc(cat.unit)}</span> ${switcher}</div>
           <h1>${C.esc(cat.title)}</h1>
           <div class="submeta">
-            <span>${C.esc(cat.by)}</span><span>\u00b7</span>
-            <span>${cat.type === "exec" ? "Executable lecture" : "Slides"}</span>
-            ${L.estMinutes ? `<span>\u00b7</span><span>${L.estMinutes} min read</span>` : ""}
-            ${C.quizTotal(id) ? `<span>\u00b7</span><span>${C.quizTotal(id)}-question quiz</span>` : ""}
+            <span>${C.esc(cat.by)}</span>
+            <span>${cat.type === "exec" ? "Code lecture" : "Slides"}</span>
+            ${L.estMinutes ? `<span>${L.estMinutes} min read</span>` : ""}
+            ${C.quizTotal(id) ? `<span>${C.quizTotal(id)}-question quiz</span>` : ""}
           </div>
           ${resourcesBar}
           ${L.overview ? `<div class="overview">${L.overview}</div>` : ""}
-          ${cat.kicker ? `<a class="essay-link" href="book.html#l-${id}"><span class="el-kick">\u201c${C.esc(cat.kicker)}\u201d</span> <span class="el-go">Read the essay \u2192</span></a>` : ""}
         </div>
         ${sectionsHtml}
         ${takeaways}
@@ -112,7 +108,7 @@
         <div class="quizblock" id="quiz"><div id="quizmount"></div></div>
         <div class="lecnav-wrap">
           <div class="lecnav">${navLink(id - 1, "prev")}${navLink(id + 1, "next")}</div>
-          <div class="navhint">Tip: press <kbd>[</kbd> / <kbd>]</kbd> to move between lectures \u00b7 <kbd>\u2318K</kbd> to jump anywhere \u00b7 hover a heading to copy its link</div>
+          <div class="navhint"><kbd>[</kbd> and <kbd>]</kbd> move between lectures. Hover a heading to copy its link.</div>
         </div>
       </article>`;
 
@@ -137,8 +133,8 @@
     const btn = document.getElementById("readBtn");
     function paint() {
       const read = C.getLec(id).read;
-      btn.textContent = read ? "\u2713 Read" : "Mark as read";
-      btn.classList.toggle("primary", read);
+      btn.textContent = read ? "Marked as read" : "Mark as read";
+      btn.setAttribute("aria-pressed", !!read);
     }
     btn.onclick = () => { const read = !C.getLec(id).read; C.setLec(id, { read }); paint(); };
     paint();
@@ -148,11 +144,6 @@
     function onScroll() {
       const doc = document.documentElement;
       const scrolled = (window.scrollY + window.innerHeight) / Math.max(1, doc.scrollHeight);
-      const pct = Math.min(100, Math.round(scrolled * 100));
-      const bar = document.getElementById("readbar");
-      const lbl = document.getElementById("readpct");
-      if (bar) bar.style.width = pct + "%";
-      if (lbl) lbl.textContent = pct + "% scrolled";
       if (!autoMarked && scrolled > 0.85 && !C.getLec(id).read) {
         autoMarked = true; C.setLec(id, { read: true }); paint();
       }

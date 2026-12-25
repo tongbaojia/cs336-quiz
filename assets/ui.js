@@ -45,13 +45,14 @@
       const btn = document.createElement("button");
       btn.className = "code-copy";
       btn.type = "button";
-      btn.textContent = "Copy";
-      btn.setAttribute("aria-label", "Copy code to clipboard");
+      const zh = document.documentElement.lang.startsWith("zh");
+      const label = zh ? "复制" : "Copy";
+      btn.textContent = label;
+      btn.setAttribute("aria-label", zh ? "复制代码" : "Copy code to clipboard");
       btn.onclick = async () => {
         const ok = await copyText(pre.textContent);
-        btn.textContent = ok ? "Copied" : "Failed";
-        toast(ok ? "Code copied" : "Copy failed");
-        setTimeout(() => { btn.textContent = "Copy"; }, 1300);
+        btn.textContent = zh ? (ok ? "已复制" : "复制失败") : (ok ? "Copied" : "Failed");
+        setTimeout(() => { btn.textContent = label; }, 1300);
       };
       bar.appendChild(btn);
     });

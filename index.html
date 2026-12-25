@@ -5,75 +5,62 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>CS336 Companion — Language Modeling from Scratch</title>
 <meta name="description" content="A reader + self-test companion for Stanford CS336: Language Modeling from Scratch. Lecture guides, insights, and quizzes with local progress tracking." />
+<meta name="color-scheme" content="light dark" />
+<script src="assets/theme.js"></script>
 <link rel="stylesheet" href="assets/app.css" />
 </head>
 <body>
 <header class="sitebar-wrap">
   <div class="sitebar">
-    <a class="home-link" href="index.html"><span class="logo-mark">336</span><span>CS336 Companion</span></a>
-    <nav class="right" aria-label="Primary navigation">
-      <a class="nav-pill nav-active" href="index.html">Lectures</a>
-      <a class="nav-pill" href="book.html">The Why</a>
-      <a class="nav-pill" href="kb.html#doc=big-picture.md">Knowledge Base</a>
-      <button type="button" class="cmd-trigger" id="cmdTrigger" aria-label="Quick search (⌘K)">
-        <span class="cmd-ico" aria-hidden="true">&#8981;</span>
-        <span class="cmd-lbl">Jump&hellip;</span>
-        <kbd>&#8984;K</kbd>
-      </button>
-    </nav>
+    <a class="home-link" href="index.html">CS336 Companion</a>
+    <div class="right">
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="nav-pill nav-active" aria-current="page" href="index.html">Lectures</a>
+        <a class="nav-pill" href="book.html">The Why</a>
+        <a class="nav-pill" href="kb.html#doc=big-picture.md">Knowledge Base</a>
+      </nav>
+      <div class="bar-tools">
+        <button type="button" class="cmd-trigger" id="cmdTrigger" aria-label="Search (⌘K)">
+          <span class="cmd-lbl">Search</span>
+          <kbd>&#8984;K</kbd>
+        </button>
+        <button type="button" class="theme-btn"><span class="theme-ico" aria-hidden="true"></span><span class="theme-lbl">Auto</span></button>
+      </div>
+    </div>
   </div>
 </header>
 
 <div class="wrap">
   <div class="hero">
-    <div>
-      <div class="hero-eyebrow">Stanford CS336 &middot; Spring 2025 &amp; 2026</div>
-      <h1>Language Modeling <span class="grad">from Scratch</span></h1>
-      <p>A researcher's reader + self-test companion for Stanford <a href="https://cs336.stanford.edu/spring2025/" target="_blank" rel="noopener">CS336</a>. Each lecture pairs a tight guide and quiz with a <strong>Knowledge Base</strong> covering Spring 2025 &amp; 2026 materials, transcripts, assignments, and cross-lecture links. Progress is tracked locally in your browser.</p>
-      <div class="meta">
-        <span class="chip accent">17 lectures + S2026 guest</span>
-        <span class="chip">274 quiz questions</span>
-        <span class="chip">18 essays (EN / &#20013;&#25991;)</span>
-        <span class="chip cyan">31 KB docs</span>
-        <a class="chip link-chip" href="https://cs336.stanford.edu/spring2025/" target="_blank" rel="noopener">Course site &#8599;</a>
-        <a class="chip link-chip" href="https://github.com/stanford-cs336/spring2025-lectures" target="_blank" rel="noopener">Lectures repo &#8599;</a>
-      </div>
+    <h1>Language Modeling from Scratch</h1>
+    <p>A reading guide and self-test for Stanford <a href="https://cs336.stanford.edu/spring2025/" target="_blank" rel="noopener">CS336</a>, Spring 2025 and 2026. Each of the 17 lectures has a condensed guide, a short essay and a quiz.</p>
+    <div class="meta">
+      <span class="chip">274 quiz questions</span>
+      <span class="chip">18 essays in English and <span lang="zh-CN">&#20013;&#25991;</span></span>
+      <span class="chip">31 reference notes</span>
+      <a class="chip" href="https://github.com/stanford-cs336/spring2025-lectures" target="_blank" rel="noopener">Lecture source</a>
     </div>
-    <div class="dash" id="dash"></div>
   </div>
+
+  <div class="dash" id="dash"></div>
 
   <div class="banner-row">
     <a class="bookbanner" href="book.html">
-      <div class="bb-l">
-        <div class="eyebrow">The Why &middot; 18-chapter companion</div>
-        <h3>Read the story, not just the spec</h3>
-        <p>Short, no-BS chapters on <em>why</em> a modern language model is built the way it is &mdash; including S2026 Dan Fu's full-stack inference frontier, in English and &#20013;&#25991;.</p>
-      </div>
-      <div class="bb-go">Read &rarr;</div>
+      <h3>The Why</h3>
+      <p>Eighteen short essays on why a modern language model is built the way it is, ending with Dan Fu's 2026 guest lecture on full-stack inference.</p>
+      <span class="bb-go">Read the essays</span>
     </a>
-    <a class="bookbanner kb-banner" href="kb.html#doc=big-picture.md">
-      <div class="bb-l">
-        <div class="eyebrow">Knowledge Base &middot; reference</div>
-        <h3>See the whole stack as one graph</h3>
-        <p>Live Mermaid diagrams, interactive prerequisite explorer, 100 A&ndash;Z concepts, formula cheat sheet, Assignments 1&ndash;5, and 2025 vs. 2026 deltas.</p>
-      </div>
-      <div class="bb-go">Explore &rarr;</div>
+    <a class="bookbanner" href="kb.html#doc=big-picture.md">
+      <h3>Knowledge Base</h3>
+      <p>The whole stack on one page, a map of which lectures depend on which, 100 concepts from A to Z, a formula sheet and the five assignments.</p>
+      <span class="bb-go">Open the big picture</span>
     </a>
-  </div>
-  <div class="kb-quickstrip">
-    <a class="qchip" href="kb.html#doc=big-picture.md">Big Picture</a>
-    <a class="qchip" href="kb.html#doc=dependency-graph.md">Interactive DAG</a>
-    <a class="qchip" href="kb.html#doc=concepts.md">Concepts A&ndash;Z</a>
-    <a class="qchip" href="kb.html#doc=formulas.md">Formulas</a>
-    <a class="qchip" href="kb.html#doc=assignments.md">Assignments 1&ndash;5</a>
-    <a class="qchip" href="kb.html#doc=editions-2025-vs-2026.md">2025 vs 2026</a>
   </div>
 
   <div id="units"></div>
 
   <div class="foot-note">
-    Community study companion for Stanford <a href="https://cs336.stanford.edu/spring2025/" target="_blank" rel="noopener">CS336: Language Modeling from Scratch</a> &middot; not affiliated with the course staff.<br/>
-    Content distilled from the public lecture materials; quizzes are original. Progress lives only in your browser.
+    An unofficial study companion for Stanford <a href="https://cs336.stanford.edu/spring2025/" target="_blank" rel="noopener">CS336: Language Modeling from Scratch</a>, not affiliated with the course staff. Guides are condensed from the public lecture materials; the quizzes are original. Your progress is stored only in this browser.
   </div>
 </div>
 

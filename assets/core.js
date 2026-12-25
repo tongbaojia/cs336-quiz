@@ -8,7 +8,7 @@
     { id: 1,  unit: "Basics",       type: "exec",   title: "Overview & Tokenization",            by: "Percy Liang",      topics: ["BPE", "accuracy = efficiency × resources", "6ND"], kicker: "Efficiency is the whole game; the problem of the alphabet." },
     { id: 2,  unit: "Basics",       type: "exec",   title: "PyTorch & Resource Accounting",      by: "Percy Liang",      topics: ["FLOPs", "memory", "bf16/fp32", "MFU"], kicker: "Get your napkins out: the rule of six." },
     { id: 3,  unit: "Basics",       type: "slides", title: "Architectures & Hyperparameters",    by: "Tatsu Hashimoto",  topics: ["pre-norm", "RoPE", "SwiGLU", "GQA"], kicker: "The convergent evolution of the Transformer." },
-    { id: 4,  unit: "Basics",       type: "slides", title: "Mixture of Experts",                 by: "Tatsu Hashimoto",  topics: ["routing", "sparsity", "load balancing"], kicker: "How to add parameters without paying for them." },
+    { id: 4,  unit: "Basics",       type: "slides", title: "Mixture of Experts",                 by: "Tatsu Hashimoto",  topics: ["routing", "sparsity", "load balancing"], kicker: "How to add parameters without paying dense FLOPs for them." },
     { id: 5,  unit: "Systems",      type: "slides", title: "GPUs",                               by: "Tatsu Hashimoto",  topics: ["memory hierarchy", "roofline", "occupancy"], kicker: "The warehouse and the factory." },
     { id: 6,  unit: "Systems",      type: "exec",   title: "Kernels & Triton",                   by: "Tatsu Hashimoto",  topics: ["fusion", "FlashAttention", "Triton"], kicker: "Making the magic less magic." },
     { id: 7,  unit: "Systems",      type: "slides", title: "Parallelism (Basics)",               by: "Tatsu Hashimoto",  topics: ["data/tensor/pipeline", "collectives"], kicker: "The datacenter as one computer." },
@@ -99,7 +99,7 @@
   // "The Why" narrative companion — parts mirror the source study book.
   const BOOK_PARTS = [
     { part: "I",   name: "Foundations",            blurb: "Why we tokenize, and why one number governs the cost of everything.", ids: [1, 2, 3] },
-    { part: "II",  name: "The Machine",            blurb: "More parameters for free, and the hardware that actually runs them.", ids: [4, 5, 6] },
+    { part: "II",  name: "The Machine",            blurb: "More parameters per FLOP, and the hardware that actually runs them.", ids: [4, 5, 6] },
     { part: "III", name: "Scale",                  blurb: "One computer made of thousands, and the laws that let you bet on it.", ids: [7, 8, 9, 10, 11] },
     { part: "IV",  name: "Knowing Whether It Works", blurb: "There is no one true number.", ids: [12] },
     { part: "V",   name: "Data",                   blurb: "The wasteland, and how to mine it.", ids: [13, 14] },
@@ -118,7 +118,7 @@
     },
     kickers: {
       1: "效率即一切；字母表的难题。", 2: "拿出草稿纸：六倍定律。", 3: "Transformer 的趋同进化。",
-      4: "如何不付代价地增加参数。", 5: "仓库与工厂。", 6: "让魔法不再神秘。",
+      4: "如何在不增加稠密算力的前提下扩展参数。", 5: "仓库与工厂。", 6: "让魔法不再神秘。",
       7: "把数据中心当作一台计算机。", 8: "同样的道理，再用代码写一遍。", 9: "以小见大，预测大模型。",
       10: "一切都关乎内存。", 11: "实验室真正使用的配方。", 12: "没有唯一正确的数字。",
       13: "数据不会从天而降。", 14: "估计、打分、保留。", 15: "从原始潜能到得力助手。",
@@ -126,7 +126,7 @@
     },
     parts: {
       "I":   { name: "基础",            blurb: "为何要分词，以及为何单单一个数字就决定了一切的成本。" },
-      "II":  { name: "机器",            blurb: "免费换来更多参数，以及真正运行它们的硬件。" },
+      "II":  { name: "机器",            blurb: "用同等算力换来更多参数，以及真正运行它们的硬件。" },
       "III": { name: "规模",            blurb: "由千卡汇成的一台计算机，以及让你敢于下注的定律。" },
       "IV":  { name: "如何判断它是否奏效", blurb: "没有唯一正确的数字。" },
       "V":   { name: "数据",            blurb: "荒原，以及如何从中开采。" },
@@ -134,19 +134,17 @@
       "VII": { name: "前沿",            blurb: "当推理系统工程与模型架构深度融合。" },
     },
     ui: {
-      eyebrow: "为什么 · 配套精读",
       h1a: "语言模型，", h1b: "讲透",
-      intro: "讲义页面讲清楚了「是什么」和「怎么做」；这里是另一半：用简短有力的篇章讲「为什么」——为什么要分词，为什么矩阵乘法是唯一要紧的运算，为什么一个千亿参数的模型本质上是个搬运内存的问题，以及为什么至今没有人能板着脸说清它究竟为何如此有效。公式才是点睛之笔。",
-      credit: "本篇在 <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures — A Study Book in the Feynman Tradition</b></a>（platers.github.io）基础上改写并致谢。章节脉络借自原书，文字为求凝练而重写——发人深省，绝无废话。内容基于斯坦福 CS336（Hashimoto 与 Liang 主讲）。",
-      openLecture: "阅读完整讲义与测验 →",
-      kbDeepDive: "知识库精析 →",
-      watchGuest: "观看 S2026 特邀讲座 ↗",
+      intro: "讲义页面讲「是什么」和「怎么做」，这里讲另一半：「为什么」。为什么要分词，为什么矩阵乘法是唯一要紧的运算，为什么千亿参数的模型归根结底是个搬运内存的问题，以及全栈推理创新会把我们带向何方。公式才是点睛之笔。",
+      credit: "改写自 <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures — A Study Book in the Feynman Tradition</b></a>（platers.github.io），谨此致谢。章节脉络沿用原书，文字重写，力求凝练。内容基于斯坦福 CS336（Hashimoto 与 Liang 主讲，另含 2026 年春季 Dan Fu 的特邀讲座）。",
+      openLecture: "讲义与测验",
+      kbDeepDive: "知识库笔记",
+      watchGuest: "观看讲座视频",
       minRead: "分钟",
       tocLabel: "导读", back: "返回", backTtl: "全部讲义与测验",
-      wholeStackEyebrow: "全景知识图谱 · Knowledge Base",
-      wholeStackTitle: "把全部 18 讲串成一张完整的技术栈地图",
-      wholeStackDesc: "查看全栈脉络、可交互先修依赖 DAG、核心公式速查表、作业 1–5 详解与 2025/2026 差异对比。",
-      wholeStackCta: "打开全景图 →",
+      wholeStackTitle: "把 18 讲串成一个完整的技术栈",
+      wholeStackDesc: "架构全景、讲次依赖图、公式速查表、作业 1–5，以及 2025 与 2026 两届课程的变化。",
+      wholeStackCta: "打开全景图",
     },
   };
 

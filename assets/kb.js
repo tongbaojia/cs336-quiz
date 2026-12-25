@@ -172,9 +172,9 @@
           out.push(
             `<div class="kb-mermaid-card" data-mermaid-idx="${mid}">` +
             `<div class="kb-mermaid-hdr">` +
-              `<span class="kb-m-label">Diagram \u00b7 Mermaid</span>` +
+              `<span class="kb-m-label">Diagram</span>` +
               `<div class="kb-m-actions">` +
-                `<span class="chip kb-m-status">source view</span>` +
+                `<span class="chip kb-m-status">Source</span>` +
                 `<button type="button" class="code-copy kb-m-toggle" hidden>View source</button>` +
                 `<button type="button" class="code-copy kb-m-copy">Copy</button>` +
               `</div>` +
@@ -238,7 +238,15 @@
           buf.push(lines[i].replace(/^>\s?/, ""));
           i++;
         }
-        out.push(`<blockquote class="b-quote">${buf.map(l => inlineMd(l, currentPath)).join("<br/>")}</blockquote>`);
+        let html = "", inList = false;
+        buf.forEach((l, k) => {
+          const item = /^[-*]\s+/.test(l);
+          if (item !== inList) html += item ? '<ul class="b-ul">' : "</ul>";
+          else if (k && !item) html += "<br/>";
+          html += item ? `<li class="b-li">${inlineMd(l.replace(/^[-*]\s+/, ""), currentPath)}</li>` : inlineMd(l, currentPath);
+          inList = item;
+        });
+        out.push(`<blockquote class="b-quote">${html}${inList ? "</ul>" : ""}</blockquote>`);
         continue;
       }
 
@@ -284,39 +292,39 @@
   }
 
   // ---- Live Mermaid v11 Vector Rendering ----
-  let mermaidInited = false;
   let mermaidRunToken = 0;
 
-  function initMermaidOnce() {
-    if (mermaidInited || !window.mermaid) return;
-    mermaidInited = true;
+  // Diagram colours come from the page's own tokens, so they follow the theme.
+  function initMermaid() {
+    const css = getComputedStyle(document.documentElement);
+    const v = name => css.getPropertyValue(name).trim();
     try {
       window.mermaid.initialize({
         startOnLoad: false,
         theme: "base",
-        darkMode: true,
+        darkMode: document.documentElement.dataset.theme === "dark",
         securityLevel: "loose",
-        fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif',
+        fontFamily: "Inter, sans-serif",
         flowchart: { curve: "basis", padding: 14, nodeSpacing: 34, rankSpacing: 42, useMaxWidth: true },
         themeVariables: {
-          background: "#0a0f18",
-          primaryColor: "#162235",
-          primaryTextColor: "#e7eef8",
-          primaryBorderColor: "#7c8cff",
-          secondaryColor: "#121a27",
-          secondaryTextColor: "#c3cedd",
-          secondaryBorderColor: "#38bdf8",
-          tertiaryColor: "#0e1521",
-          tertiaryTextColor: "#c3cedd",
-          tertiaryBorderColor: "#233044",
-          lineColor: "#647ea8",
-          textColor: "#e7eef8",
-          mainBkg: "#162235",
-          nodeBorder: "#7c8cff",
-          clusterBkg: "rgba(18, 26, 39, 0.72)",
-          clusterBorder: "#2b3b55",
-          titleColor: "#38bdf8",
-          edgeLabelBackground: "#0e1521",
+          background: v("--bg"),
+          primaryColor: v("--surface"),
+          primaryTextColor: v("--ink"),
+          primaryBorderColor: v("--rule-strong"),
+          secondaryColor: v("--surface"),
+          secondaryTextColor: v("--ink-2"),
+          secondaryBorderColor: v("--rule-strong"),
+          tertiaryColor: v("--bg"),
+          tertiaryTextColor: v("--ink-2"),
+          tertiaryBorderColor: v("--rule"),
+          lineColor: v("--faint"),
+          textColor: v("--ink"),
+          mainBkg: v("--surface"),
+          nodeBorder: v("--rule-strong"),
+          clusterBkg: v("--bg"),
+          clusterBorder: v("--rule"),
+          titleColor: v("--muted"),
+          edgeLabelBackground: v("--bg"),
           fontSize: "13px",
         },
       });
@@ -355,7 +363,10 @@
     const token = ++mermaidRunToken;
     const m = await waitForMermaid(2800);
     if (!m || token !== mermaidRunToken) return;
-    initMermaidOnce();
+    // Mermaid sizes boxes from measured text, so the font has to be there first.
+    if (document.fonts) await document.fonts.load("13px Inter").catch(() => {});
+    if (token !== mermaidRunToken) return;
+    initMermaid();
 
     for (let idx = 0; idx < cards.length; idx++) {
       if (token !== mermaidRunToken) return;
@@ -460,31 +471,30 @@
       if (!items.length) return "";
       const cards = items.map(l =>
         `<a class="gx-node unit-${l.unitCls}" data-gx-id="${l.id}" data-gx-unit="${esc(l.unit)}" href="kb.html#doc=${encodeURIComponent(l.kbPath)}">` +
-          `<div class="gx-nhead"><span class="gx-code">${l.code}</span><span class="gx-deg" title="Prerequisites / Downstream">${l.prereqs.length}\u2192${l.next.length}</span></div>` +
+          `<div class="gx-nhead"><span class="gx-code">${l.code}</span><span class="gx-deg" title="Builds on / leads to">${l.prereqs.length}\u2192${l.next.length}</span></div>` +
           `<div class="gx-ntitle">${esc(l.title)}</div>` +
         `</a>`
       ).join("");
-      return `<div class="gx-col" data-gx-col="${esc(u.key)}"><div class="gx-col-hdr"><span class="unit-dot unit-dot-${u.cls}"></span>${esc(u.label)}</div><div class="gx-nodes">${cards}</div></div>`;
+      return `<div class="gx-col" data-gx-col="${esc(u.key)}"><div class="gx-col-hdr"><span class="unit-dot ${u.cls}"></span>${esc(u.label)}</div><div class="gx-nodes">${cards}</div></div>`;
     }).join("");
 
     return `
       <section class="gx-panel" id="kbGraphExplorer" aria-label="Interactive Lecture Dependency Explorer">
         <div class="gx-top">
           <div>
-            <div class="gx-eyebrow">Interactive Dependency Map \u00b7 L01\u2013L18</div>
-            <h2 class="gx-title">Hover any lecture to trace its prerequisites &amp; downstream impact</h2>
+            <h2 class="gx-title">Which lectures depend on which</h2>
           </div>
           <div class="gx-legend">
-            <span class="gx-leg"><i class="dot self"></i>Focused</span>
-            <span class="gx-leg"><i class="dot prereq"></i>Prerequisite</span>
-            <span class="gx-leg"><i class="dot next"></i>Downstream</span>
+            <span class="gx-leg"><i class="dot"></i>Selected</span>
+            <span class="gx-leg"><i class="dot prereq"></i>Builds on</span>
+            <span class="gx-leg"><i class="dot next"></i>Leads to</span>
           </div>
         </div>
         <div class="gx-filters" role="tablist" aria-label="Filter units">
           ${filters.map((f, idx) => `<button type="button" class="unit-tab${idx === 0 ? " active" : ""}" data-gx-filter="${esc(f.key)}">${esc(f.label)}</button>`).join("")}
         </div>
         <div class="gx-grid">${cols}</div>
-        <div class="gx-status" id="gxStatus">Hover or focus any lecture node to highlight its prerequisite chain (cyan) and downstream dependents (purple). Click any node to open its KB deep dive.</div>
+        <div class="gx-status" id="gxStatus">Point at a lecture to see what it builds on (blue) and what it leads to (green). Click to open its notes.</div>
       </section>`;
   }
 
@@ -514,12 +524,9 @@
         const fmt = arr => arr.length ? arr.map(x => "L" + String(x).padStart(2, "0")).join(", ") : "None";
         status.innerHTML =
           `<strong>${lec.code} \u00b7 ${esc(lec.title)}</strong>` +
-          `<span class="gx-st-sep">\u00b7</span>` +
-          `<span class="gx-st-pre">Prereqs (${lec.prereqs.length}): ${fmt(lec.prereqs)}</span>` +
-          `<span class="gx-st-sep">\u00b7</span>` +
-          `<span class="gx-st-next">Downstream (${lec.next.length}): ${fmt(lec.next)}</span>` +
-          `<span class="gx-st-sep">\u00b7</span>` +
-          `<span class="gx-st-deg">KB graph: ${lec.inDeg} in / ${lec.outDeg} out</span>`;
+          `<span class="gx-st-pre">Builds on (${lec.prereqs.length}): ${fmt(lec.prereqs)}</span>` +
+          `<span class="gx-st-next">Leads to (${lec.next.length}): ${fmt(lec.next)}</span>` +
+          `<span class="gx-st-deg">Notes linked from ${lec.inDeg} pages, linking to ${lec.outDeg}</span>`;
       }
     }
 
@@ -551,17 +558,15 @@
 
   // ---- Connected Knowledge Graph Card (bottom of every KB page) ----
   function renderConnectedGraph(activePath, lecId) {
-    const nodes = (KB.graph && KB.graph.nodes) || [];
     const edges = (KB.graph && KB.graph.edges) || [];
     const incoming = edges.filter(e => e.target === activePath).map(e => e.source);
     const outgoing = edges.filter(e => e.source === activePath).map(e => e.target);
-    const node = nodes.find(n => n.path === activePath);
 
     const pills = (arr) => arr.length
       ? arr.map(p => `<a class="kb-pill" href="kb.html#doc=${encodeURIComponent(p)}">${esc(labelFor(p))}</a>`).join("")
       : `<span class="kb-muted">None</span>`;
 
-    // For lecture docs (L01-L18), include explicit prerequisite (cyan) & downstream (purple) strip
+    // For lecture docs (L01-L18), lead with the prerequisite and downstream lectures
     let depStrip = "";
     if (lecId && lecId >= 1 && lecId <= 18) {
       const { byId } = buildLectureGraphData();
@@ -578,11 +583,11 @@
         depStrip = `
           <div class="kb-gb-grid kb-gb-deps">
             <div>
-              <div class="kb-gb-lbl prereq">&larr; Lecture Prerequisites (${lec.prereqs.length})</div>
+              <div class="kb-gb-lbl prereq">Builds on (${lec.prereqs.length})</div>
               <div class="kb-pills">${depPills(lec.prereqs, "prereq")}</div>
             </div>
             <div>
-              <div class="kb-gb-lbl next">Downstream Dependents (${lec.next.length}) &rarr;</div>
+              <div class="kb-gb-lbl next">Leads to (${lec.next.length})</div>
               <div class="kb-pills">${depPills(lec.next, "next")}</div>
             </div>
           </div>`;
@@ -592,20 +597,19 @@
     return `
       <div class="kb-graph-box">
         <div class="kb-gb-head">
-          <h3>Connected Knowledge Graph</h3>
+          <h3>Related pages</h3>
           <div class="kb-gb-links">
-            <span class="chip">${node ? `in ${node.in_degree} \u00b7 out ${node.out_degree}` : `${nodes.length} nodes`}</span>
-            ${activePath !== "dependency-graph.md" ? `<a class="chip accent" href="kb.html#doc=dependency-graph.md">Interactive Graph &rarr;</a>` : ""}
+            ${activePath !== "dependency-graph.md" ? `<a class="chip" href="kb.html#doc=dependency-graph.md">Dependency map</a>` : ""}
           </div>
         </div>
         ${depStrip}
         <div class="kb-gb-grid">
           <div>
-            <div class="kb-gb-lbl">&larr; Referenced by (${incoming.length})</div>
+            <div class="kb-gb-lbl">Linked from (${incoming.length})</div>
             <div class="kb-pills">${pills(incoming)}</div>
           </div>
           <div>
-            <div class="kb-gb-lbl">Links to (${outgoing.length}) &rarr;</div>
+            <div class="kb-gb-lbl">Links to (${outgoing.length})</div>
             <div class="kb-pills">${pills(outgoing)}</div>
           </div>
         </div>
@@ -619,15 +623,15 @@
     const prev = idx > 0 ? FLAT_DOCS[idx - 1] : null;
     const next = idx < FLAT_DOCS.length - 1 ? FLAT_DOCS[idx + 1] : null;
     const prevHtml = prev
-      ? `<a class="prev" href="kb.html#doc=${encodeURIComponent(prev.path)}"><div class="dir">\u2190 Previous \u00b7 ${esc(prev.group)}</div><div class="ttl">${esc(prev.label)}</div></a>`
+      ? `<a class="prev" href="kb.html#doc=${encodeURIComponent(prev.path)}"><div class="dir">Previous</div><div class="ttl">${esc(prev.label)}</div></a>`
       : `<span></span>`;
     const nextHtml = next
-      ? `<a class="next" href="kb.html#doc=${encodeURIComponent(next.path)}"><div class="dir">${esc(next.group)} \u00b7 Next \u2192</div><div class="ttl">${esc(next.label)}</div></a>`
+      ? `<a class="next" href="kb.html#doc=${encodeURIComponent(next.path)}"><div class="dir">Next</div><div class="ttl">${esc(next.label)}</div></a>`
       : `<span></span>`;
     return `
       <div class="lecnav-wrap">
         <div class="lecnav">${prevHtml}${nextHtml}</div>
-        <div class="navhint">Tip: press <kbd>[</kbd> / <kbd>]</kbd> to step through KB docs \u00b7 <kbd>\u2318K</kbd> to jump anywhere</div>
+        <div class="navhint"><kbd>[</kbd> and <kbd>]</kbd> move between pages.</div>
       </div>`;
   }
 
@@ -772,14 +776,13 @@
     const lecMatch = path.match(/^lectures\/(\d{2})-/);
     const lecId = lecMatch ? parseInt(lecMatch[1], 10) : null;
     const quizBtn = (lecId && lecId >= 1 && lecId <= 17)
-      ? `<a class="btn primary" href="lecture.html?id=${lecId}">Lecture ${lecId} Guide + Quiz \u2192</a>`
+      ? `<a class="btn primary" href="lecture.html?id=${lecId}">Guide and quiz</a>`
       : "";
     const essayBtn = (lecId && lecId >= 1 && lecId <= 18)
-      ? `<a class="btn" href="book.html#l-${lecId}">The Why Essay \u2192</a>`
+      ? `<a class="btn" href="book.html#l-${lecId}">Essay</a>`
       : "";
 
     const bodyHtml = renderMarkdown(doc.md, path);
-    const meta = KB.graph && KB.graph.meta ? KB.graph.meta : {};
     const graphExplorer = path === "dependency-graph.md" ? renderGraphExplorerHtml() : "";
 
     view.innerHTML = `
@@ -792,11 +795,6 @@
           ${essayBtn}
           <a class="btn" href="kb/${esc(path)}" target="_blank" rel="noopener">Raw .md</a>
         </div>
-      </div>
-      <div class="kb-stats-strip">
-        <span class="chip">${meta.total_nodes || Object.keys(KB.docs).length} pages</span>
-        ${meta.total_edges ? `<span class="chip">${meta.total_edges} links between pages</span>` : ""}
-        <span class="chip cyan">Spring 2025 + 2026</span>
       </div>
       ${graphExplorer}
       <article class="kb-article">${bodyHtml}</article>
@@ -856,6 +854,7 @@
       else if (e.key === "]") { stepDoc(1); e.preventDefault(); }
     });
 
+    document.addEventListener("cs-theme", () => renderMermaidBlocks(document.getElementById("kbView")));
     window.addEventListener("hashchange", renderDoc);
     renderDoc();
   });

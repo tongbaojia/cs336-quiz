@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>The Why — CS336 Companion</title>
 <meta name="description" content="A concise, no-BS narrative companion to Stanford CS336: why a modern language model is built the way it is." />
+<meta name="color-scheme" content="light dark" />
+<script src="assets/theme.js"></script>
 <link rel="stylesheet" href="assets/app.css" />
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
@@ -13,17 +15,21 @@
 <body data-progress="1">
 <header class="sitebar-wrap">
   <div class="sitebar">
-    <a class="home-link" href="index.html"><span class="logo-mark">336</span><span>CS336 Companion</span></a>
-    <nav class="right" aria-label="Primary navigation">
-      <a class="nav-pill" href="index.html">Lectures</a>
-      <a class="nav-pill nav-active" href="book.html">The Why</a>
-      <a class="nav-pill" href="kb.html#doc=big-picture.md">Knowledge Base</a>
-      <button type="button" class="cmd-trigger" id="cmdTrigger" aria-label="Quick search (⌘K)">
-        <span class="cmd-ico" aria-hidden="true">&#8981;</span>
-        <span class="cmd-lbl">Jump&hellip;</span>
-        <kbd>&#8984;K</kbd>
-      </button>
-    </nav>
+    <a class="home-link" href="index.html">CS336 Companion</a>
+    <div class="right">
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="nav-pill" href="index.html">Lectures</a>
+        <a class="nav-pill nav-active" aria-current="page" href="book.html">The Why</a>
+        <a class="nav-pill" href="kb.html#doc=big-picture.md">Knowledge Base</a>
+      </nav>
+      <div class="bar-tools">
+        <button type="button" class="cmd-trigger" id="cmdTrigger" aria-label="Search (⌘K)">
+          <span class="cmd-lbl">Search</span>
+          <kbd>&#8984;K</kbd>
+        </button>
+        <button type="button" class="theme-btn"><span class="theme-ico" aria-hidden="true"></span><span class="theme-lbl">Auto</span></button>
+      </div>
+    </div>
   </div>
 </header>
 

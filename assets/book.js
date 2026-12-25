@@ -17,8 +17,12 @@
     u.searchParams.set("lang", lang);
     history.replaceState(null, "", u);
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    // Stay on the chapter being read; the two languages differ in length.
+    const here = document.querySelector("#tocnav a.active");
+    const past = document.getElementById("l-1").getBoundingClientRect().top < 200;
     render();
-    window.scrollTo({ top: 0 });
+    if (here && past) document.getElementById(here.dataset.sec).scrollIntoView({ behavior: "instant" });
+    else window.scrollTo({ top: 0, behavior: "instant" });
   }
 
   function estimateReadMins(E, zh) {
@@ -50,31 +54,31 @@
     const kicker = kickText ? `<div class="kicker">${C.esc(kickText)}</div>` : "";
     const E = zh ? C.getEssayZh(id) : C.getEssay(id);
     const mins = estimateReadMins(E, zh);
-    const readChip = `<span class="chip read-chip">${zh ? `~${mins} ${ZH.ui.minRead || "分钟"}` : `~${mins} min`}</span>`;
+    const readChip = `<span class="chip read-chip">${zh ? `约 ${mins} ${ZH.ui.minRead}` : `${mins} min`}</span>`;
     const guestChip = cat.type === "guest"
       ? `<span class="tag guest">${C.esc(cat.editionTag || "S2026 Guest")}</span>`
       : "";
     const pending = zh ? "中文版即将上线。" : "Essay coming soon.";
     const body = (E && E.blocks && E.blocks.length)
-      ? `<div class="essay">${C.renderBlocks(E.blocks)}</div>`
+      ? `<div class="essay">${C.renderBlocks(E.blocks, zh)}</div>`
       : `<p class="pending">${pending}</p>`;
 
     const actions = [];
     if (cat.type !== "guest" && id >= 1 && id <= 17) {
-      const lecTxt = zh ? ZH.ui.openLecture : "Open full lecture + quiz \u2192";
-      actions.push(`<a class="cfoot-link primary-link" href="lecture.html?id=${id}">${lecTxt}</a>`);
+      const lecTxt = zh ? ZH.ui.openLecture : "Lecture guide and quiz";
+      actions.push(`<a href="lecture.html?id=${id}">${lecTxt}</a>`);
     }
     const kbPath = (meta && meta.kb) ? meta.kb : null;
     if (kbPath) {
-      const kbTxt = zh ? (ZH.ui.kbDeepDive || "知识库精析 →") : "KB Deep Dive \u2192";
-      actions.push(`<a class="cfoot-link kb-link-btn" href="kb.html#doc=${encodeURIComponent(kbPath)}">${kbTxt}</a>`);
+      const kbTxt = zh ? ZH.ui.kbDeepDive : "Knowledge Base notes";
+      actions.push(`<a href="kb.html#doc=${encodeURIComponent(kbPath)}">${kbTxt}</a>`);
     } else if (cat.kbHref) {
-      const kbTxt = zh ? (ZH.ui.kbDeepDive || "知识库精析 →") : "KB Deep Dive \u2192";
-      actions.push(`<a class="cfoot-link kb-link-btn" href="${cat.kbHref}">${kbTxt}</a>`);
+      const kbTxt = zh ? ZH.ui.kbDeepDive : "Knowledge Base notes";
+      actions.push(`<a href="${cat.kbHref}">${kbTxt}</a>`);
     }
     if (cat.type === "guest" && meta && meta.v26) {
-      const vidTxt = zh ? (ZH.ui.watchGuest || "观看 S2026 特邀讲座 ↗") : "Watch S2026 Guest Lecture \u2197";
-      actions.push(`<a class="cfoot-link ext-link" href="${meta.v26}" target="_blank" rel="noopener">${vidTxt}</a>`);
+      const vidTxt = zh ? ZH.ui.watchGuest : "Watch the lecture";
+      actions.push(`<a href="${meta.v26}" target="_blank" rel="noopener">${vidTxt}</a>`);
     }
     const link = actions.length ? `<div class="cfoot">${actions.join("")}</div>` : "";
 
@@ -104,7 +108,7 @@
     const partLabel = p => zh ? ("第" + (cnNum[p.part] || p.part) + "部分") : ("Part " + p.part);
 
     const tocParts = C.BOOK_PARTS.map(p =>
-      `<div class="tlabel" style="margin-top:14px">${partLabel(p)} \u00b7 ${C.esc(partName(p))}</div>` +
+      `<div class="tlabel part-gap">${partLabel(p)} \u00b7 ${C.esc(partName(p))}</div>` +
       p.ids.map(id => `<a href="#l-${id}" data-sec="l-${id}">${String(id).padStart(2, "0")} \u00b7 ${C.esc(chTitle(id))}</a>`).join("")
     ).join("");
 
@@ -113,19 +117,16 @@
         <div class="pnum">${partLabel(p)}</div>
         <h2>${C.esc(partName(p))}</h2>
         <p class="pblurb">${C.esc(partBlurb(p))}</p>
-        <div class="prule"></div>
       </div>` + p.ids.map(id => chapter(id, zh)).join("")
     ).join("");
 
     const hero = zh ? {
-      eyebrow: ZH.ui.eyebrow,
-      h1: `${C.esc(ZH.ui.h1a)}<span class="grad">${C.esc(ZH.ui.h1b)}</span>`,
+      h1: `${C.esc(ZH.ui.h1a)}${C.esc(ZH.ui.h1b)}`,
       intro: ZH.ui.intro, credit: ZH.ui.credit,
     } : {
-      eyebrow: "The Why \u00b7 18-chapter companion read",
-      h1: `Language modeling, <span class="grad">explained</span>`,
-      intro: "The lecture pages tell you <em>what</em> and <em>how</em>. This is the other half: short, punchy chapters on <em>why</em> a modern language model is built the way it is \u2014 why we tokenize, why the matmul is the only operation that matters, why a 100B-parameter model is mostly a memory-movement problem, and where full-stack inference innovation is taking us next. The equations are the punchlines.",
-      credit: "Adapted with credit from <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures \u2014 A Study Book in the Feynman Tradition</b></a> (platers.github.io). The chapter spines are borrowed; the prose here is rewritten for concision \u2014 thought-provoking, no filler. Built on Stanford CS336 (Hashimoto &amp; Liang, plus Dan Fu S2026).",
+      h1: "Language modeling, explained",
+      intro: "The lecture pages tell you <em>what</em> and <em>how</em>. This is the other half: short chapters on <em>why</em> a modern language model is built the way it is \u2014 why we tokenize, why the matmul is the only operation that matters, why a 100B-parameter model is mostly a memory-movement problem, and where full-stack inference innovation is taking us next. The equations are the punchlines.",
+      credit: "Adapted with credit from <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures \u2014 A Study Book in the Feynman Tradition</b></a> (platers.github.io). The chapter outline is borrowed and the prose is rewritten to be shorter. Based on Stanford CS336 (Hashimoto and Liang, plus Dan Fu's Spring 2026 guest lecture).",
     };
 
     const backText = zh ? ZH.ui.back : "Back";
@@ -133,13 +134,10 @@
     const tocLabel = zh ? ZH.ui.tocLabel : "The Why";
 
     const stackBanner = `
-      <a class="bookbanner kb-banner whole-stack-banner" href="kb.html#doc=big-picture.md">
-        <div class="bb-l">
-          <div class="eyebrow">${zh ? ZH.ui.wholeStackEyebrow : "Whole-Stack Map \u00b7 Knowledge Base"}</div>
-          <h3>${zh ? ZH.ui.wholeStackTitle : "See all 18 lectures as one connected stack"}</h3>
-          <p>${zh ? ZH.ui.wholeStackDesc : "Jump to the Big Picture architecture map, interactive prerequisite DAG, formula cheat sheet, Assignments 1\u20135, and 2025 vs. 2026 deltas."}</p>
-        </div>
-        <div class="bb-go">${zh ? ZH.ui.wholeStackCta : "Open Big Picture \u2192"}</div>
+      <a class="bookbanner whole-stack-banner" href="kb.html#doc=big-picture.md">
+        <h3>${zh ? ZH.ui.wholeStackTitle : "All 18 lectures as one stack"}</h3>
+        <p>${zh ? ZH.ui.wholeStackDesc : "The architecture map, the lecture dependency graph, a formula sheet, Assignments 1\u20135, and what changed from 2025 to 2026."}</p>
+        <span class="bb-go">${zh ? ZH.ui.wholeStackCta : "Open the big picture"}</span>
       </a>`;
 
     root.innerHTML = `
@@ -150,7 +148,6 @@
       <article class="article">
         <div class="book-hero">
           <div class="book-hero-top">
-            <div class="eyebrow">${hero.eyebrow}</div>
             <div class="segmented" id="langToggle" role="group" aria-label="Language">
               <button type="button" data-lang="en" class="${zh ? "" : "active"}" aria-pressed="${!zh}">EN</button>
               <button type="button" data-lang="zh" class="${zh ? "active" : ""}" aria-pressed="${zh}">\u4e2d\u6587</button>
@@ -162,7 +159,7 @@
         </div>
         ${parts}
         ${stackBanner}
-        <div class="lecnav"><a href="index.html"><div class="dir">\u2190 ${backText}</div><div class="ttl">${backTtl}</div></a><span></span></div>
+        <div class="lecnav"><a href="index.html"><div class="dir">${backText}</div><div class="ttl">${backTtl}</div></a><span></span></div>
       </article>`;
 
     document.querySelectorAll("#langToggle button").forEach(b =>
