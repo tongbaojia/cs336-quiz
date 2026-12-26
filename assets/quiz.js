@@ -1,17 +1,12 @@
 /* CS336 Companion — embedded quiz engine.
    mountQuiz(rootEl, lectureId, questions, onChange): renders a self-contained quiz that
-   persists the attempt + best score to progress, with Exam/Practice modes.
+   persists the attempt + latest score to progress, with Exam/Practice modes.
    Options are shuffled per attempt; saved answers always hold the original option index. */
 (function () {
   "use strict";
   const C = window.CS336;
   const LETTERS = ["A", "B", "C", "D", "E"];
 
-  function hash(str, h) {
-    h = h === undefined ? 2166136261 : h;
-    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
-    return h >>> 0;
-  }
   // Mulberry32: small seeded generator, so an attempt keeps its option order across reloads.
   function rng(seed) {
     return () => {
@@ -33,8 +28,7 @@
 
   function mountQuiz(root, lecId, questions, onChange) {
     const TOTAL = questions.length;
-    // Saved answers are option indices, so they only mean anything against the same questions.
-    const sig = questions.reduce((h, q) => hash([q.id, q.q, q.answer].concat(q.options).join("\u0001"), h), undefined);
+    const sig = C.quizSig(questions);
     const prevQuiz = (C.getLec(lecId).quiz) || {};
     const saved = prevQuiz.sig === sig ? prevQuiz : {};
     const state = {
@@ -46,15 +40,17 @@
     state.view = state.submitted ? "results" : "quiz";
     state.idx = Math.max(0, questions.findIndex(q => state.answers[q.id] === undefined));
 
-    const orderOf = q => shuffled(q.options.length, hash(String(q.id), state.seed));
+    const orderOf = q => shuffled(q.options.length, C.hash(String(q.id), state.seed));
     const letterOf = (q, i) => LETTERS[orderOf(q).indexOf(i)];
 
     function persist() {
       const prev = (C.getLec(lecId).quiz) || {};
+      // During a retry the previous finished score stands until this attempt is finished.
+      const last = state.submitted ? { score: countCorrect(), total: TOTAL } : C.quizLast(lecId);
       const quiz = Object.assign({}, prev, {
-        sig, answers: state.answers, seed: state.seed, mode: state.mode, submitted: state.submitted, total: TOTAL,
+        sig, answers: state.answers, seed: state.seed, mode: state.mode, submitted: state.submitted, total: TOTAL, last,
       });
-      if (state.submitted) quiz.best = Math.max(prev.best || 0, countCorrect());
+      delete quiz.best;
       C.setLec(lecId, { quiz });
       if (onChange) onChange();
     }
@@ -128,11 +124,10 @@
         const yours = a === undefined ? line("na", "Skipped", "") : line("you", "Your answer", q.options[a]);
         return `<div class="rev"><p class="q">${q.q}</p>${yours}${line("ok", "Correct", q.options[q.answer])}<div class="why">${q.explain}</div></div>`;
       }).join("");
-      const best = Math.max(score, C.quizBest(lecId) || 0);
       return head() + `
         <div class="qcard qresults" tabindex="-1">
           <div class="qr-score">${score} / ${TOTAL}<small>${pct}%</small></div>
-          <div class="vsub">${wrong.length ? `${wrong.length} to review below.` : "Every question correct."} Best score: ${best} / ${TOTAL}.</div>
+          <div class="vsub">${wrong.length ? `${wrong.length} to review below.` : "Every question correct."}</div>
           <div class="qnav">
             <button type="button" class="btn" data-act="back">Back to questions</button>
             <button type="button" class="btn primary" data-act="retry">Retry quiz</button>

@@ -191,10 +191,28 @@
   }
   function resetProgress() { saveProgress({ lectures: {} }); }
 
-  // quiz best score helpers
-  function quizBest(id) {
-    const l = getLec(id);
-    return l.quiz && typeof l.quiz.best === "number" ? l.quiz.best : null;
+  // ---- quiz scores ----
+  function hash(str, h) {
+    h = h === undefined ? 2166136261 : h;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+    return h >>> 0;
+  }
+  // Saved answers are option indices, so they only mean anything against the same questions.
+  function quizSig(questions) {
+    return questions.reduce((h, q) => hash([q.id, q.q, q.answer].concat(q.options).join("\u0001"), h), undefined);
+  }
+  // Score of the most recent finished attempt as { score, total }, or null. It carries its own
+  // total because a quiz can gain or lose questions after it was taken.
+  function quizLast(id) {
+    const quiz = getLec(id).quiz, questions = (window.LECTURES[id] || {}).quiz;
+    if (!quiz) return null;
+    if (quiz.last && typeof quiz.last.score === "number") return quiz.last;
+    // Saves from before `last` existed: re-mark the finished attempt if it is still there,
+    // otherwise the old best score is the only one on record.
+    if (quiz.submitted && questions && quiz.sig === quizSig(questions)) {
+      return { score: questions.filter(q => (quiz.answers || {})[q.id] === q.answer).length, total: questions.length };
+    }
+    return typeof quiz.best === "number" ? { score: quiz.best, total: quiz.total || quizTotal(id) } : null;
   }
   function quizTotal(id) {
     return (window.LECTURES[id] && window.LECTURES[id].quiz) ? window.LECTURES[id].quiz.length : 0;
@@ -222,7 +240,7 @@
     CATALOG, UNITS, UNIT_CLASS, UNIT_KB, LECTURE_META, KB_CATALOG, BOOK_PARTS, BOOK_ZH,
     registerLecture, registerEssay, registerEssayZh, getEssay, getEssayZh, hasEssay, catalogEntry, lectureMeta, hasContent,
     loadProgress, saveProgress, getLec, setLec, resetProgress,
-    quizBest, quizTotal, esc, renderMath,
+    hash, quizSig, quizLast, quizTotal, esc, renderMath,
   });
   // convenience globals for data files
   window.registerLecture = registerLecture;

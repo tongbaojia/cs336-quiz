@@ -9,13 +9,13 @@
     const guest = c.type === "guest";
     const kbLink = c.kbHref || "";
     const prog = C.getLec(c.id);
-    const best = C.quizBest(c.id), total = C.quizTotal(c.id);
+    const last = C.quizLast(c.id);
     const kind = c.type === "exec" ? "Code lecture" : c.type === "slides" ? "Slides" : (c.editionTag || "Guest");
     const mins = has && window.LECTURES[c.id].estMinutes ? `${window.LECTURES[c.id].estMinutes} min read` : "";
     const hay = [c.title, c.by, c.unit, kind, c.kicker || "", "l" + c.id, "lecture " + c.id].concat(c.topics || []).join(" ").toLowerCase();
 
     const state = guest ? (kbLink ? "Notes only" : "No materials")
-      : (best != null ? `<b>${best} / ${total}</b>` : "") + (prog.read ? "Read" : "Not read");
+      : (last ? `<b title="Latest quiz score">${last.score} / ${last.total}</b>` : "") + (prog.read ? "Read" : "Not read");
     const inner = `
       <span class="num">${String(c.id).padStart(2, "0")}</span>
       <div>
@@ -34,7 +34,7 @@
   // One tick per lecture: half full once read, full once the quiz is finished too.
   function progressStrip(content) {
     return content.map(c => {
-      const read = C.getLec(c.id).read, quizzed = C.quizBest(c.id) != null;
+      const read = C.getLec(c.id).read, quizzed = !!C.quizLast(c.id);
       const label = `Lecture ${c.id}, ${c.title}: ${read ? "read" : "not read"}, quiz ${quizzed ? "done" : "not done"}`;
       return `<a class="${C.UNIT_CLASS[c.unit]}" style="--fill:${50 * read + 50 * quizzed}%" href="lecture.html?id=${c.id}" title="${C.esc(label)}" aria-label="${C.esc(label)}"></a>`;
     }).join("");
@@ -43,11 +43,10 @@
   function render() {
     const content = C.CATALOG.filter(c => c.type !== "guest");
     const readCount = content.filter(c => C.getLec(c.id).read).length;
-    const attempted = content.filter(c => C.quizBest(c.id) != null);
+    const scores = content.map(c => C.quizLast(c.id)).filter(Boolean);
     let avg = null;
-    if (attempted.length) {
-      const fracs = attempted.map(c => C.quizBest(c.id) / Math.max(1, C.quizTotal(c.id)));
-      avg = Math.round(fracs.reduce((a, b) => a + b, 0) / fracs.length * 100);
+    if (scores.length) {
+      avg = Math.round(scores.reduce((a, s) => a + s.score / s.total, 0) / scores.length * 100);
     }
 
     const next = content.find(c => C.hasContent(c.id) && !C.getLec(c.id).read) || content.find(c => C.hasContent(c.id));
@@ -60,11 +59,11 @@
       <div class="dash-row">
         <div class="stats">
           <span><b>${readCount}</b> of ${content.length} lectures read</span>
-          <span><b>${attempted.length}</b> ${attempted.length === 1 ? "quiz" : "quizzes"} finished</span>
-          ${avg == null ? "" : `<span><b>${avg}%</b> average score</span>`}
+          <span><b>${scores.length}</b> ${scores.length === 1 ? "quiz" : "quizzes"} finished</span>
+          ${avg == null ? "" : `<span><b>${avg}%</b> average latest score</span>`}
         </div>
         <div class="dash-actions">
-          ${readCount || attempted.length ? `<button type="button" class="btn ghost" id="resetBtn">Reset progress</button>` : ""}
+          ${readCount || scores.length ? `<button type="button" class="btn ghost" id="resetBtn">Reset progress</button>` : ""}
           ${continueBtn}
         </div>
       </div>
