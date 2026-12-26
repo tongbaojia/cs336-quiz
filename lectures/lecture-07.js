@@ -215,35 +215,7 @@ registerLecture({
           "p": "The slides use 12 bytes/param here rather than 16: BF16 weights (2&nbsp;B) + BF16 grads (2&nbsp;B) + \\(K = 8\\)&nbsp;B optimizer state (FP32 master 4&nbsp;B + BF16 Adam moments 2+2&nbsp;B). Limits count static state only, excluding activations and comm buffers."
         },
         {
-          "table": {
-            "head": [
-              "Scheme",
-              "Bytes / param",
-              "Max model size"
-            ],
-            "rows": [
-              [
-                "Baseline DDP",
-                "12.00",
-                "6.67B params"
-              ],
-              [
-                "ZeRO-1",
-                "5.00",
-                "16.00B"
-              ],
-              [
-                "ZeRO-2",
-                "3.25",
-                "24.62B"
-              ],
-              [
-                "ZeRO-3 / FSDP",
-                "1.50",
-                "53.33B"
-              ]
-            ]
-          }
+          "chart": "zeromem"
         },
         {
           "callout": "ZeRO-3 costs \\(3\\times\\) #params (1.5&times; DDP) and &mdash; crucially &mdash; <strong>does not reduce activation memory</strong>, only parameter/optimizer memory. It can also become latency-bound from many small all-gathers. Sharding state is not the same as sharding the <em>model</em>.",
@@ -279,6 +251,9 @@ registerLecture({
           ]
         },
         {
+          "chart": "bubble"
+        },
+        {
           "callout": "Pipeline's payoff: communication is <strong>point-to-point</strong> and scales only with boundary activations (\\(b\\,s\\,h\\) per direction per microbatch), not params &mdash; cheap enough to span nodes. Its cost: you need many microbatches (large global batch) to shrink the bubble.",
           "kind": "key"
         },
@@ -297,6 +272,9 @@ registerLecture({
         },
         {
           "p": "With BF16 activations and 1-byte dropout masks (Korthikanti et al. 2022), full per-layer activation memory is \\(sbh(34 + 5as/h)\\) <strong>bytes</strong>. TP shards the matmul terms to \\(sbh(10 + 24/t + 5as/(ht))\\) bytes, leaving \\(10\\,sbh\\) bytes replicated across ranks: LayerNorm (4), dropout masks (2), and attention/MLP inputs (4). Because those ops are pointwise over tokens, <strong>sequence parallelism</strong> shards them along the sequence axis &mdash; replacing each TP all-reduce with an <strong>all-gather</strong> (\\(g\\)) before the block and a <strong>reduce-scatter</strong> (\\(\\bar g\\)) after it (reversed in backward) at <em>identical</em> total communication volume. Combined with FlashAttention / selective recomputation (dropping \\(5as/h\\)), per-GPU activation memory falls cleanly to \\(34\\,sbh/t\\) bytes."
+        },
+        {
+          "chart": "actmem"
         },
         {
           "h": "Context parallel &amp; expert parallel"

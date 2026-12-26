@@ -218,6 +218,9 @@ registerLecture({
           "p": "<strong>Matmul</strong> is the opposite: it touches \\(3n^2\\) elements but does \\(2n^3\\) FLOPs, so intensity <em>can</em> grow with \\(n\\). The \\(n/3\\) figure is the best case, where on-chip memory reuses every element perfectly; it clears the H100 ridge once \\(n \\gtrsim 900\\). With no reuse, both operands are fetched for every multiply-add and \\(I \\approx 0.5\\) FLOP/byte at any size. Tiles of side \\(T\\) land in between, near \\(T/2\\) for large \\(n\\), which is why tiling matters. A GEMV (batch-1 decode) has nothing to reuse in the matrix: \\(I \\approx 1\\), badly memory-bound. Same op, different regime, decided by shape."
         },
         {
+          "chart": "roofline"
+        },
+        {
           "callout": "Compute has outrun bandwidth for decades — the <em>AI memory wall</em> (Gholami et al.). Over 20 years, peak server FLOP/s grew ~3.0× every two years, DRAM bandwidth ~1.6× and interconnect ~1.4×. From A100 to H100 the bf16 ridge rose from 156 to 295 FLOP/byte, so more workloads slid onto the memory-bound side.",
           "kind": "connection"
         }
@@ -231,38 +234,10 @@ registerLecture({
           "p": "Since Volta, GPUs have <strong>tensor cores</strong> — dedicated matrix-multiply-accumulate units that do a small tile MMA (e.g. a 16×16 block) per instruction. They make matmul <strong>&gt;10× faster</strong> than generic floating-point ops on the same chip, which is why the single most important move in GPU programming is casting your computation as matmul."
         },
         {
-          "table": {
-            "head": [
-              "dtype",
-              "H100 dense throughput",
-              "vs FP32"
-            ],
-            "rows": [
-              [
-                "FP32 (CUDA cores)",
-                "~67 TFLOP/s",
-                "1×"
-              ],
-              [
-                "TF32 (tensor core)",
-                "~495 TFLOP/s",
-                "~7×"
-              ],
-              [
-                "BF16 / FP16 (tensor core)",
-                "~990 TFLOP/s ≈ 1e15",
-                "~15×"
-              ],
-              [
-                "FP8 (tensor core)",
-                "~1,979 TFLOP/s ≈ 2e15",
-                "~30×"
-              ]
-            ]
-          }
+          "chart": "dtypes"
         },
         {
-          "p": "Low precision wins twice. (1) Tensor-core throughput roughly <em>doubles</em> each time you halve the bits (bf16 → fp8). (2) Fewer bits = fewer bytes to move = higher arithmetic intensity and less memory pressure. Mixed precision keeps a higher-precision accumulator (fp32) so the matmul stays numerically stable while inputs ride in bf16/fp8."
+          "p": "Low precision wins twice. (1) Tensor-core throughput roughly <em>doubles</em> each time you halve the bits (bf16 → fp8: about 1e15 → 2e15 FLOP/s). (2) Fewer bits = fewer bytes to move = higher arithmetic intensity and less memory pressure. Mixed precision keeps a higher-precision accumulator (fp32) so the matmul stays numerically stable while inputs ride in bf16/fp8."
         },
         {
           "callout": "Watch the asterisk. NVIDIA's headline <strong>1,979 bf16 TFLOP/s</strong> for the H100 is <em>with 2:4 structured sparsity</em>; the <strong>dense</strong> figure is ~990 TFLOP/s ≈ 1e15 FLOP/s. Always check dense-vs-sparse and the accumulation dtype before quoting a peak.",
@@ -308,6 +283,9 @@ registerLecture({
         {
           "callout": "Tiling has two quantization cliffs. <strong>Tile quantization:</strong> if a matrix dim isn't a multiple of the tile, edge tiles are padded → wasted compute. <strong>Wave quantization:</strong> a 256×128 tile on a 1792² matmul makes \\(7\\times14 = 98\\) tiles, which fit an A100's 108 SMs → one clean wave; bump to 1793² and it's \\(8\\times15 = 120\\) tiles &gt; 108, so a <em>second</em> wave runs just 12 tiles while 96 SMs sit idle. A 0.06% bigger side can cost up to ~2× the time. \"Bigger is faster\" is really \"aligned to the hardware is faster.\"",
           "kind": "pitfall"
+        },
+        {
+          "chart": "waves"
         },
         {
           "callout": "All three tricks are the same idea read through the roofline: the ~300 FLOP/byte compute:bandwidth ratio is the enemy. Fusion and recomputation <em>cut the bytes</em>; tiling <em>raises reuse</em> so each HBM byte feeds ~\\(T\\times\\) more FLOPs. Kernel design is bandwidth accounting.",

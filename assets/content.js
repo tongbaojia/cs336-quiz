@@ -8,6 +8,7 @@
      { math: "block tex (no $$)" }
      { table: { head: ["A","B"], rows: [["1","2"], ...] } }
      { quote: "html", cite?: "source" }
+     { chart: "name" }   an interactive graph from charts.js, drawn by mountCharts()
 */
 (function () {
   "use strict";
@@ -48,6 +49,7 @@
       const rows = (b.table.rows || []).map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("");
       return `<div class="b-table"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
     }
+    if (b.chart != null) return `<figure class="b-chart" data-chart="${esc(b.chart)}"></figure>`;
     if (b.quote != null) {
       const cite = b.cite ? `<span class="cite">— ${b.cite}</span>` : "";
       return `<blockquote class="b-quote">${b.quote}${cite}</blockquote>`;

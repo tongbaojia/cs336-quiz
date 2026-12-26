@@ -131,6 +131,9 @@ registerLecture({
           "math": "\\mathrm{FF}_{\\mathrm{SwiGLU}}(x) = \\big(\\mathrm{Swish}(xW_1)\\otimes xV\\big)\\,W_2, \\qquad \\mathrm{Swish}(z) = z\\,\\sigma(z)"
         },
         {
+          "chart": "activations"
+        },
+        {
           "code": "def swiglu_ffn(x, W1, V, W2):           # W1, V: d_model -> d_ff ;  W2: d_ff -> d_model\n    g = silu(x @ W1)                   # silu(z) = z * sigmoid(z)  (Swish)\n    return (g * (x @ V)) @ W2           # elementwise gate, then project back down",
           "lang": "python"
         },
@@ -211,6 +214,9 @@ registerLecture({
         {
           "callout": "RoPE does <em>not</em> extrapolate for free — quality degrades past the trained length because the low-frequency pairs reach angles they never saw in training. (High-frequency pairs have already gone through full circles.) For longer contexts, raise the base or interpolate positions, usually with some fine-tuning.",
           "kind": "pitfall"
+        },
+        {
+          "chart": "ropefix"
         },
         {
           "p": "<strong>ALiBi</strong> (Press et al. 2022) drops embeddings entirely and adds a head-specific linear penalty \\(-m\\,(i-j)\\) to the attention logits — closer tokens score higher. It was built for <em>length extrapolation</em>: train short, test long. <strong>NoPE</strong> (no positional encoding) leans on the causal mask alone to recover order and is surprisingly competitive — recent models interleave it (long-range info via NoPE) with RoPE + sliding-window for short-range (e.g. Cohere Command A)."

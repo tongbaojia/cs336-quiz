@@ -56,6 +56,9 @@ registerLecture({
           "p": "Here \\(X\\) is the resource (data \\(D\\), params \\(N\\), or compute \\(C\\)), \\(\\alpha\\) is the scaling exponent (the log–log slope), and \\(L_{\\infty}\\) is the <strong>irreducible loss</strong> — the entropy of the data the model can never beat. The floor flattens the log–log curve as you approach it: the local slope is \\(-\\alpha\\,(L-L_{\\infty})/L\\). A pure power-law fit near the floor therefore understates \\(\\alpha\\), and one fitted far above the floor and then extrapolated predicts a loss that is too low."
         },
         {
+          "chart": "lossfloor"
+        },
+        {
           "h": "Why a power law? Estimation error decays polynomially"
         },
         {
@@ -174,17 +177,15 @@ registerLecture({
                 "≈ 0.50"
               ],
               [
-                "Tokens per parameter",
-                "shrinks as \\(C^{-0.46}\\)",
-                "≈ 20 (constant)"
-              ],
-              [
                 "Recommendation",
                 "mostly bigger models",
                 "grow N and D together"
               ]
             ]
           }
+        },
+        {
+          "chart": "recipes"
         },
         {
           "callout": "Why they disagreed is itself debated. Hoffmann et al. point to the <strong>learning-rate schedule</strong>: Kaplan used one cosine length for all runs, so losses read off early were measured before the LR had decayed, which undersells short runs. Porian+ 2024 re-ran the comparison and found decay matters little. They trace the gap to three other choices: leaving the output layer out of the compute count, a warmup too long for small models, and one batch size and learning rate for every model size. The 2026 slides adopt that account.",
@@ -229,11 +230,14 @@ registerLecture({
           "math": "L(N, D) = E + \\frac{A}{N^{\\alpha}} + \\frac{B}{D^{\\beta}}"
         },
         {
-          "p": "Chinchilla published \\(E\\approx1.69\\), \\(A\\approx406.4\\), \\(B\\approx410.7\\), \\(\\alpha\\approx0.34\\), \\(\\beta\\approx0.28\\). Minimizing over \\(N\\) at fixed \\(C=6ND\\) gives \\(a = \\beta/(\\alpha+\\beta) \\approx 0.45\\) and \\(b = \\alpha/(\\alpha+\\beta) \\approx 0.55\\)."
+          "p": "Chinchilla published \\(E\\approx1.69\\), \\(A\\approx406.4\\), \\(B\\approx410.7\\), \\(\\alpha\\approx0.34\\), \\(\\beta\\approx0.28\\). Minimizing over \\(N\\) at fixed \\(C=6ND\\) gives \\(a = \\beta/(\\alpha+\\beta) \\approx 0.45\\) and \\(b = \\alpha/(\\alpha+\\beta) \\approx 0.55\\) (Hoffmann et al.'s Table 2 prints \\(0.46 / 0.54\\) from unrounded exponents)."
         },
         {
           "callout": "Besiroglu+ 2024 reconstructed Chinchilla's data points from the paper's plots and found that the published Method 3 parameters fit them poorly, with implausibly narrow confidence intervals. The optimizer had stopped early because the Huber loss was averaged over runs instead of summed. Their refit (\\(\\alpha\\approx0.35, \\beta\\approx0.37\\)) gives \\(a \\approx 0.51, b \\approx 0.49\\) instead of \\(0.45 / 0.55\\), reconciling Method 3 with Methods 1 and 2.",
           "kind": "pitfall"
+        },
+        {
+          "chart": "isoflop"
         }
       ]
     },

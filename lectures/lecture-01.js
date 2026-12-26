@@ -217,6 +217,9 @@ registerLecture({
           "lang": "python"
         },
         {
+          "chart": "bpemerges"
+        },
+        {
           "callout": "GPT-2 first splits text into chunks with a regex, then runs BPE inside each chunk, so merges never cross a chunk boundary. The regex attaches a leading space to the word after it, so <code>\" world\"</code> is one token and differs from <code>\"world\"</code>. A run of digits stays one chunk; it breaks into few-digit tokens only because the learned merges cover short digit strings.",
           "kind": "connection"
         }

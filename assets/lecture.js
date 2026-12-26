@@ -113,6 +113,7 @@
       </article>`;
 
     C.renderMath(root);
+    C.mountCharts(root);
     if (C.enhanceCode) C.enhanceCode(root);
     setupNav(id);
 

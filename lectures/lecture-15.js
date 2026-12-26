@@ -174,6 +174,9 @@ registerLecture({
         {
           "callout": "\\(\\beta\\) is the global leash, and the KL direction matters: reverse KL \\(\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\) is estimated on-policy from \\(y\\sim\\pi_\\theta\\) and is mode-seeking (zero-forcing), heavily penalizing mass placed where \\(\\pi_{\\mathrm{ref}}\\approx 0\\). Too small a \\(\\beta\\) lets the policy exploit off-distribution RM errors; too large pins it to the SFT model.",
           "kind": "key"
+        },
+        {
+          "chart": "leash"
         }
       ]
     },
@@ -223,6 +226,9 @@ registerLecture({
           "lang": "python"
         },
         {
+          "chart": "dpopush"
+        },
+        {
           "callout": "DPO is just MLE on the pairwise rewards under the nonparametric reparametrization — 'positive gradient on the chosen, negative on the rejected,' both scaled by how badly the implied reward currently ranks the pair. The lecture notes that most top open-source 'RLHF' models were trained with DPO. Comparisons with PPO go both ways depending on the setup, so treat any single result with caution.",
           "kind": "insight"
         }
@@ -238,6 +244,9 @@ registerLecture({
         {
           "callout": "<strong>Reward hacking / over-optimization.</strong> As you optimize \\(r_\\phi\\), true quality rises, then <em>falls</em>: the policy finds outputs the RM over-scores. Gao et al. (2023) fit scaling laws for this in a synthetic setup where a large 'gold' reward model generates noiseless labels: proxy and gold still diverge as KL grows (due to finite proxy RM capacity and data), the gap shrinks with RM size and data, and a KL penalty behaves like early stopping rather than improving the gold-vs-KL frontier. AlpacaFarm (Dubois et al. 2023) saw the same rise and fall with human labels and with noisy simulated labels, but not with noiseless single-prompt GPT-4 labels — showing label noise is an additional major driver.",
           "kind": "pitfall"
+        },
+        {
+          "chart": "goodhart"
         },
         {
           "p": "A second failure is <strong>mode collapse</strong>: after RLHF the LM is a policy, not a probabilistic model of text. It can put its mass on a few high-reward outputs, so it loses diversity and entropy and is no longer calibrated by default. That hurts sampling-based use and exploration in later RL."

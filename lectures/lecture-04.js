@@ -69,6 +69,9 @@ registerLecture({
           "kind": "pitfall"
         },
         {
+          "chart": "moeactive"
+        },
+        {
           "list": [
             "<strong>Shazeer et al. 2017</strong> — sparsely-gated MoE between LSTMs; noisy top-k gating + a load-balance loss; up to 137B params.",
             "<strong>GShard</strong> (Lepikhin 2020) — top-2 routing scaled to 600B params for translation; per-expert capacity limit + auxiliary balance loss.",
@@ -215,6 +218,9 @@ registerLecture({
           "math": "\\text{capacity} \\;=\\; f_{\\text{cap}}\\cdot\\frac{k\\,T}{N}\\ \\text{tokens/expert}, \\qquad \\text{overflow}\\ \\to\\ \\text{dropped (residual only)}"
         },
         {
+          "chart": "capacity"
+        },
+        {
           "p": "DeepSeek's modern recipe layers three ideas: <strong>fine-grained experts</strong> (split each expert into several smaller ones and route more of them — far more routing combinations per FLOP), <strong>shared experts</strong> (a handful always-on for common knowledge, freeing routed experts to specialize), and <strong>aux-loss-free balancing</strong> — a per-expert bias added to the selection score only, nudged online toward balanced load while the gate value stays untouched:"
         },
         {
@@ -352,12 +358,6 @@ registerLecture({
             ],
             "rows": [
               [
-                "Total / active",
-                "16B / 2.8B",
-                "236B / 21B",
-                "671B / 37B"
-              ],
-              [
                 "Routed / active-k",
                 "64 / 6",
                 "160 / 6",
@@ -391,7 +391,7 @@ registerLecture({
           }
         },
         {
-          "p": "V1 establishes the template: standard top-k with fine-grained (64) + shared (2) experts and a classic expert + device auxiliary loss. V2 scales to 236B and adds device-limited routing plus a <em>communication</em>-balancing loss (balancing tokens in <em>and</em> out of each device). V3 drops the aux loss in favor of the per-expert bias trick, adds a light sequence-wise balance term, and switches to sigmoid gating."
+          "p": "V1 (16B total, 2.8B active) establishes the template: standard top-k with fine-grained (64) + shared (2) experts and a classic expert + device auxiliary loss. V2 scales to 236B total (21B active) and adds device-limited routing plus a <em>communication</em>-balancing loss (balancing tokens in <em>and</em> out of each device). V3 drops the aux loss in favor of the per-expert bias trick, adds a light sequence-wise balance term, and switches to sigmoid gating."
         },
         {
           "p": "<strong>Upcycling</strong> sidesteps training from scratch: clone a dense model's FFN into \\(N\\) experts and continue training (Komatsuzaki 2022). Qwen-MoE was upcycled from Qwen-1.8B (60 experts, top-4, 4 shared); MiniCPM-MoE from MiniCPM with ~520B extra tokens. It is cheap, and reported results beat the dense checkpoint it started from: Komatsuzaki et al. improve on T5 and ViT models with about half the original pretraining compute."

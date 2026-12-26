@@ -106,7 +106,10 @@ registerLecture({
           "h": "Code at scale: The Stack"
         },
         {
-          "p": "The Stack took repo names from GH Archive (2015–2022) and git-cloned <strong>137M repositories / 51B files</strong>. Only ~<strong>5B files were unique</strong> by hash, so exact duplicates went first. It then kept permissively licensed code (e.g. MIT, Apache) detected with <code>go-license-detector</code>: in the 30 languages the paper studies, 29.6 TB of code became <strong>3.1 TB</strong>. Near-deduplication with MinHash + Jaccard then halved that to about <strong>1.45 TB</strong>. The lecture quotes 3.1 TB as the final size, but that is the figure before near-dedup. Dedup returns as an algorithm in Lecture 14."
+          "p": "The Stack took repo names from GH Archive (2015–2022) and git-cloned <strong>137M repositories / 51.8B files</strong>. Only ~<strong>5B files were unique</strong> by hash, so exact duplicates went first. It then kept permissively licensed code (e.g. MIT, Apache) detected with <code>go-license-detector</code>: in the 30 languages the paper studies, 29.6 TB of code became <strong>3.1 TB</strong>. Near-deduplication with MinHash + Jaccard then halved that to about <strong>1.45 TB</strong>. The lecture quotes 3.1 TB as the final size, but that is the figure before near-dedup. Dedup returns as an algorithm in Lecture 14."
+        },
+        {
+          "chart": "stackfunnel"
         },
         {
           "callout": "Books expose the copyright tension directly: BooksCorpus scraped free Smashwords e-books and was taken down for a ToS violation; Books3 was 196K books from the shadow library Bibliotik and was taken down amid lawsuits. Project Gutenberg (~75K public-domain books) is the safe one — because it is copyright-cleared, not because it is clean.",
@@ -237,7 +240,6 @@ registerLecture({
               "Year",
               "Base",
               "Key processing",
-              "Tokens",
               "Distinguishing move"
             ],
             "rows": [
@@ -246,7 +248,6 @@ registerLecture({
                 "2019",
                 "1 CC snapshot",
                 "manual heuristic rules",
-                "156B",
                 "rule-cleaned CC; trained T5"
               ],
               [
@@ -254,7 +255,6 @@ registerLecture({
                 "2021",
                 "22 curated domains",
                 "per-domain curation; jusText on Pile-CC",
-                "~275B",
                 "diversity of high-quality domains (EleutherAI)"
               ],
               [
@@ -262,7 +262,6 @@ registerLecture({
                 "2023",
                 "CC only (WARC+trafilatura)",
                 "Gopher-style rules, MinHash + exact-substring dedup; no ML quality filter",
-                "600B of 5T",
                 "'web alone rivals curated'; trained Falcon"
               ],
               [
@@ -270,7 +269,6 @@ registerLecture({
                 "2024",
                 "many sources",
                 "fastText langID, Gopher/C4 rules, Jigsaw toxicity, Bloom dedup",
-                "3T",
                 "fully open data + toolkit (OLMo)"
               ],
               [
@@ -278,11 +276,13 @@ registerLecture({
                 "2024",
                 "96 CC snapshots",
                 "langID, Gopher/C4/manual rules, MinHash, PII",
-                "15T",
                 "each filter chosen by ablation; recipe and code released"
               ]
             ]
           }
+        },
+        {
+          "chart": "corpora"
         },
         {
           "p": "<strong>C4</strong> cleaned a single April-2019 snapshot with hand rules: keep lines ending in punctuation with ≥ 5 words, drop pages with &lt; 3 sentences, drop any page containing a 'bad word' or a '<code>{</code>' (no code) or 'lorem ipsum', and keep only langdetect-English at p ≥ 0.99. The result is 156B tokens (806 GB in the lecture; the T5 paper says about 750 GB). T5 released scripts to rebuild it; Dodge et al. (2021) hosted the data itself and documented what the rules remove. <strong>The Pile</strong> instead bet on curated diversity (PubMed, arXiv, Enron emails, StackExchange, GitHub) and re-extracted Pile-CC with jusText."
@@ -429,7 +429,7 @@ registerLecture({
     {
       "id": 7,
       "section": "Sources",
-      "q": "The Stack cloned 137M repositories with about 51B files, but only about 5B files were left at the first step. What removed the rest?",
+      "q": "The Stack cloned 137M repositories with about 52B files, but only about 5B files were left at the first step. What removed the rest?",
       "options": [
         "Keeping only files under a permissive license",
         "Merging near-duplicates found with MinHash",

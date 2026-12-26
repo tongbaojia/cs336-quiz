@@ -30,7 +30,6 @@ registerLecture({
               "dtype",
               "exp / mant",
               "bytes",
-              "dynamic range",
               "role"
             ],
             "rows": [
@@ -38,42 +37,40 @@ registerLecture({
                 "float32",
                 "8 / 23",
                 "4",
-                "~1e±38",
                 "master copy, default, stable"
               ],
               [
                 "float16",
                 "5 / 10",
                 "2",
-                "~6e-5 … 65504 (subnorm ~6e-8)",
                 "precise but narrow range → underflow"
               ],
               [
                 "bfloat16",
                 "8 / 7",
                 "2",
-                "~1e±38 (= fp32)",
                 "training default; range over precision"
               ],
               [
                 "fp8 E4M3",
                 "4 / 3",
                 "1",
-                "[-448, 448]",
                 "weights / activations matmuls"
               ],
               [
                 "fp8 E5M2",
                 "5 / 2",
                 "1",
-                "[-57344, 57344]",
                 "gradients (needs more range)"
               ]
             ]
           }
         },
         {
-          "callout": "bf16 keeps fp32's <strong>8 exponent bits</strong> (identical dynamic range) and sacrifices mantissa (7 vs fp32's 23). fp16 keeps more mantissa (10) but only 5 exponent bits, so its range is much narrower. For training, range matters more than the last few bits of precision, which is why bf16 displaced fp16 as the default for most large runs.",
+          "chart": "dtyperange"
+        },
+        {
+          "callout": "bf16 keeps fp32's <strong>8 exponent bits</strong> (identical dynamic range) and sacrifices mantissa (7 vs fp32's 23). fp16 keeps more mantissa (10) but only 5 exponent bits, so its range is much narrower: it tops out at 65,504, against about 3e38 for fp32 and bf16. For training, range matters more than the last few bits of precision, which is why bf16 displaced fp16 as the default for most large runs.",
           "kind": "insight"
         },
         {
@@ -254,6 +251,9 @@ registerLecture({
           "kind": "insight"
         },
         {
+          "chart": "traintime"
+        },
+        {
           "h": "Roofline &amp; arithmetic intensity (Spring 2026)"
         },
         {
@@ -273,48 +273,10 @@ registerLecture({
           "p": "Inference needs roughly the weights plus a KV cache. Training needs weights + gradients + optimizer state + every activation retained for the backward pass — which is why training memory <strong>≫</strong> inference memory for the same model."
         },
         {
-          "table": {
-            "head": [
-              "Component",
-              "fp32 naive",
-              "mixed precision"
-            ],
-            "rows": [
-              [
-                "Parameters",
-                "4",
-                "2 (bf16)"
-              ],
-              [
-                "Gradients",
-                "4",
-                "2 (bf16)"
-              ],
-              [
-                "Adam m (1st moment)",
-                "4",
-                "4 (fp32)"
-              ],
-              [
-                "Adam v (2nd moment)",
-                "4",
-                "4 (fp32)"
-              ],
-              [
-                "fp32 master copy",
-                "—",
-                "4"
-              ],
-              [
-                "Total (no activations)",
-                "16 B/param",
-                "16 B/param"
-              ]
-            ]
-          }
+          "chart": "trainmem"
         },
         {
-          "callout": "Both columns total <strong>16 bytes/param</strong> — mixed precision does <em>not</em> cut steady-state memory; the fp32 master + Adam moments dominate either way (Rajbhandari et al. 2019). What bf16/fp8 buy is faster matmuls and smaller activations (2 or 1 bytes per element instead of 4). To shrink the per-GPU parameter and optimizer state, use <strong>sharding</strong> (ZeRO / FSDP); to shrink activations further, use <strong>activation checkpointing</strong>. (The Spring 2026 lecture skips the fp32 master copy and counts 12 bytes/param.)",
+          "callout": "The all-fp32 and mixed-precision setups both total <strong>16 bytes/param</strong> — mixed precision does <em>not</em> cut steady-state memory; the fp32 master + Adam moments dominate either way (Rajbhandari et al. 2019). What bf16/fp8 buy is faster matmuls and smaller activations (2 or 1 bytes per element instead of 4). To shrink the per-GPU parameter and optimizer state, use <strong>sharding</strong> (ZeRO / FSDP); to shrink activations further, use <strong>activation checkpointing</strong>. (The Spring 2026 lecture skips the fp32 master copy and counts 12 bytes/param.)",
           "kind": "insight"
         },
         {

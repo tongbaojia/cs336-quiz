@@ -151,6 +151,9 @@ registerLecture({
           "kind": "pitfall"
         },
         {
+          "chart": "grpostd"
+        },
+        {
           "math": "\\hat{A}_i^{\\mathrm{RLOO}} \\;=\\; r_i - \\frac{1}{G-1}\\sum_{j\\neq i} r_j"
         },
         {
@@ -195,6 +198,9 @@ registerLecture({
         },
         {
           "p": "<strong>Kimi k1.5</strong> (2025) also reports matching o1. Its objective is verified reward minus a KL to the current iteration's policy. A DPO-style derivation (nonparametric optimum, solve for \\(r\\), squared-loss surrogate) turns this into a policy gradient with a mean-reward baseline and a log-ratio regularizer, with neither GRPO's std nor its \\(1/|y_i|\\) factor. To shorten CoTs it adds an explicit <strong>length reward</strong> \\(\\lambda = 0.5 - \\frac{\\ell_i-\\ell_{\\min}}{\\ell_{\\max}-\\ell_{\\min}}\\): correct answers receive \\(\\lambda\\), incorrect ones \\(\\min(0,\\lambda)\\), so long correct answers lose reward and wrong answers are penalized once they pass the midpoint of the group's length range. It is phased in after an initial stage, because it can slow training early on."
+        },
+        {
+          "chart": "kimilen"
         },
         {
           "p": "Shared RLVR craft: <strong>difficulty filtering and curriculum</strong> — Kimi excludes multiple-choice, true/false and proof questions, drops any prompt whose answer the model can guess within 8 tries without a chain of thought, and samples problems in proportion to \\(1-\\text{success rate}\\). For code it generates new test cases; for math it trains a CoT reward model (~800k labeled examples) to judge answer equivalence, so even 'verifiable' math can rely on a learned checker."
@@ -256,7 +262,7 @@ registerLecture({
           ]
         },
         {
-          "p": "GRPO still includes a <strong>KL to the reference</strong> (DeepSeekMath uses \\(\\beta=0.04\\)), added directly to the loss rather than folded into the reward. It uses Schulman's <strong>k3</strong> estimator (evaluated per token with \\(r_t=\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{\\lt t})/\\pi_\\theta(y_t\\mid x,y_{\\lt t})\\)), which is unbiased under \\(y\\sim\\pi_\\theta\\) (since \\(\\mathbb{E}_{\\pi_\\theta}[r-1]=0\\)) and strictly non-negative (\\(r - \\log r - 1 \\ge 0\\) for all \\(r>0\\)):"
+          "p": "GRPO still includes a <strong>KL to the reference</strong> (DeepSeekMath uses \\(\\beta=0.04\\)), added directly to the loss rather than folded into the reward. It uses Schulman's <strong>k3</strong> estimator (evaluated per token with \\(r_t=\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{\\lt t})/\\pi_\\theta(y_t\\mid x,y_{\\lt t})\\)), which is unbiased under \\(y\\sim\\pi_\\theta\\) (since \\(\\mathbb{E}_{\\pi_\\theta}[r-1]=0\\)) and non-negative (\\(r - \\log r - 1 \\ge 0\\) for all \\(r>0\\)):"
         },
         {
           "math": "\\mathbb{D}_{\\mathrm{KL}}\\!\\left[\\pi_\\theta \\,\\|\\, \\pi_{\\mathrm{ref}}\\right] \\;\\approx\\; \\frac{\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{<t})}{\\pi_\\theta(y_t\\mid x,y_{<t})} - \\log\\frac{\\pi_{\\mathrm{ref}}(y_t\\mid x,y_{<t})}{\\pi_\\theta(y_t\\mid x,y_{<t})} - 1 \\;\\ge\\; 0"

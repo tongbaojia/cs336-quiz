@@ -218,11 +218,14 @@ registerLecture({
               [
                 "MLA",
                 "low-rank latent (16384&rarr;512, +64 RoPE)",
-                "&asymp; &divide; 57 at these dims (576 vs 2&middot;16384 values)",
+                "&asymp; &divide; 57 at these dims",
                 "absorbs up-projections into \\(W^{UQ}, W^O\\) at decode; DeepSeek-V2 matches/beats MHA"
               ]
             ]
           }
+        },
+        {
+          "chart": "kvvariants"
         },
         {
           "callout": "Same idea on other axes: <strong>CLA</strong> shares KV across <em>layers</em>; <strong>sliding-window / local</strong> attention (Mistral, Longformer) makes the cache independent of sequence length; <strong>hybrids</strong> interleave a few global layers among local ones (character.ai: 1 global layer in every 6, plus CLA). All target the bytes in the KV cache.",
@@ -239,40 +242,13 @@ registerLecture({
       "title": "Throughput, latency, and dynamic batching",
       "blocks": [
         {
-          "p": "From the stats above, \\(\\text{latency} = (\\text{params} + B\\cdot\\text{KV}) / \\text{bandwidth}\\) and \\(\\text{throughput} = B/\\text{latency}\\). Raising \\(B\\) raises throughput but also per-token latency, which is the central serving tradeoff. The table evaluates this for Llama-2-13B on one H100 at \\(S{=}1024\\); it is an upper bound that assumes the hardware is purely bandwidth-limited with no overhead."
+          "p": "From the stats above, \\(\\text{latency} = (\\text{params} + B\\cdot\\text{KV}) / \\text{bandwidth}\\) and \\(\\text{throughput} = B/\\text{latency}\\). Raising \\(B\\) raises throughput but also per-token latency, which is the central serving tradeoff. The graph evaluates this for Llama-2-13B on one H100; it is an upper bound that assumes the hardware is purely bandwidth-limited with no overhead. At \\(S{=}1024\\), weights dominate the 26.9 GB read at \\(B{=}1\\), a batch of 64 barely fits in 80 GB, and a batch of 256 would need 240.8 GB."
         },
         {
           "math": "\\text{latency} = \\frac{\\text{params} + B \\cdot \\text{KV}}{\\text{mem bandwidth}}, \\qquad \\text{throughput} = \\frac{B}{\\text{latency}}"
         },
         {
-          "table": {
-            "head": [
-              "Batch B",
-              "Per-token latency",
-              "Throughput",
-              "Memory"
-            ],
-            "rows": [
-              [
-                "1",
-                "8.0 ms",
-                "125 tok/s",
-                "26.9 GB (weights dominate)"
-              ],
-              [
-                "64",
-                "23.8 ms (3.0&times;)",
-                "2,689 tok/s (21.6&times;, not 64&times;)",
-                "79.7 GB (barely fits in 80 GB)"
-              ],
-              [
-                "256",
-                "71.9 ms (9.0&times;)",
-                "3,562 tok/s (28.6&times;)",
-                "240.8 GB (does not fit)"
-              ]
-            ]
-          }
+          "chart": "serving"
         },
         {
           "callout": "<strong>Easy</strong> parallelism: launch \\(M\\) replicas &rarr; same latency, \\(M\\times\\) throughput. <strong>Hard</strong> parallelism: shard the model <em>and</em> the KV cache across GPUs (tensor / pipeline parallel). Combined with phase-aware scheduling (small batches in prefill, large in decode), this is how you actually hit the batch sizes the roofline wants.",
@@ -313,6 +289,15 @@ registerLecture({
         {
           "callout": "The output is an <strong>exact</strong> sample from the target \\(q\\) — not an approximation. It is modified rejection sampling; the accept/resample math gives \\(P[\\text{emit } x] = q(x)\\) identically. You trade extra draft and verify FLOPs for fewer sequential passes of the big model, and the speedup grows with the acceptance rate. If the draft is often rejected, or the server is already compute-bound at a large batch, the gain can vanish.",
           "kind": "key"
+        },
+        {
+          "p": "How many tokens to draft is a trade-off. If each drafted token is accepted with probability \\(\\alpha\\), and a draft step costs a fraction \\(c\\) of a target pass, a round yields \\((1-\\alpha^{k+1})/(1-\\alpha)\\) tokens on average and costs \\(1+ck\\) passes (Leviathan et al., Theorem 3.8):"
+        },
+        {
+          "math": "\\text{speedup} = \\frac{1-\\alpha^{k+1}}{(1-\\alpha)(1+ck)}"
+        },
+        {
+          "chart": "speculation"
         },
         {
           "p": "In practice: a 70B target with an 8B draft, or 8B with 1B; distill the draft toward the target to raise acceptance. Leviathan et al. report 2-3&times; on T5-XXL with an unchanged output distribution."

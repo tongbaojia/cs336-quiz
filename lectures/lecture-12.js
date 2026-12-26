@@ -282,6 +282,9 @@ registerLecture({
           "p": "The two forms are the same model on different scales. A 100-point Elo gap means a win probability of about 64%, and a 400-point gap about 91%."
         },
         {
+          "chart": "elovotes"
+        },
+        {
           "callout": "Elo scores are estimates, not truths. The Arena reports <strong>bootstrap confidence intervals</strong> — resample the battles with replacement, refit Bradley–Terry each time, take percentiles. When two intervals overlap heavily, the board does not support ranking one model above the other. Overlap is only a rough check, though: two 95% intervals can overlap a little while the difference is still significant, so for a specific pair compute the interval of the rating <em>difference</em>. The votes also reward style (length, formatting, sycophancy) alongside correctness.",
           "kind": "insight"
         },
@@ -313,6 +316,15 @@ registerLecture({
           ]
         },
         {
+          "p": "The interval matters because a test set is a sample of questions. For accuracy \\(p\\) on \\(n\\) independent questions, the 95% margin is about"
+        },
+        {
+          "math": "\\pm 1.96\\,\\sqrt{\\frac{p(1-p)}{n}}"
+        },
+        {
+          "chart": "evalmargin"
+        },
+        {
           "h": "Brittleness: the score is a high-variance function of nuisance factors"
         },
         {
@@ -327,6 +339,9 @@ registerLecture({
         {
           "code": "from collections import Counter\n\n# self-consistency: sample N chains-of-thought, then majority-vote the answer\ndef self_consistency(model, prompt, n=40, temperature=0.7):\n    answers = []\n    for _ in range(n):\n        cot = model.sample(prompt, temperature=temperature)\n        answers.append(extract_final_answer(cot))\n    return Counter(answers).most_common(1)[0][0]   # trades inference FLOPs for accuracy",
           "lang": "python"
+        },
+        {
+          "chart": "voting"
         },
         {
           "callout": "This loops back to “state the rules of the game.” Is CoT allowed? How many samples? Tools and retrieval? pass@1 or pass@k? A benchmark number is meaningless until the test-time-compute budget and scaffold are fixed — which is exactly why method-evals pin them down.",

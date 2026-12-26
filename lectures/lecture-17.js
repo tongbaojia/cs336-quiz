@@ -88,6 +88,9 @@ registerLecture({
           "p": "Why it matters — two states, uniform sampling: \\(s_1\\) with rewards \\(\\{11, 9\\}\\) and \\(s_2\\) with \\(\\{0, 2\\}\\). Raw rewards reinforce \\(s_1 \\to a_2\\) (reward 9) far more than \\(s_2 \\to a_2\\) (reward 2), even though \\(a_2\\) is the <em>worse</em> action in \\(s_1\\) and the <em>better</em> action in \\(s_2\\). Centering with \\(b(s_1)=10,\\ b(s_2)=1\\) cuts the sample std of the update weights from \\(\\approx 5.32\\) to \\(\\approx 1.15\\) (note: <code>lecture_17.py</code> prints &ldquo;variance&rdquo; for these numbers, though it computes <code>torch.std</code>; actual sample variance drops from \\(28.33\\) to \\(1.33\\))."
         },
         {
+          "chart": "baselines"
+        },
+        {
           "math": "b^*(s) = \\frac{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2\\, R \\mid s \\,\\big]}{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2 \\mid s \\,\\big]} , \\qquad \\text{heuristic: } b(s) = \\mathbb{E}[R \\mid s] = V(s)"
         },
         {
@@ -120,6 +123,9 @@ registerLecture({
         },
         {
           "p": "The \\(\\min\\) makes the clip one-sided. When \\(\\hat{A}_t>0\\) there is no further gain from pushing \\(r\\) above \\(1+\\epsilon\\); when \\(\\hat{A}_t<0\\) there is none from pushing it below \\(1-\\epsilon\\). If \\(r\\) has moved the <em>wrong</em> way, the full unclipped penalty applies. The result is a pessimistic lower bound on the unclipped surrogate. It removes the incentive to move further, but it does not strictly bound the ratio. The toy uses \\(\\epsilon = 0.01\\); production PPO uses \\(\\epsilon \\approx 0.1\\)–\\(0.3\\)."
+        },
+        {
+          "chart": "ppoclip"
         },
         {
           "code": "def compute_loss(log_probs, old_log_probs, advantages, epsilon=0.2):\n    # PPO clipped surrogate; ratios r = pi / pi_old (per token)\n    ratios    = torch.exp(log_probs - old_log_probs)\n    unclipped = ratios * advantages\n    clipped   = torch.clamp(ratios, 1 - epsilon, 1 + epsilon) * advantages\n    return -torch.minimum(unclipped, clipped).mean()",
@@ -157,10 +163,13 @@ registerLecture({
           "kind": "pitfall"
         },
         {
-          "p": "GRPO also adds an <em>explicit</em> KL term \\(\\beta\\, \\mathbb{D}_{\\mathrm{KL}}[\\pi_\\theta \\Vert \\pi_{\\mathrm{ref}}]\\) to the loss (vs InstructGPT-PPO, which shapes the per-token reward). Letting \\(r = \\pi_{\\mathrm{ref}}/\\pi_\\theta\\) for samples from \\(\\pi_\\theta\\), Schulman's three estimators trade off bias, variance, and sign: naive \\(k_1 = -\\log r = \\log(\\pi_\\theta/\\pi_{\\mathrm{ref}})\\) is unbiased but high-variance and can be negative per sample; \\(k_2 = \\tfrac{1}{2}(\\log r)^2\\) is non-negative and low-variance but biased; <strong>\\(k_3 = (r - 1) - \\log r\\)</strong> is unbiased (\\(\\mathbb{E}_{\\pi_\\theta}[r-1]=0\\)), strictly non-negative (\\(r - 1 - \\log r \\ge 0\\) for all \\(r>0\\)), and low-variance. Evaluating \\(k_3\\) per token and summing over positions (by the KL chain rule) avoids exponential variance in sequence length:"
+          "p": "GRPO also adds an <em>explicit</em> KL term \\(\\beta\\, \\mathbb{D}_{\\mathrm{KL}}[\\pi_\\theta \\Vert \\pi_{\\mathrm{ref}}]\\) to the loss (vs InstructGPT-PPO, which shapes the per-token reward). Letting \\(r = \\pi_{\\mathrm{ref}}/\\pi_\\theta\\) for samples from \\(\\pi_\\theta\\), Schulman's three estimators trade off bias, variance, and sign: naive \\(k_1 = -\\log r = \\log(\\pi_\\theta/\\pi_{\\mathrm{ref}})\\) is unbiased but high-variance and can be negative per sample; \\(k_2 = \\tfrac{1}{2}(\\log r)^2\\) is non-negative and low-variance but biased; <strong>\\(k_3 = (r - 1) - \\log r\\)</strong> is unbiased (\\(\\mathbb{E}_{\\pi_\\theta}[r-1]=0\\)), non-negative (\\(r - 1 - \\log r \\ge 0\\) for all \\(r>0\\)), and low-variance. Evaluating \\(k_3\\) per token and summing over positions (by the KL chain rule) avoids exponential variance in sequence length:"
         },
         {
           "math": "\\mathbb{D}_{\\mathrm{KL}}\\!\\big[\\pi_\\theta \\,\\Vert\\, \\pi_{\\mathrm{ref}}\\big] \\;\\approx\\; \\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta} - \\log\\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta} - 1 \\;\\ge\\; 0"
+        },
+        {
+          "chart": "klest"
         },
         {
           "code": "def compute_kl_penalty(log_probs, ref_log_probs):\n    # per-token k3 estimator of KL(pi || ref), summed over response positions:\n    # unbiased, low-variance, always >= 0 (log_probs shape: [batch, trial, pos])\n    diff = ref_log_probs - log_probs\n    return (torch.exp(diff) - diff - 1).sum(dim=-1).mean()",
@@ -286,7 +295,7 @@ registerLecture({
     "Any state-only baseline \\(b(s)\\) keeps \\(\\nabla_\\theta J\\) unbiased (\\(\\mathbb{E}_a[\\nabla\\log\\pi]=0\\)); the heuristic \\(b(s)=V(s)\\) turns weights into advantages \\(A=Q-V\\) (whereas variance-optimal \\(b^*\\) weights \\(R\\) by \\(\\lVert\\nabla\\log\\pi\\rVert^2\\)).",
     "PPO reuses rollouts via \\(r_t = \\pi_\\theta/\\pi_{\\theta_{\\mathrm{old}}}\\) and one-sided clipping to \\([1-\\epsilon,1+\\epsilon]\\): favorable drift stops getting gradient, unfavorable drift keeps full penalty; always detach \\(\\pi_{\\theta_{\\mathrm{old}}}\\).",
     "GRPO drops the critic via a \\(G\\)-sample group baseline: centering alone equals \\(\\tfrac{G-1}{G}\\) times unbiased RLOO, while dividing by \\(\\mathrm{std}\\) (difficulty bias) and \\(1/|y_i|\\) (length bias) are dropped in Dr. GRPO.",
-    "Schulman's \\(k_3 = r - \\log r - 1\\) (\\(r=\\pi_{\\mathrm{ref}}/\\pi_\\theta\\)) is unbiased, strictly non-negative, and low-variance when evaluated per token and summed over response positions.",
+    "Schulman's \\(k_3 = r - \\log r - 1\\) (\\(r=\\pi_{\\mathrm{ref}}/\\pi_\\theta\\)) is unbiased, non-negative, and low-variance when evaluated per token and summed over response positions.",
     "DPO inverts \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) into \\(r = \\beta\\log(\\pi^*/\\pi_{\\mathrm{ref}}) + \\beta\\log Z(x)\\); substituting into Bradley–Terry cancels \\(Z(x)\\), giving a single supervised pairwise loss (init loss \\(\\ln 2 \\approx 0.693\\), weight \\(0.5\\)).",
     "Tradeoff: DPO is simple (2 models, no rollouts) but suffers off-policy drift and margin blow-up; PPO/GRPO score fresh on-policy rollouts at higher systems and memory cost."
   ],

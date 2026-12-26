@@ -320,6 +320,9 @@ registerLecture({
           "math": "k^{\\star} = \\frac{m}{n}\\,\\ln 2 \\qquad\\Longrightarrow\\qquad f^{\\star} \\approx \\left(\\tfrac{1}{2}\\right)^{k^{\\star}}"
         },
         {
+          "chart": "bloom"
+        },
+        {
           "callout": "More hash functions is <em>not</em> monotonically better: past \\(k^{\\star}\\) you saturate the bit array and the false-positive rate climbs again. Bloom's one-sided error is exactly what dedup wants — a false 'yes' merely drops a unique doc (a tiny, tolerable loss), and there is no false 'no'. The lecture quotes \\(f = 10^{-15}\\) for Dolma's paragraph dedup, which at the optimal \\(k \\approx 50\\) costs about 72 bits (9 bytes) per paragraph.",
           "kind": "note"
         }
@@ -372,6 +375,9 @@ registerLecture({
           "math": "s^{\\star} \\approx \\left(\\tfrac{1}{b}\\right)^{1/r}"
         },
         {
+          "chart": "lsh"
+        },
+        {
           "callout": "Suffix arrays are the complementary tool from the same Lee et al. 2021 paper: build one suffix array over the whole corpus to find <em>exact</em> repeated substrings (at least 50 tokens) in linear time. MinHash/LSH catches fuzzy <em>document-level</em> near-dups; suffix arrays catch long <em>verbatim</em> substrings — pipelines use both.",
           "kind": "connection"
         }
@@ -390,6 +396,15 @@ registerLecture({
             "Small domains (code, math) can punch far above their token weight, especially for reasoning.",
             "High-quality domains (Wikipedia, books) are often <strong>upsampled</strong> for extra epochs in mid-training."
           ]
+        },
+        {
+          "p": "The simplest dial between proportional and even is <strong>temperature sampling</strong>, long used to balance languages in multilingual models: weight a source of \\(N_s\\) tokens by \\(N_s^{1/\\tau}\\). Flattening has a price, because a run of \\(T_{\\text{train}}\\) tokens reads each source \\(p(s)\\,T_{\\text{train}}/N_s\\) times. <strong>UniMax</strong> splits the run evenly instead, but caps how many epochs any source gets."
+        },
+        {
+          "math": "p(s) = \\frac{N_s^{1/\\tau}}{\\sum_{s'} N_{s'}^{1/\\tau}}"
+        },
+        {
+          "chart": "mixing"
         },
         {
           "p": "<strong>DoReMi</strong> (Xie et al. 2023; not covered in the lecture) tunes the mixture automatically. Train a small reference model on a baseline mixture; then train a small <em>proxy</em> with Group DRO that adjusts domain weights \\(\\alpha\\) to maximize worst-case <strong>excess loss</strong> (proxy minus reference); finally train the large model with those weights."
@@ -445,6 +460,10 @@ registerLecture({
     {
       "label": "Xie et al. 2023 — DoReMi (domain reweighting)",
       "url": "https://arxiv.org/abs/2305.10429"
+    },
+    {
+      "label": "Chung et al. 2023 — UniMax (temperature sampling, epoch caps)",
+      "url": "https://arxiv.org/abs/2304.09151"
     },
     {
       "label": "Leskovec, Rajaraman, Ullman — Mining of Massive Datasets, ch. 3 (MinHash/LSH)",

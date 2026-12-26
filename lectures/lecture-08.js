@@ -19,43 +19,10 @@ registerLecture({
           "p": "Last week was parallelism <em>within</em> a GPU (fusion, tiling to cut HBM traffic). This week is <em>across</em> GPUs, and the unifying theme is identical: <strong>compute is far from data</strong>, so orchestrate the work to avoid transfer bottlenecks &mdash; here by replication and sharding, where last week used fusion and tiling."
         },
         {
-          "p": "The bandwidth hierarchy sets every design constraint. The lecture's numbers, with corrections where they do not match an 8-GPU H100 node:"
+          "p": "The bandwidth hierarchy sets every design constraint. The chart uses the links of an 8-GPU H100 node, so two numbers differ from the lecture's: it cites ~3.9 TB/s for HBM, which is the H100 NVL (the SXM part has 3.35), and 242 GB/s for PCIe x16, which is PCIe 7.0 (an H100 has a PCIe 5.0 slot)."
         },
         {
-          "table": {
-            "head": [
-              "Link",
-              "Scope",
-              "Bandwidth"
-            ],
-            "rows": [
-              [
-                "HBM",
-                "single GPU's own memory",
-                "3.35 TB/s on H100 SXM (the lecture cites ~3.9 TB/s, the H100 NVL figure)"
-              ],
-              [
-                "NVLink 4.0",
-                "GPU&harr;GPU within a node (18 links)",
-                "~900 GB/s per GPU, both directions summed (450 each way)"
-              ],
-              [
-                "PCIe x16",
-                "GPU&harr;GPU through the host, older nodes",
-                "242 GB/s for PCIe 7.0 (lecture); an H100's PCIe 5.0 slot gives ~64 GB/s each way"
-              ],
-              [
-                "InfiniBand (400 Gb/s)",
-                "across nodes",
-                "~50 GB/s each way per port"
-              ],
-              [
-                "Ethernet",
-                "across older nodes",
-                "~200 MB/s"
-              ]
-            ]
-          }
+          "chart": "links"
         },
         {
           "callout": "H100 NVLink 4.0 (~900 GB/s bidirectional; 450 GB/s each way) is ~3.7&times; slower than local HBM (3.35 TB/s), 400&nbsp;Gb/s NDR InfiniBand (~50 GB/s each way) is another <strong>9&times;</strong> slower per port than NVLink, and the lecture's old-node Ethernet (~200 MB/s) is ~2,250&times; slower each way. Minimizing and overlapping cross-GPU traffic is the sole reason the Lecture 7 layout rules exist.",
@@ -200,6 +167,9 @@ registerLecture({
         {
           "callout": "<code>send</code>/<code>recv</code> are point-to-point, not collectives &mdash; the cheap, inter-node-friendly comm pattern from Lecture 7. More microbatches shrink the bubble (bubble time is \\((p-1)/n_{\\text{micro}}\\) of useful compute), but this toy doesn't overlap send/recv with compute, so it also waits on every transfer. Like the tensor-parallel example, it is forward only.",
           "kind": "connection"
+        },
+        {
+          "chart": "traffic"
         },
         {
           "h": "FSDP: the missing fourth strategy"

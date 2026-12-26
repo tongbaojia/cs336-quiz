@@ -218,6 +218,9 @@ registerLecture({
           "kind": "insight"
         },
         {
+          "chart": "wsdsweep"
+        },
+        {
           "p": "WSD roughly matches cosine's final loss. DeepSeek uses a WSD-style schedule (LR drops to 31.6% of peak after 80% of the tokens, then to 10% of peak after 90%) and reports parity with cosine. MiniCPM uses the resulting cheap samples to fit Chinchilla Method 3. The slides also mention a different way to save compute: Gadre et al. (2024) fit curves that include over-trained models, relying on the over-training penalty staying stable across scale."
         },
         {
@@ -243,26 +246,7 @@ registerLecture({
           "p": "Here \\(U_D\\) is unique tokens, \\(R_D\\) the number of <em>repetitions</em> (epochs minus one), and \\(D'\\) the <em>effective</em> data that goes into the Chinchilla-style loss formula. \\(R_D^{*}\\) works like a decay constant: after that many repetitions, a repeated token has lost all but \\(1/e\\) of its value. As \\(R_D \\to \\infty\\), \\(D'\\) saturates at \\(U_D(1+R_D^{*}) \\approx 16.4\\,U_D\\), a ceiling on what a fixed corpus can buy no matter how long you train."
         },
         {
-          "table": {
-            "head": [
-              "Training length",
-              "Effective data from the formula"
-            ],
-            "rows": [
-              [
-                "4 epochs",
-                "≈ 3.7 U (93% of fresh data)"
-              ],
-              [
-                "16 epochs",
-                "≈ 10.6 U (66% of fresh data)"
-              ],
-              [
-                "40 epochs",
-                "≈ 15.2 U, close to the 16.4 U ceiling"
-              ]
-            ]
-          }
+          "chart": "effdata"
         },
         {
           "callout": "Repeated tokens are worth less, so <strong>data selection should be scale-aware</strong>: at small scale aggressively filter for quality; at large scale you can't afford to throw tokens away, so the quality–quantity tradeoff tips toward keeping more. The optimal mixture is itself a function of compute.",
@@ -285,7 +269,13 @@ registerLecture({
           "math": "C_{\\text{total}} \\approx \\underbrace{6 N D}_{\\text{train}} + \\underbrace{2 N D_{\\text{inf}}}_{\\text{inference}}"
         },
         {
-          "p": "As expected inference volume \\(D_{\\text{inf}}\\) grows, the cost-optimal point shifts to <strong>smaller \\(N\\), larger \\(D\\)</strong> — you spend more training compute than necessary to get a cheaper-to-serve model at the same quality (Sardana &amp; Frankle 2023). Released models have moved in that direction:"
+          "p": "As expected inference volume \\(D_{\\text{inf}}\\) grows, the cost-optimal point shifts to <strong>smaller \\(N\\), larger \\(D\\)</strong> — you spend more training compute than necessary to get a cheaper-to-serve model at the same quality (Sardana &amp; Frankle 2023)."
+        },
+        {
+          "chart": "lifetime"
+        },
+        {
+          "p": "Released models have moved in that direction:"
         },
         {
           "table": {

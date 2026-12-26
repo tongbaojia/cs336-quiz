@@ -26,6 +26,9 @@ registerLecture({
           "kind": "key"
         },
         {
+          "chart": "bertprofile"
+        },
+        {
           "table": {
             "head": [
               "Level",
@@ -239,8 +242,11 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "Keeping the row on-chip collapses the naive 5MN+2M reads / 3MN+2M writes to the ideal MN/MN — roughly a <strong>4× cut in memory traffic</strong>. (The lecture's tally says 5MN+M; it leaves out the M reads of the denominator.) Measured gains are smaller: on a 16384×16384 input the Spring 2025 trace records 3.7 ms for the manual version, 1.9 ms for this kernel, 1.5 ms for PyTorch's built-in and 1.4 ms for <code>torch.compile</code>.",
+          "callout": "Keeping the row on-chip collapses the naive 5MN+2M reads / 3MN+2M writes to the ideal MN/MN — roughly a <strong>4× cut in memory traffic</strong>. (The lecture's tally says 5MN+M; it leaves out the M reads of the denominator.) Measured gains are smaller: in the Spring 2025 trace this kernel is about 1.9× faster than the manual version, not 4×.",
           "kind": "insight"
+        },
+        {
+          "chart": "kerneltimes"
         }
       ]
     },
@@ -355,6 +361,9 @@ registerLecture({
         },
         {
           "p": "The backward pass would normally need the saved \\(N \\times N\\) probabilities. FlashAttention instead stores only \\(O\\) and the per-row stats \\((m, \\ell)\\) (FlashAttention-2 merges the two into one logsumexp per row), then <strong>recomputes</strong> the score and probability tiles on the fly from \\(Q, K, V\\). That trades extra matmul FLOPs for memory — a good deal because reading the \\(N\\times N\\) matrix from HBM would take longer than recomputing its tiles in SRAM."
+        },
+        {
+          "chart": "flashcost"
         },
         {
           "callout": "FlashAttention is both <strong>faster and more memory-efficient</strong> precisely because it is <em>IO-aware</em>: it does <em>more</em> FLOPs (recomputation) yet fewer HBM accesses, and HBM is the bottleneck. FlashAttention-2 (2023) rebalanced the work partitioning for ~2× more throughput (50–73% of A100 fp16 peak); FlashAttention-3 (2024) exploits Hopper async + FP8. This kernel is what makes long-context training/inference (Llama, etc.) practical.",
