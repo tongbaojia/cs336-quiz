@@ -119,7 +119,7 @@
 
   CHARTS.trainmem = {
     title: "Where the training bytes go",
-    note: "Adam, before activations. The two moments take 4 bytes each. The 12-byte version is the Spring 2026 count, which has no master copy. Inference also needs a KV cache, not shown.",
+    note: "Adam, before activations. The two moments take 4 bytes each. The 12-byte row is the count used in the lecture's napkin estimate. Inference also needs a KV cache, not shown.",
     controls: [],
     draw() {
       const row = (label, w, g, adam, master) => ({ label, parts: [
@@ -129,7 +129,7 @@
         plots: [{
           x: { min: 0, max: 16, ticks: [0, 4, 8, 12, 16], label: "Bytes per parameter", fmt: v => `${num(v)} B`, tick: String },
           stub: "Setup",
-          rows: [row("All fp32", 4, 4, 8, 0), row("Mixed precision", 2, 2, 8, 4), row("No master copy", 2, 2, 8, 0), row("Inference, bf16", 2, 0, 0, 0)],
+          rows: [row("All fp32", 4, 4, 8, 0), row("Mixed precision", 2, 2, 8, 4), row("bf16, no master", 2, 2, 8, 0), row("Inference, bf16", 2, 0, 0, 0)],
         }],
         say: "Mixed precision saves 4 bytes on weights and gradients, then spends them on the fp32 master copy. Adam's moments are <b>half of the 16 bytes</b> either way. Serving the same model in bf16 needs only the <b>2-byte</b> weights.",
       };

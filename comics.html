@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Cartoon Books — CS336 Companion</title>
+<meta name="description" content="Short cartoon books for the CS336 lectures, with the hard ideas acted out one page at a time." />
+<meta name="color-scheme" content="light dark" />
+<script src="assets/theme.js"></script>
+<link rel="stylesheet" href="assets/app.css" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+</head>
+<body data-progress="1">
+<header class="sitebar-wrap">
+  <div class="sitebar">
+    <a class="home-link" href="index.html">CS336 Companion</a>
+    <div class="right">
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="nav-pill" href="index.html">Lectures</a>
+        <a class="nav-pill" href="book.html">The Why</a>
+        <a class="nav-pill nav-active" aria-current="page" href="comics.html">Cartoons</a>
+        <a class="nav-pill" href="kb.html#doc=big-picture.md">Knowledge Base</a>
+      </nav>
+      <div class="bar-tools">
+        <button type="button" class="cmd-trigger" id="cmdTrigger" aria-label="Search (⌘K)">
+          <span class="cmd-lbl">Search</span>
+          <kbd>&#8984;K</kbd>
+        </button>
+        <button type="button" class="theme-btn"><span class="theme-ico" aria-hidden="true"></span><span class="theme-lbl">Auto</span></button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap" id="comics"></div>
+
+<script src="assets/core.js"></script>
+<script src="assets/comics-data.js"></script>
+<script src="assets/ui.js"></script>
+<script src="assets/content.js"></script>
+<script src="assets/comics.js"></script>
+</body>
+</html>

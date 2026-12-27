@@ -9,6 +9,7 @@
      { table: { head: ["A","B"], rows: [["1","2"], ...] } }
      { quote: "html", cite?: "source" }
      { chart: "name" }   an interactive graph from charts.js, drawn by mountCharts()
+     { anim: "name" }    a step-by-step animation from anims.js, drawn by mountAnims()
 */
 (function () {
   "use strict";
@@ -50,6 +51,7 @@
       return `<div class="b-table"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
     }
     if (b.chart != null) return `<figure class="b-chart" data-chart="${esc(b.chart)}"></figure>`;
+    if (b.anim != null) return `<figure class="b-chart b-anim" data-anim="${esc(b.anim)}"></figure>`;
     if (b.quote != null) {
       const cite = b.cite ? `<span class="cite">— ${b.cite}</span>` : "";
       return `<blockquote class="b-quote">${b.quote}${cite}</blockquote>`;
@@ -62,5 +64,24 @@
     return (blocks || []).map(b => renderBlock(b, labels)).join("");
   }
 
+  // A row of choice buttons for a graph or an animation; pick(value) runs when one is chosen.
+  let choices = 0;
+  function choiceGroup(c, pick) {
+    const group = document.createElement("fieldset"), legend = document.createElement("legend"), name = `choice-${++choices}`;
+    group.className = "chart-choice";
+    legend.textContent = c.label;
+    group.append(legend);
+    c.values.forEach(v => {
+      const label = document.createElement("label"), input = document.createElement("input"), span = document.createElement("span");
+      Object.assign(input, { type: "radio", name, checked: v === c.init });
+      input.addEventListener("change", () => pick(v));
+      span.textContent = c.fmt ? c.fmt(v) : v;
+      label.append(input, span);
+      group.append(label);
+    });
+    return group;
+  }
+
   window.CS336.renderBlocks = renderBlocks;
+  window.CS336.choiceGroup = choiceGroup;
 })();

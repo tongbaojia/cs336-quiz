@@ -1,61 +1,101 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 1,
-  "estMinutes": 18,
+  "estMinutes": 21,
   "topics": [
     "BPE",
     "bitter lesson",
     "compression ratio",
-    "6ND"
+    "6ND",
+    "scaling recipe"
   ],
-  "overview": "CS336 teaches <em>understanding via building</em>: LLM abstractions are leaky, and frontier research still requires tearing open the stack. Lecture 1 frames the course as a resource-constrained <strong>efficiency problem</strong> — maximizing accuracy per unit of compute and data — maps the five course units, and builds the first component from scratch: tokenization through Byte-Pair Encoding (BPE).",
+  "overview": "CS336 teaches <em>understanding via building</em>. Lecture 1 explains why that still matters when an API answers most questions, frames the whole course as one <strong>efficiency problem</strong> (the best model for a fixed compute and data budget), walks through the five units, and then builds the first component: a tokenizer trained with Byte-Pair Encoding (BPE).",
   "sections": [
     {
       "id": "why",
       "title": "Why build from scratch",
       "blocks": [
         {
-          "p": "Researchers have drifted up the abstraction stack: implement-and-train (≈2017) → download-and-finetune BERT (≈2019) → prompt a proprietary API (today). Productivity rose, but the abstractions are <em>leaky</em>, and frontier research still requires tearing up the stack."
+          "p": "Researchers have moved away from the technology they study. Around 2016 they implemented and trained their own models; by 2018 they downloaded BERT and fine-tuned it; today many only prompt an API. Each step up made people more productive, but the abstraction is <em>leaky</em>: when a prompt fails, there is nothing underneath you can change. Fundamental research needs the whole stack open, from tokenizer to data."
         },
         {
-          "callout": "Frontier models are out of reach (GPT-4 is reported, not confirmed, at ≈ 1.8T params and ~$100M; xAI's cluster has 200k H100s), and there are no public build details. The bet of this course is that the <strong>mechanics</strong> and <strong>mindset</strong> still transfer down to the &lt;1B-param models you can actually train.",
-          "kind": "key"
+          "p": "The obstacle is that language models have been industrialized. GPT-4 supposedly cost about $100M to train (2023), xAI built a cluster of 230K GPUs for Grok (2025), and the GPT-4 report says outright that it withholds architecture, hardware, compute and data. What we can train here has fewer than 1B parameters, and small models can mislead in two ways."
         },
         {
-          "h": "What actually transfers across scale"
+          "h": "Small models can mislead"
         },
         {
-          "p": "Lecture 1 splits knowledge into three kinds and is honest about which survive a 1000× scale gap:"
+          "p": "First, the bottleneck moves. In Meta's OPT family (a table by Stephen Roller, shown in the lecture), the share of training FLOPs looks like this:"
         },
         {
           "table": {
             "head": [
-              "Type",
+              "Model",
+              "MLP",
+              "Attention projections",
+              "Attention scores",
+              "Output logits"
+            ],
+            "rows": [
+              [
+                "760M",
+                "44%",
+                "35%",
+                "14.8%",
+                "5.8%"
+              ],
+              [
+                "13B",
+                "69%",
+                "22%",
+                "6.9%",
+                "1.6%"
+              ],
+              [
+                "175B",
+                "80%",
+                "17%",
+                "3.3%",
+                "0.3%"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Attention as a whole falls from about 50% to 20%. A trick that makes attention twice as fast saves 25% of the compute at 760M and only 10% at 175B. Second, some abilities <em>emerge</em>: on many few-shot tasks, small models score near chance until a critical scale (Wei et al. 2022), so an experiment below that scale shows nothing."
+        },
+        {
+          "h": "What transfers"
+        },
+        {
+          "table": {
+            "head": [
+              "Knowledge",
               "Example",
-              "Transfers?"
+              "Transfers to the frontier?"
             ],
             "rows": [
               [
                 "Mechanics",
-                "what a Transformer is; how model parallelism uses GPUs",
+                "what a Transformer is; how model parallelism works",
                 "Yes"
               ],
               [
                 "Mindset",
-                "take scale seriously; squeeze the hardware",
+                "profile everything, squeeze the hardware, take scaling seriously",
                 "Yes"
               ],
               [
                 "Intuitions",
-                "which data/architecture choices help accuracy",
+                "which data and modeling choices give good accuracy",
                 "Only partially"
               ]
             ]
           }
         },
         {
-          "callout": "<strong>More is different.</strong> Small models can mislead: the fraction of FLOPs spent in attention vs. MLP shifts with scale, and some capabilities only <em>emerge</em> at scale (Wei et al. 2022). Don't over-trust a conclusion drawn at 100M params.",
-          "kind": "pitfall"
+          "callout": "Some choices have no justification beyond experiments. The paper that introduced SwiGLU (Shazeer 2020), now in most open models, ends: “We offer no explanation as to why these architectures seem to work; we attribute their success, as all else, to divine benevolence.”",
+          "kind": "note"
         }
       ]
     },
@@ -64,26 +104,56 @@ registerLecture({
       "title": "The bitter lesson, re-read",
       "blocks": [
         {
-          "p": "The common reading — <em>“scale is all that matters, algorithms don't”</em> — is wrong. The lecture's reading: <strong>algorithms that scale are what matter.</strong> The organizing equation for the course is:"
+          "p": "The common reading, <em>“scale is all that matters, algorithms don't”</em>, is wrong. The lecture's reading: <strong>algorithms that scale are what matter.</strong> The course is organized around one equation:"
         },
         {
           "math": "\\text{accuracy} \\;=\\; \\text{efficiency} \\,\\times\\, \\text{resources}"
         },
         {
-          "p": "Resources are data + hardware (compute, memory, bandwidth). Efficiency is how much accuracy you extract per resource — and it matters <em>more</em> at scale, because waste is unaffordable. One cited result: between 2012 and 2019, algorithmic progress alone cut the compute needed to reach AlexNet-level accuracy on ImageNet by 44× (Hernandez &amp; Brown 2020), independent of hardware."
+          "p": "Resources are data and hardware (compute, memory, communication bandwidth). Efficiency is what you get out per unit you put in. The two multiply, so an algorithmic gain is worth as much as the same factor in hardware. One measurement: the compute needed to reach AlexNet's ImageNet accuracy fell <strong>44×</strong> between 2012 and 2019 through better algorithms alone (Hernandez &amp; Brown 2020). Moore's law would have given about 11× over the same seven years."
         },
         {
-          "callout": "Reframe every design decision as: <em>given a fixed compute + data budget, what's the best model I can build?</em> That single question motivates tokenization choices, architecture tweaks, the single-epoch training regime, and scaling-law-guided hyperparameter search.",
+          "p": "Efficiency also matters <em>more</em> as runs grow. If a small run is twice as slow as it should be, you wait. If a $100M run is twice as slow, you have burned $50M, and even a 5% improvement is worth $5M."
+        },
+        {
+          "callout": "Ask of every design decision: <em>given a fixed compute and data budget, what is the best model I can build?</em> Pretraining today is mostly <strong>compute-constrained</strong>: there is more text than anyone can afford to train on. If you had more GPUs than good data, the same question would give other answers.",
           "kind": "insight"
         }
       ]
     },
     {
       "id": "landscape",
-      "title": "How we got here — and what “open” means",
+      "title": "How we got here, and what “open” means",
       "blocks": [
         {
-          "p": "A compressed history: n-gram models (Shannon's entropy of English) → first neural LM (Bengio 2003) → seq2seq + attention → the Transformer (2017) → ELMo/BERT/T5 (pretrain-then-finetune) → GPT-2/3 (scaling + in-context learning) → Chinchilla (compute-optimal). Open models developed in parallel: first the GPT-3 replications (The Pile and GPT-J, OPT, BLOOM), then Llama, Qwen, DeepSeek and OLMo."
+          "table": {
+            "head": [
+              "Period",
+              "What was added"
+            ],
+            "rows": [
+              [
+                "Before 2010",
+                "Shannon measures the entropy of English (1950); n-gram models inside translation and speech systems"
+              ],
+              [
+                "Neural ingredients",
+                "LSTM (1997), first neural LM (Bengio 2003), seq2seq and Adam (2014), attention (2015), Transformer and mixture of experts (2017), model parallelism (2018–19)"
+              ],
+              [
+                "Early foundation models",
+                "ELMo and BERT (2018): pretrain, then fine-tune. T5 (11B): every task as text in, text out"
+              ],
+              [
+                "Scaling",
+                "GPT-2 (1.5B): fluent text, first zero-shot results. Kaplan's scaling laws (2020). GPT-3 (175B): in-context learning. PaLM (540B): huge but undertrained. Chinchilla (70B): compute-optimal"
+              ],
+              [
+                "Open models",
+                "GPT-3 replications (GPT-J, OPT, BLOOM), then Llama, Mistral, DeepSeek, Qwen, Kimi, GLM, MiniMax and MiMo, now close to the closed models"
+              ]
+            ]
+          }
         },
         {
           "h": "Three levels of openness"
@@ -92,77 +162,208 @@ registerLecture({
           "table": {
             "head": [
               "Level",
-              "Example",
+              "Examples",
               "What you get"
             ],
             "rows": [
               [
                 "Closed",
-                "GPT-4o",
-                "API access only"
+                "GPT, Claude, Gemini",
+                "access through an API"
               ],
               [
                 "Open-weight",
-                "DeepSeek",
-                "weights + architecture + some training detail; <strong>no data</strong>"
+                "Llama, DeepSeek, Qwen, Kimi",
+                "weights and a paper; <strong>no data</strong>, and rarely the data mixture"
               ],
               [
                 "Open-source",
-                "OLMo",
-                "weights + <strong>data</strong> + most details (rarely the failed experiments)"
+                "Olmo, Nemotron, Marin",
+                "weights, paper, code and <strong>data</strong>"
               ]
             ]
           }
         },
         {
-          "callout": "Pair model with contribution when you study this list: GPT-3 = in-context learning; Chinchilla = compute-optimal scaling; T5 = text-to-text; GPT-2 = zero-shot + staged release. These attributions show up constantly downstream.",
-          "kind": "connection"
+          "p": "This course depends on that openness: the published papers are how anyone outside the big labs can piece together how mixture-of-experts models or RL systems are built."
+        },
+        {
+          "h": "What a language model is keeps changing"
+        },
+        {
+          "list": [
+            "<strong>2018, BERT:</strong> something you fine-tune",
+            "<strong>2020, GPT-3:</strong> something you prompt",
+            "<strong>2022, ChatGPT:</strong> something you talk to",
+            "<strong>2026, agents:</strong> something that acts on its own, for example through a long coding task"
+          ]
+        },
+        {
+          "p": "The fundamentals are the same: GPUs and kernels, gradient-based optimization, attention. The specs differ. An agent's trace is far longer than a chat, so models need longer contexts, and inference efficiency matters even more."
         }
       ]
     },
     {
       "id": "efficiency",
-      "title": "The whole course is an efficiency story",
+      "title": "Five units, one question",
       "blocks": [
         {
-          "p": "The five units each exist to spend compute well. The lecture states the design driver explicitly for each:"
+          "p": "Each unit of the course answers the efficiency question for one part of the pipeline, and each has an assignment."
         },
         {
           "table": {
             "head": [
               "Unit",
-              "Efficiency lever"
+              "How it saves resources",
+              "You build"
             ],
             "rows": [
               [
-                "Basics (tokenize, architecture, train)",
-                "get a correct full pipeline; single epoch is enough"
+                "1. Basics",
+                "tokens instead of bytes; architectures that need less memory and fewer FLOPs",
+                "BPE tokenizer, Transformer, AdamW, training loop"
               ],
               [
-                "Systems (kernels, parallelism, inference)",
-                "minimize data movement; maximize hardware utilization"
+                "2. Systems",
+                "move less data; keep the hardware busy",
+                "a Triton kernel, data-parallel training, sharded optimizer state"
               ],
               [
-                "Scaling laws",
-                "tune cheaply on small models, predict the large one"
+                "3. Scaling laws",
+                "tune hyperparameters on small models",
+                "a scaling law, fitted under a FLOPs budget"
               ],
               [
-                "Data",
-                "don't waste compute updating on bad/irrelevant tokens"
+                "4. Data",
+                "no updates on bad or repeated text",
+                "a pipeline from raw web pages to clean text"
               ],
               [
-                "Alignment",
-                "tune toward use-cases so a smaller base suffices"
+                "5. Alignment",
+                "learn from judging answers when writing them is too expensive",
+                "DPO and GRPO"
               ]
             ]
           }
         },
         {
-          "p": "Two key previews from the Systems and Scaling Laws units recur immediately: (1) <strong>Inference</strong> has two regimes — <em>prefill</em> (processes prompt tokens in parallel, compute-bound) and <em>decode</em> (generates one token per step, memory-bandwidth-bound); globally, repeated inference exceeds one-time training compute. <strong>Speculative decoding</strong> speeds up decode without changing output quality by drafting tokens with a smaller model and verifying them in parallel under the full model (a weak draft only loses speed, never exactness). (2) <strong>Chinchilla scaling</strong> gives the compute-optimal rule of thumb \\(D^* \\approx 20 N^*\\) (e.g., 140B tokens for a 7B model, ignoring inference cost)."
+          "h": "Basics: three things to balance"
         },
         {
-          "callout": "Working with raw bytes is elegant but <em>compute</em>-inefficient with today's architectures — which is why tokenization exists. Efficiency, not aesthetics, governs every layer of the stack.",
-          "kind": "key"
+          "p": "Assignment 1 starts from the original Transformer and works through what has changed since: SwiGLU, RoPE, RMSNorm and QK norm, cheaper attention (GQA, MLA, sliding windows), linear-attention relatives (Mamba, Gated DeltaNet), mixture of experts, and the training choices around them (AdamW or Muon, initialization, learning-rate schedule). Every one of these trades off three goals:"
+        },
+        {
+          "list": [
+            "<strong>Expressivity:</strong> can the model represent the complex dependencies in the data?",
+            "<strong>Stability:</strong> do parameter and gradient norms stay in a range where they neither blow up nor vanish?",
+            "<strong>Efficiency:</strong> does it run fast on real hardware, in training and in inference?"
+          ]
+        },
+        {
+          "p": "The leaderboard makes the trade concrete: the lowest perplexity on OpenWebText after <strong>45 minutes on one B200</strong>. At its peak of 2.25 PFLOP/s, that is \\(2{,}700 \\text{ s} \\times 2.25\\times10^{15} \\approx 6\\times10^{18}\\) FLOPs at the very most."
+        },
+        {
+          "callout": "Coding agents can now solve every assignment, and you would learn nothing. The course's rule: use AI for questions and tutoring, with the provided <code>AGENTS.md</code>, which tells the assistant to explain and not to write your Transformer.",
+          "kind": "note",
+          "title": "Using AI"
+        }
+      ]
+    },
+    {
+      "id": "accounting",
+      "title": "Systems and scaling laws in numbers",
+      "blocks": [
+        {
+          "p": "Two estimates from this preview come back in almost every lecture. The first is what training costs, for \\(N\\) parameters and \\(D\\) tokens:"
+        },
+        {
+          "math": "C_{\\text{train}} \\;\\approx\\; 6ND \\;\\text{FLOPs}"
+        },
+        {
+          "p": "A 70B model trained on 1T tokens needs \\(6 \\times 70\\times10^{9} \\times 10^{12} = 4.2\\times10^{23}\\) FLOPs. One B200 at its peak would take 5.9 years; 1,024 of them running at half their peak take 4.2 days. The 6 is 2 for the forward pass and 4 for the backward pass; Lecture 2 derives it and says when it breaks down."
+        },
+        {
+          "h": "Moving data is the bottleneck"
+        },
+        {
+          "p": "Weights and activations live in the GPU's memory (HBM) and have to travel to the compute units and back. A B200 does 2.25 PFLOP/s and reads 8 TB/s, so it can do about <strong>280 FLOPs in the time it takes to load one byte</strong>. Work that does fewer than that per byte is <em>memory-bound</em>: the compute units wait. The remedies follow one principle, <em>minimize data movement</em>:"
+        },
+        {
+          "list": [
+            "<strong>Kernels.</strong> Run separately, two operations read, compute and write twice. <em>Fused</em> into one kernel they read once, compute both and write once: half the traffic.",
+            "<strong>Parallelism.</strong> Between GPUs the links are slower still. Parameters, activations, gradients and optimizer states are split across devices, by data, tensor, layer, sequence or expert.",
+            "<strong>Inference.</strong> <em>Prefill</em> processes the whole prompt at once and is compute-bound. <em>Decode</em> produces one token at a time and is memory-bound. <strong>Speculative decoding</strong> lets a small model draft several tokens and the full model check them in parallel; the output distribution stays exactly the full model's."
+          ]
+        },
+        {
+          "h": "Scaling laws: plan the run you can do only once"
+        },
+        {
+          "p": "A run of \\(10^{25}\\) FLOPs costs millions of dollars, so there is one attempt and no hyperparameter sweep. Stop thinking about a single model, then, and design a <strong>scaling recipe</strong>: a function from a FLOPs budget to a full set of hyperparameters. Run it at small budgets, fit a curve through the losses, and predict the loss at the target before paying for it."
+        },
+        {
+          "p": "The best-known result says how to split the budget between model size and data. Roughly, train on 20 tokens per parameter:"
+        },
+        {
+          "math": "D \\approx 20N \\;\\;\\Rightarrow\\;\\; C \\approx 6N \\cdot 20N = 120N^2 \\;\\;\\Rightarrow\\;\\; N \\approx \\sqrt{C/120}"
+        },
+        {
+          "p": "A 70B model wants about 1.4T tokens. A budget of \\(10^{25}\\) FLOPs gives \\(N \\approx 289\\)B and \\(D \\approx 5.8\\)T. The rule ignores inference: a model that will serve many users is better made smaller and trained on far more tokens."
+        },
+        {
+          "callout": "<strong>Predictability matters at least as much as optimality.</strong> Scaling laws are not laws of nature. The points fall on a line only if learning rate, initialization and batch size are set so that they carry over between scales. The Marin project tests itself in public: it registers the predicted loss before the big run starts.",
+          "kind": "insight"
+        }
+      ]
+    },
+    {
+      "id": "data-alignment",
+      "title": "Data and alignment: say what you want",
+      "blocks": [
+        {
+          "p": "Choosing data means choosing what the model will be able to do, so the data unit starts with evaluation. Evaluations serve two purposes that are easy to mix up:"
+        },
+        {
+          "table": {
+            "head": [
+              "Purpose",
+              "What it needs",
+              "Example"
+            ],
+            "rows": [
+              [
+                "Internal: guide development",
+                "smooth across scales; only relative differences count",
+                "perplexity on private text that was never on the web"
+              ],
+              [
+                "External: measure real use",
+                "a task that resembles the actual use",
+                "GPQA, HLE, SWE-Bench, Terminal-Bench"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Then comes the work. Data does not fall from the sky: it is crawled, licensed or generated, and it arrives as HTML, PDFs and code directories. The pipeline is <strong>transform</strong> (extract the text), <strong>filter</strong> (keep quality, drop harm), <strong>deduplicate</strong>, <strong>mix</strong> the sources, and more and more often <strong>rewrite</strong> with a language model. A bad document may do no direct harm, but the FLOPs spent on it are gone."
+        },
+        {
+          "p": "What the data looks like changes along the way. <strong>Pretraining</strong> data is large and diverse, <strong>mid-training</strong> data is smaller, cleaner and includes long documents, and <strong>post-training</strong> data is conversations and agent traces with tool calls."
+        },
+        {
+          "p": "Pretraining uses full supervision: the next token is known. Alignment goes on with <strong>weak supervision</strong>, which pays off when judging an answer is easier than writing one:"
+        },
+        {
+          "list": [
+            "Generate several responses from the model.",
+            "Score them with a person, a program that verifies them, or an LM judge.",
+            "Update the model to prefer the better ones (PPO, GRPO, or the simpler DPO for preference pairs)."
+          ],
+          "ordered": true
+        },
+        {
+          "callout": "At scale this is a systems problem too. Inference servers generate the responses while training servers update the weights, so either the GPUs wait or the responses come from a slightly old model. Lecture 16 comes back to that trade.",
+          "kind": "connection"
         }
       ]
     },
@@ -171,105 +372,148 @@ registerLecture({
       "title": "Tokenization: strings ↔ integers",
       "blocks": [
         {
-          "p": "A <strong>tokenizer</strong> reversibly maps a string to a sequence of integer tokens via <code>encode</code> / <code>decode</code>. The LM places a distribution over token sequences, so the tokenizer fixes the alphabet the model ever sees. Quality metric: the <strong>compression ratio</strong> = bytes / tokens (higher = each token covers more text = shorter sequences = cheaper)."
+          "p": "A language model puts a probability on sequences of integers, so text has to become integers first. A <strong>tokenizer</strong> does this with <code>encode</code> and goes back with <code>decode</code>, and the round trip must return the original string. Its key number is the <strong>compression ratio</strong>:"
         },
         {
-          "h": "Three naive schemes and why they fail"
+          "math": "\\text{compression ratio} = \\frac{\\text{UTF-8 bytes}}{\\text{tokens}}"
+        },
+        {
+          "p": "Higher is better for the sequence length: typical English text gets about 4, so 1,000 bytes become about 250 tokens. Attention scores grow with the square of the length, so 4× fewer tokens means 16× fewer scores."
+        },
+        {
+          "h": "One string, four tokenizers"
+        },
+        {
+          "p": "The lecture's test string is <code>Hello, 🌍! 你好!</code>, 13 characters and 20 bytes in UTF-8 (🌍 takes 4 bytes, 你 and 好 take 3 each)."
         },
         {
           "table": {
             "head": [
-              "Scheme",
-              "Vocab",
+              "Tokenizer",
+              "Vocabulary",
+              "Tokens",
+              "Ratio",
               "Problem"
             ],
             "rows": [
               [
-                "Character (Unicode code points)",
+                "Characters (code points)",
                 "~150K",
-                "huge vocab; rare glyphs (🌍) waste capacity"
+                "13",
+                "1.54",
+                "large vocabulary, most of it rare characters"
               ],
               [
-                "Byte (UTF-8)",
+                "Bytes (UTF-8)",
                 "256",
-                "compression ratio = 1 → sequences far too long"
+                "20",
+                "1.00",
+                "sequences far too long"
               ],
               [
-                "Word (+ regex split)",
-                "unbounded",
-                "OOV → UNK (ugly, corrupts perplexity); no fixed size"
+                "BPE (OpenAI's <code>o200k_base</code>)",
+                "200,019",
+                "8",
+                "2.50",
+                "a separate step with quirks of its own"
               ]
             ]
           }
         },
         {
-          "callout": "Byte-level looks great (tiny 256 vocab) until you realize ratio = 1 means one token per byte. Attention is <em>quadratic</em> in sequence length, so long byte sequences are brutal. The vocab-vs-sequence-length tension is the whole game.",
+          "p": "The fourth option is to split into <strong>words</strong> with a regex. <code>I'll say supercalifragilisticexpialidocious!</code> becomes 8 chunks for 44 bytes, a ratio of 5.5, and each chunk means something. But the vocabulary has no limit, most words are rare, and a word never seen in training has to become a special <code>UNK</code> token. All unknown words then look alike, which makes perplexity meaningless."
+        },
+        {
+          "callout": "A higher ratio is not free. Every vocabulary entry is a separate symbol: <code>hello</code> and <code>␣hello</code> are two unrelated ids, and the model has to learn each from its own occurrences. A bigger vocabulary shortens the sequence and leaves less training data per entry. Multilingual tokenizers now settle at 100K to 200K.",
           "kind": "pitfall"
+        }
+      ]
+    },
+    {
+      "id": "bpe",
+      "title": "Byte-Pair Encoding",
+      "blocks": [
+        {
+          "p": "BPE was a data-compression algorithm (Gage 1994), came into NLP through machine translation (Sennrich et al. 2016), and into language models through GPT-2. The idea is to <em>train</em> the vocabulary on text: frequent sequences of bytes become one token, rare ones stay in several pieces. Start with bytes as tokens and keep merging the most frequent adjacent pair."
         },
         {
-          "h": "Byte-Pair Encoding (BPE)"
-        },
-        {
-          "p": "BPE (Gage 1994 for compression → Sennrich 2016 for NMT → GPT-2) <em>trains</em> the vocabulary from corpus statistics: start from bytes (Sennrich started from characters; GPT-2 moved to bytes), then repeatedly merge the most frequent adjacent pair into a new token. Common sequences collapse to one token; rare ones stay split."
-        },
-        {
-          "code": "indices = list(map(int, string.encode('utf-8')))   # start: raw bytes\nfor i in range(num_merges):\n    counts = count_adjacent_pairs(indices)\n    pair = max(counts, key=counts.get)        # most frequent adjacent pair\n    new_index = 256 + i\n    merges[pair] = new_index                  # record the merge\n    indices = merge(indices, pair, new_index) # apply it",
+          "code": "indices = list(map(int, string.encode(\"utf-8\")))   # start: raw bytes\nfor i in range(num_merges):\n    counts = count_adjacent_pairs(indices)\n    pair = max(counts, key=counts.get)        # most frequent adjacent pair\n    new_index = 256 + i\n    merges[pair] = new_index                  # record the merge\n    vocab[new_index] = vocab[pair[0]] + vocab[pair[1]]\n    indices = merge(indices, pair, new_index) # apply it",
           "lang": "python"
+        },
+        {
+          "anim": "bpetrain"
+        },
+        {
+          "p": "Early merges save the most, and each later one saves less, because the remaining pairs are rarer:"
         },
         {
           "chart": "bpemerges"
         },
         {
-          "callout": "GPT-2 first splits text into chunks with a regex, then runs BPE inside each chunk, so merges never cross a chunk boundary. The regex attaches a leading space to the word after it, so <code>\" world\"</code> is one token and differs from <code>\"world\"</code>. A run of digits stays one chunk; it breaks into few-digit tokens only because the learned merges cover short digit strings.",
-          "kind": "connection"
-        }
-      ]
-    },
-    {
-      "id": "accounting",
-      "title": "Bridge to Lecture 2: the 6ND rule",
-      "blocks": [
-        {
-          "p": "Lecture 1 ends pointing at resource accounting. The headline you'll use constantly: training a model with \\(N\\) parameters on \\(D\\) tokens costs about"
+          "h": "Encoding new text"
         },
         {
-          "math": "C_{\\text{train}} \\;\\approx\\; 6ND \\;\\text{FLOPs}"
+          "p": "Training leaves two things: the vocabulary (id to bytes) and the ordered list of merges. To encode, turn the text into bytes and replay the merges in order. To decode, look up the bytes of each token and join them."
         },
         {
-          "p": "Counting per weight per token: the forward pass is one multiply-add (\\(2\\) FLOPs); the backward pass is two (\\(4\\) FLOPs) — once for the weight's own gradient, once to relay the gradient to the previous layer. So \\(2 + 4 = 6\\). Inference (forward only) is \\(\\approx 2N\\) per token. Lecture 2 makes this rigorous and adds memory accounting."
+          "anim": "bpeencode"
         },
         {
-          "callout": "This \\(6ND\\) estimate counts only parameter matmuls (treating \\(N\\) as non-embedding parameters, since input embedding lookup is not a matmul). It omits quadratic attention FLOPs (\\(QK^\\top\\), softmax\\(\\cdot V\\)), norms, and recomputation: accurate at modest context lengths, an undercount at long context.",
-          "kind": "note"
+          "callout": "Join the bytes of <em>all</em> tokens before decoding UTF-8. A token can hold part of a character: <code>o200k_base</code> cuts 🌍 into two tokens, and neither is valid text by itself.",
+          "kind": "pitfall"
         },
         {
-          "callout": "<strong>Spring 2026 evolution:</strong> The tokenizer demo switched from GPT-2's <code>gpt2</code> encoding to <code>o200k_base</code> (200,019-token multilingual BPE), the Assignment 1 leaderboard moved from 90 min on H100 to <strong>45 min on B200</strong> (2.25 PFLOP/s bf16 dense, 8 TB/s HBM via Modal), and <code>lecture_01.py</code> added an explicit \\(6ND\\) syllabus preview alongside 2026 agentic models and architectures (QK-norm, Mamba-2/3, Gated DeltaNet, MTP, aux-free MoE).",
-          "kind": "connection",
-          "title": "Spring 2026 update"
+          "h": "From the toy to a real tokenizer"
+        },
+        {
+          "list": [
+            "<strong>Pre-tokenize.</strong> Split the text into chunks with a regex and run BPE inside each chunk. It is much faster, and no merge crosses a chunk boundary. GPT-2's regex attaches a space to the word after it, which is why <code>␣world</code> is one token.",
+            "<strong>Numbers</strong> come out in groups of a few digits. GPT-2 groups them by whatever merges it learned; <code>o200k_base</code> has a rule that cuts digits into chunks of at most three.",
+            "<strong>Special tokens</strong> such as <code>&lt;|endoftext|&gt;</code> must be found first and kept whole.",
+            "<strong>Speed.</strong> The lecture's <code>encode</code> loops over every merge, about 200,000 of them for a vocabulary like OpenAI's. Assignment 1 asks you to touch only the merges that can apply."
+          ]
+        },
+        {
+          "h": "Will tokenizers go away?"
+        },
+        {
+          "p": "Tokenization is a hack outside the network, and models that read bytes directly (ByT5, MEGABYTE, BLT, T-FREE, H-Net) look promising but have not been scaled to the frontier. Whatever replaces BPE has to keep two of its properties. The model should work on <strong>chunks</strong>, because single bytes, like single pixels or DNA letters, carry little signal. And the chunks should be <strong>variable</strong>, so that predictable stretches cost one step and interesting ones get more computation."
         }
       ]
     }
   ],
   "takeaways": [
-    "<strong>accuracy = efficiency × resources</strong>: the Bitter Lesson favors <em>algorithms that scale</em>, and fractional waste becomes unaffordable at frontier scale.",
-    "Mechanics and hardware-conscious mindset transfer from &lt;1B to frontier scale; modeling intuitions transfer only partially (attention/MLP FLOP ratios and emergent capabilities shift with scale).",
-    "Openness tiers: closed (API only) → open-weight (weights + architecture, no data) → open-source (weights + data + training recipe).",
-    "Inference separates compute-bound prefill from memory-bandwidth-bound decode; aggregate serving compute exceeds one-time training, and Chinchilla's compute-optimal rule is \\(D^* \\approx 20 N^*\\).",
-    "Tokenizers trade vocabulary size against sequence length (compression ratio = UTF-8 bytes / tokens); byte-level BPE starts from 256 bytes and greedily merges the most frequent adjacent pair inside regex pre-tokenized chunks.",
-    "First-order compute accounting: training \\(\\approx 6ND\\) FLOPs (\\(2ND\\) forward + \\(4ND\\) backward); KV-cached inference \\(\\approx 2N\\) FLOPs/token."
+    "<strong>accuracy = efficiency × resources</strong>: the bitter lesson favors <em>algorithms that scale</em>, and waste costs more the bigger the run.",
+    "Mechanics and mindset transfer from small models to the frontier; intuitions only partially. In the OPT family, attention falls from about 50% of the FLOPs at 760M to 20% at 175B.",
+    "Open-weight means weights and a paper; open-source adds code and data. The step from chat to agents keeps the fundamentals and raises the demands on context length and inference.",
+    "Training costs about \\(6ND\\) FLOPs: \\(4.2\\times10^{23}\\) for 70B parameters and 1T tokens. A B200 can do about 280 FLOPs per byte it loads, so moving data is often the bottleneck.",
+    "A scaling recipe maps a FLOPs budget to hyperparameters, so the loss of the big run can be predicted from small ones. Rule of thumb: \\(D \\approx 20N\\), before inference costs.",
+    "Tokenizers trade vocabulary size against sequence length (compression ratio = bytes / tokens). BPE starts from 256 bytes, merges the most frequent adjacent pair again and again, and encodes by replaying those merges, so nothing is ever unknown."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 1 trace, Spring 2025 (Percy Liang)",
-      "url": "https://cs336.stanford.edu/spring2025-lectures/?trace=var/traces/lecture_01.json"
+      "label": "CS336 Lecture 1 source, Spring 2026 (Percy Liang)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_01.py"
+    },
+    {
+      "label": "CS336 Lecture 1 video, Spring 2026",
+      "url": "https://www.youtube.com/watch?v=JuoVZkPBiKk"
     },
     {
       "label": "Sennrich et al. 2016 — BPE for NMT",
       "url": "https://arxiv.org/abs/1508.07909"
     },
     {
-      "label": "Kaplan et al. 2020 — Scaling laws (6ND)",
-      "url": "https://arxiv.org/abs/2001.08361"
+      "label": "Hernandez & Brown 2020 — Measuring the algorithmic efficiency of neural networks",
+      "url": "https://arxiv.org/abs/2005.04305"
+    },
+    {
+      "label": "Hoffmann et al. 2022 — Chinchilla",
+      "url": "https://arxiv.org/abs/2203.15556"
+    },
+    {
+      "label": "Wei et al. 2022 — Emergent abilities",
+      "url": "https://arxiv.org/abs/2206.07682"
     },
     {
       "label": "Karpathy — Let's build the GPT tokenizer",
@@ -319,20 +563,20 @@ registerLecture({
     {
       "id": 4,
       "section": "Philosophy",
-      "q": "At 100M parameters you find that optimizing the MLP saves the most time. Why might this fail to hold for a 100B-parameter model?",
+      "q": "In the OPT family, attention takes about 50% of training FLOPs at 760M parameters and 20% at 175B. You make attention twice as cheap. How much of all training FLOPs do you save at each size?",
       "options": [
-        "The MLP is no longer limited by matrix multiplies at scale",
-        "The FLOP split between attention and MLP shifts with scale",
-        "The MLP becomes smaller than the embedding table at scale",
-        "The FLOPs needed per MLP parameter per token grow with scale"
+        "50% and 20%",
+        "25% and 10%",
+        "25% and 40%",
+        "10% and 25%"
       ],
       "answer": 1,
-      "explain": "The lecture uses the changing attention/MLP share of FLOPs as its first example of small models misleading; emergent capabilities are the second. The per-parameter cost of a matmul (2 FLOPs per token) does not change with scale."
+      "explain": "Halving the cost saves half of attention's share: 25% of the total at 760M and 10% at 175B. This is the lecture's first example of a small-scale result that misleads: the same trick is worth much less on the large model."
     },
     {
       "id": 5,
       "section": "Landscape",
-      "q": "DeepSeek-V3 is called open-weight, while OLMo is called open-source. What does the DeepSeek release lack by comparison?",
+      "q": "DeepSeek-V3 is called open-weight, while Olmo 3 is called open-source. What does the DeepSeek release lack by comparison?",
       "options": [
         "A description of the architecture",
         "A checkpoint anyone can download",
@@ -340,50 +584,50 @@ registerLecture({
         "The data it was trained on"
       ],
       "answer": 3,
-      "explain": "Open-weight means weights, architecture and some training details, but no data. An open-source release such as OLMo adds the data and most of the remaining details."
+      "explain": "Open-weight means weights and a paper, but no data. An open-source release such as Olmo 3 adds the training data and the code around it."
     },
     {
       "id": 6,
-      "section": "Landscape",
-      "q": "Which model is paired with the contribution the lecture gives it?",
+      "section": "Systems",
+      "q": "About how many FLOPs does it take to train a 70B-parameter model on 1 trillion tokens?",
       "options": [
-        "PaLM: compute-optimal data for its size",
-        "GPT-3: in-context learning from a prompt",
-        "T5: a staged release over misuse worries",
-        "Chinchilla: a single text-to-text format"
+        "3",
+        "4",
+        "5",
+        "6"
       ],
-      "answer": 1,
-      "explain": "GPT-3 (175B) is the in-context learning result. Compute-optimal scaling belongs to Chinchilla (PaLM was undertrained), the staged release to GPT-2, and text-to-text to T5."
+      "answer": 0,
+      "explain": "The 8 bytes shrink to 6 after the first merge and to 4 after the second: 257, n, space, 257. The third merge finds nothing, because the first “the” is followed by n and the second by the end of the text."
     },
     {
       "id": 7,
-      "section": "Course shape",
-      "q": "A GPU serving a language model is busy all the time but reaches only a small fraction of its peak FLOP/s. Which inference phase and limit does this suggest?",
+      "section": "Systems",
+      "q": "Two elementwise operations run one after the other on an 8 GB tensor, each as its own kernel. How much HBM traffic does fusing them into one kernel save?",
       "options": [
-        "Prefill, limited by memory bandwidth",
-        "Prefill, limited by compute throughput",
-        "Decode, limited by memory bandwidth",
-        "Decode, limited by compute throughput"
+        "8 GB",
+        "12 GB",
+        "16 GB",
+        "32 GB"
       ],
       "answer": 2,
-      "explain": "Decode handles one token per step, so each step does little arithmetic for the weights and cache it must read. Prefill processes all prompt tokens at once and is compute-bound, so it would run much closer to peak."
+      "explain": "Run separately, they read 8, write 8, read 8 and write 8: 32 GB. The fused kernel reads 8 and writes 8, because the intermediate result never goes back to HBM. The saving is 16 GB, half the traffic."
     },
     {
       "id": 8,
-      "section": "Course shape",
-      "q": "Training a model is a one-time cost. By the lecture's account, how does it compare with all the inference later run on that model?",
+      "section": "Systems",
+      "q": "Two elementwise operations run one after the other on an 8 GB tensor, each as its own kernel. How much HBM traffic does fusing them into one kernel save?",
       "options": [
-        "Inference is larger, because it is paid again on every use",
-        "Training is larger, because it adds the backward pass",
-        "Training is larger, because it reads trillions of tokens",
-        "The two are close, because both make one forward pass"
+        "8 GB",
+        "12 GB",
+        "16 GB",
+        "32 GB"
       ],
-      "answer": 0,
-      "explain": "A single training token costs about 3× an inference token (6N vs 2N FLOPs), but usage repeats without limit, so total inference compute ends up larger."
+      "answer": 2,
+      "explain": "Run separately, they read 8, write 8, read 8 and write 8: 32 GB. The fused kernel reads 8 and writes 8, because the intermediate result never goes back to HBM. The saving is 16 GB, half the traffic."
     },
     {
       "id": 9,
-      "section": "Course shape",
+      "section": "Systems",
       "q": "In speculative decoding, the draft model turns out to be poor at imitating the full model. What suffers?",
       "options": [
         "Output quality, since wrong drafts slip into the text",
@@ -396,19 +640,84 @@ registerLecture({
     },
     {
       "id": 10,
-      "section": "Course shape",
-      "q": "By the Chinchilla rule of thumb quoted in the lecture, about how many tokens is compute-optimal for a 7B-parameter model?",
+      "section": "Scaling laws",
+      "q": "You follow the rule \\(D \\approx 20N\\) with a training cost of \\(6ND\\). Your FLOPs budget grows 100×. By what factor should the parameter count grow?",
       "options": [
-        "350 million",
-        "14 billion",
-        "140 billion",
-        "1.4 trillion"
+        "5×",
+        "10×",
+        "20×",
+        "100×"
       ],
-      "answer": 2,
-      "explain": "D* ≈ 20 N* = 20 × 7B = 140B tokens. 350 million comes from dividing by 20; 1.4 trillion is the answer for a 70B model."
+      "answer": 1,
+      "explain": "With D = 20N the cost is 120N², so N grows with the square root of the budget: √100 = 10×. The token count grows 10× as well. Growing N by 100× would leave no budget for more tokens."
     },
     {
       "id": 11,
+      "section": "Scaling laws",
+      "q": "Two scaling recipes are tested at small budgets. Recipe A has slightly lower losses, but they scatter around the fitted curve. Recipe B's losses are slightly higher and lie right on it. Which one suits a single huge run, by the lecture's reasoning?",
+      "options": [
+        "Recipe A, since its advantage will grow with the budget",
+        "Recipe A, since scatter averages out over a longer run",
+        "Recipe B, since its loss at the target can be predicted",
+        "Recipe B, since a clean fit means it is compute-optimal"
+      ],
+      "answer": 2,
+      "explain": "The large run happens once, so predictability matters at least as much as optimality. A clean fit lets you extrapolate; it does not show that the recipe is optimal. A's scatter means its result at the target scale is a guess."
+    },
+    {
+      "id": 12,
+      "section": "Data",
+      "q": "You compare two data mixtures at several small scales and want a metric to steer the choice. Which evaluation fits this internal use best?",
+      "options": [
+        "Perplexity on private held-out text",
+        "Pass rate on hard agentic coding tasks",
+        "Ratings by customers of the finished product",
+        "Perplexity on well-known public web pages"
+      ],
+      "answer": 0,
+      "explain": "Development needs a metric that moves smoothly with scale, and perplexity does. Hard agentic tasks stay near zero for small models. Public web pages may be in one of the mixtures, and customer ratings are an external measure of real use."
+    },
+    {
+      "id": 13,
+      "section": "Alignment",
+      "q": "For which task does weak supervision (generate, score, update) have the clearest advantage over collecting written answers?",
+      "options": [
+        "Answers are cheap to write but hard to check",
+        "Answers are hard to write but cheap to check",
+        "Answers are cheap to write and cheap to check",
+        "Answers are hard to write and hard to check"
+      ],
+      "answer": 1,
+      "explain": "Weak supervision needs only a score, so it pays off when critiquing is easier than generating, as with a program that tests can verify. If good answers are cheap to write, plain supervised training is simpler, and if checking is hard there is no reliable score."
+    },
+    {
+      "id": 14,
+      "section": "Scaling laws",
+      "q": "Two scaling recipes are tested at small budgets. Recipe A has slightly lower losses, but they scatter around the fitted curve. Recipe B's losses are slightly higher and lie right on it. Which one suits a single huge run, by the lecture's reasoning?",
+      "options": [
+        "Recipe A, since its advantage will grow with the budget",
+        "Recipe A, since scatter averages out over a longer run",
+        "Recipe B, since its loss at the target can be predicted",
+        "Recipe B, since a clean fit means it is compute-optimal"
+      ],
+      "answer": 2,
+      "explain": "encode and decode must round-trip, and lowercasing throws information away. The other three all happen in real BPE tokenizers, which are fully reversible."
+    },
+    {
+      "id": 15,
+      "section": "Alignment",
+      "q": "For which task does weak supervision (generate, score, update) have the clearest advantage over collecting written answers?",
+      "options": [
+        "Answers are cheap to write but hard to check",
+        "Answers are hard to write but cheap to check",
+        "Answers are cheap to write and cheap to check",
+        "Answers are hard to write and hard to check"
+      ],
+      "answer": 1,
+      "explain": "Weak supervision needs only a score, so it pays off when critiquing is easier than generating, as with a program that tests can verify. If good answers are cheap to write, plain supervised training is simpler, and if checking is hard there is no reliable score."
+    },
+    {
+      "id": 16,
       "section": "Tokenization",
       "q": "Which design choice breaks the contract that a tokenizer must satisfy?",
       "options": [
@@ -418,72 +727,7 @@ registerLecture({
         "Giving a word a new id after a space"
       ],
       "answer": 1,
-      "explain": "encode and decode must round-trip, and lowercasing throws information away. The other three all happen in GPT-2's tokenizer, which is fully reversible."
-    },
-    {
-      "id": 12,
-      "section": "Tokenization",
-      "q": "What is the main weakness of using each Unicode code point as a token?",
-      "options": [
-        "The vocabulary needs about 150K entries, many of them rare",
-        "The vocabulary grows without limit as the corpus grows",
-        "The sequences come out longer than with raw UTF-8 bytes",
-        "The decoder cannot tell where one word ends and another starts"
-      ],
-      "answer": 0,
-      "explain": "Unicode defines roughly 150K characters, and most almost never appear, so the vocabulary is large and poorly used. Unlimited growth is the word-level problem, and sequences are never longer than the byte sequence."
-    },
-    {
-      "id": 13,
-      "section": "Tokenization",
-      "q": "A tokenizer averages 4 bytes per token on some text. If you feed raw UTF-8 bytes instead, by what factor does the number of attention scores per head (entries of QKᵀ) grow?",
-      "options": [
-        "4×",
-        "8×",
-        "16×",
-        "256×"
-      ],
-      "answer": 2,
-      "explain": "One token per byte makes the sequence 4× longer, and QKᵀ has one entry per pair of positions, so it grows by 4² = 16×. 4× is the growth in sequence length alone."
-    },
-    {
-      "id": 14,
-      "section": "Tokenization",
-      "q": "A word-level tokenizer meets a word that never appeared in training. Why does this distort perplexity?",
-      "options": [
-        "It splits into bytes, so a single word is scored many times",
-        "It becomes UNK, so the model is not scored on the real word",
-        "It is skipped, so the sequence is scored with one word fewer",
-        "It gets a fresh id, so the vocabulary grows during evaluation"
-      ],
-      "answer": 1,
-      "explain": "All unseen words share the UNK token, so predicting “some unknown word” counts as a success and perplexity looks better than it should. Falling back to bytes is what byte-level BPE does, and it needs no UNK."
-    },
-    {
-      "id": 15,
-      "section": "Tokenization",
-      "q": "One BPE merge is trained on the string <code>abababca</code>. Writing X for the new token, what is the sequence afterwards?",
-      "options": [
-        "aXXbca",
-        "XXXcX",
-        "XXXca",
-        "Xca"
-      ],
-      "answer": 2,
-      "explain": "The adjacent pair counts are ab: 3, ba: 2, bc: 1, ca: 1, so ab becomes X. Merging ba would give aXXbca; one merge replaces each occurrence of the pair and does not collapse the resulting run of X."
-    },
-    {
-      "id": 16,
-      "section": "Tokenization",
-      "q": "What did Sennrich et al. (2016) contribute to the history of BPE?",
-      "options": [
-        "They used it to handle rare words in machine translation",
-        "They invented it as a general data-compression algorithm",
-        "They changed its starting units from characters to bytes",
-        "They added a regex split so that merges stay inside words"
-      ],
-      "answer": 0,
-      "explain": "Gage described BPE for data compression in 1994, and Sennrich et al. brought it to neural machine translation. The byte-level vocabulary and the regex pre-split came with GPT-2."
+      "explain": "encode and decode must round-trip, and lowercasing throws information away. The other three all happen in real BPE tokenizers, which are fully reversible."
     },
     {
       "id": 17,
@@ -496,46 +740,46 @@ registerLecture({
         "2.5"
       ],
       "answer": 3,
-      "explain": "The ratio is bytes per token: 20 / 8 = 2.5. Using characters gives 13 / 8 ≈ 1.6, the inverse is 0.4, and 20 / 13 ≈ 1.5 is the ratio of a character tokenizer."
+      "explain": "The ratio is bytes per token: 20 / 8 = 2.5, the lecture's result for o200k_base. Using characters gives 13 / 8 ≈ 1.6, the inverse is 0.4, and 20 / 13 ≈ 1.5 is the ratio of a character tokenizer."
     },
     {
       "id": 18,
       "section": "Tokenization",
-      "q": "How does GPT-2's tokenizer encode the string <code>hello hello</code>?",
+      "q": "A tokenizer averages 4 bytes per token on some text. If you feed raw UTF-8 bytes instead, by what factor does the number of attention scores per head (entries of QKᵀ) grow?",
       "options": [
-        "As three tokens: the word, a space, and the word again",
-        "As two different tokens, since only the second has a space",
-        "As two copies of one token, with the space dropped",
-        "As one token, since the merged phrase is frequent"
+        "4×",
+        "8×",
+        "16×",
+        "256×"
       ],
-      "answer": 1,
-      "explain": "GPT-2's regex attaches the space to the word after it, so “hello” and “ hello” are separate vocabulary entries. Dropping the space would make the encoding irreversible, and merges cannot cross the chunk boundary."
+      "answer": 2,
+      "explain": "One token per byte makes the sequence 4× longer, and QKᵀ has one entry per pair of positions, so it grows by 4² = 16×. 4× is the growth in sequence length alone."
     },
     {
       "id": 19,
-      "section": "Resource accounting",
-      "q": "Using the lecture's rule, about how many FLOPs does it take to train a 70B-parameter model on 1 trillion tokens?",
+      "section": "Tokenization",
+      "q": "A tokenizer has three merges, in this order: <code>t</code>+<code>h</code> → 256, 256+<code>e</code> → 257, 257+space → 258. How many tokens does <code>then the</code> become?",
       "options": [
-        "4.2 × 10²³",
-        "2.8 × 10²³",
-        "1.4 × 10²³",
-        "7.0 × 10²²"
+        "3",
+        "4",
+        "5",
+        "6"
       ],
-      "answer": 0,
-      "explain": "6ND = 6 × 70e9 × 1e12 = 4.2e23. 1.4e23 counts only the forward pass (2ND), and 2.8e23 only the backward pass (4ND)."
+      "answer": 1,
+      "explain": "The 8 bytes shrink to 6 after the first merge and to 4 after the second: 257, n, space, 257. The third merge finds nothing, because the first “the” is followed by n and the second by the end of the text."
     },
     {
       "id": 20,
-      "section": "Resource accounting",
-      "q": "Forward costs about 2 FLOPs per weight per token, and backward about 4. What accounts for the difference?",
+      "section": "Tokenization",
+      "q": "One BPE merge is trained on the string <code>abababca</code>. Writing X for the new token, what is the sequence afterwards?",
       "options": [
-        "Backward reruns the forward pass before taking gradients",
-        "Backward stores its gradients in fp32 rather than in bf16",
-        "Backward updates two Adam moments for each of the weights",
-        "Backward does two matmuls, for weight and input gradients"
+        "aXXbca",
+        "XXXcX",
+        "XXXca",
+        "Xca"
       ],
-      "answer": 3,
-      "explain": "Each layer needs ∂L/∂W for the update and ∂L/∂(input) to pass to the layer below, and each costs as much as the forward matmul. The Adam update happens once per step, not once per token."
+      "answer": 2,
+      "explain": "The adjacent pair counts are ab: 3, ba: 2, bc: 1, ca: 1, so ab becomes X. Merging ba would give aXXbca; one merge replaces each occurrence of the pair and does not collapse the resulting run of X."
     }
   ]
 });

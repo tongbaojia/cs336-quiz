@@ -1,77 +1,152 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 6,
-  "estMinutes": 20,
+  "estMinutes": 22,
   "topics": [
     "Triton",
     "kernel fusion",
-    "FlashAttention",
-    "online softmax",
-    "memory-bound"
+    "tiling",
+    "occupancy",
+    "FlashAttention"
   ],
-  "overview": "In a Transformer, nearly every non-matmul op (GeLU, softmax, LayerNorm) is <strong>memory-bound</strong>: in one BERT training profile those ops accounted for ~0.2% of FLOPs but ~39% of wall-clock time (Ivanov et al. 2020). This lecture bridges the programming model and silicon: benchmark with warmup and CUDA synchronization, profile to inspect dispatched kernels, write fused block-level kernels in <strong>Triton</strong> (and CUDA), and synthesize tiling with online softmax into <strong>FlashAttention</strong> so the \\(N \\times N\\) score matrix never touches HBM.",
+  "overview": "A kernel can be correct and still ten times slower than it should be. The programming model (threads, blocks, grids) makes it correct, and the hardware (warps, registers, memory banks, HBM) decides how fast it is. This lecture covers the hardware effects that matter, shows how to <strong>benchmark and profile</strong> a kernel, and then writes four in <strong>Triton</strong>: GeLU, softmax, a row sum, and a matmul with a fused ReLU. Two ideas do most of the work: <strong>fusion</strong> and <strong>tiling</strong>. Together with online softmax they give FlashAttention.",
   "sections": [
     {
       "id": "why-kernels",
-      "title": "Why write kernels at all",
+      "title": "The programming model and the hardware",
       "blocks": [
         {
-          "p": "A GPU is a warehouse of slow-but-huge memory (HBM/DRAM) feeding a tiny-but-fast factory floor (registers + SRAM). A kernel's cost is dominated by how many times data crosses that gap, not by the arithmetic itself. The diagnostic is <strong>arithmetic intensity</strong>:"
+          "p": "PyTorch, Triton and CUDA describe <em>what</em> to compute. That is the programming model, and knowing it is enough to write a correct kernel. How fast the kernel runs depends on the hardware underneath, and small choices that the programming model hides can cost a factor of ten. This lecture goes back and forth between the two: hardware effects, measuring them, and then kernels written in Triton."
         },
         {
-          "p": "\\(\\text{intensity} = \\dfrac{\\#\\text{FLOPs}}{\\#\\text{bytes moved}}\\). High intensity ⇒ the op keeps the ALUs busy per byte fetched (<em>compute-bound</em>, good). Low intensity ⇒ the op starves waiting on bandwidth (<em>memory-bound</em>, bad)."
-        },
-        {
-          "callout": "<strong>The one rule:</strong> matrix multiply at useful sizes is compute-bound (it has \\(O(N)\\) reuse per element and hits the tensor cores); essentially <em>everything else</em> — elementwise activations, softmax, normalization, dropout — is memory-bound. So for non-matmul ops the lever is <strong>data movement</strong>, not FLOP count.",
-          "kind": "key"
-        },
-        {
-          "chart": "bertprofile"
+          "h": "What the hardware offers"
         },
         {
           "table": {
             "head": [
-              "Level",
-              "A100 size",
-              "Role / speed"
+              "",
+              "A100",
+              "H100",
+              "B200"
             ],
             "rows": [
               [
-                "Registers",
-                "per-thread",
-                "fastest, private to a thread"
+                "Streaming multiprocessors (SMs)",
+                "108",
+                "132",
+                "148"
               ],
               [
-                "L1 / shared memory",
-                "192KB per SM (≈164KB shared)",
-                "on-chip SRAM, ~10× faster than DRAM"
+                "Registers per SM",
+                "256 KB, ~116 TB/s",
+                "256 KB, ~401 TB/s",
+                "256 KB, ~447 TB/s"
+              ],
+              [
+                "L1 + shared memory per SM",
+                "192 KB, ~19 TB/s",
+                "256 KB, ~33 TB/s",
+                "256 KB, ~40 TB/s"
               ],
               [
                 "L2 cache",
-                "40MB",
-                "on-chip, shared across the 108 SMs"
+                "40 MB, ~5–8 TB/s",
+                "50 MB, ~12 TB/s",
+                "96–126 MB, ~17 TB/s"
               ],
               [
-                "DRAM (HBM)",
-                "80GB",
-                "huge but slow — the usual bottleneck"
+                "HBM",
+                "80 GB, 2 TB/s",
+                "80 GB, 3.35 TB/s",
+                "192 GB, 8 TB/s"
               ]
             ]
           }
         },
         {
-          "h": "Fusion: read once, compute, write once"
+          "p": "Sizes and bandwidths are the lecture's. Bandwidths are for the whole chip, and those of L1 and L2 are rough estimates (sources differ). Read the B200 column from the bottom up: each step toward the arithmetic units is several times faster and much smaller. All 148 shared memories together hold about 38 MB, against 192 GB of HBM. B200s also add tensor memory (TMEM) between registers and shared memory for tensor cores, and H100/B200 add thread block clusters for distributed shared memory, though standard kernels don't program them directly."
         },
         {
-          "p": "If you compute an activation as a chain of PyTorch ops, each op is its own CUDA kernel that reads its input from HBM and writes its output back — one round-trip per op. <strong>Fusing</strong> the chain into a single kernel keeps every intermediate on-chip and pays just one read and one write. (Horace He's warehouse/factory analogy.)"
+          "h": "What the programmer sees"
         },
         {
-          "code": "def manual_gelu(x):\n    # 0.5 * x * (1 + tanh(sqrt(2/pi) * (x + 0.044715 x^3)))\n    return 0.5 * x * (1 + torch.tanh(0.79788456 * (x + 0.044715 * x * x * x)))\n\n# Each *, +, tanh is a separate CUDA kernel: 9 kernels, 9 HBM round-trips for one activation.",
-          "lang": "python"
+          "list": [
+            "A <strong>thread</strong> runs the code on a small part of the data and keeps its values in registers.",
+            "A <strong>thread block</strong> is a group of threads that can use the same shared memory. Shared memory belongs to one SM, so a block is always scheduled on one SM.",
+            "A <strong>grid</strong> is all the blocks of one launch. Blocks exchange data only through HBM."
+          ]
         },
         {
-          "callout": "Fusion changes <em>zero</em> FLOPs yet wins big: the built-in <code>F.gelu(x, approximate=\"tanh\")</code> runs one kernel, while <code>manual_gelu</code> dispatches a separate elementwise kernel for every operator. On a 16384×16384 input the Spring 2025 trace records about 1.1 ms against 8.1 ms. Same math, a fraction of the memory traffic. (Plain <code>F.gelu(x)</code> computes the exact erf form instead.)",
-          "kind": "insight"
+          "p": "For an elementwise function such as GeLU, threads would be enough: each one computes \\(f(x_i)\\) and is done. Softmax and matmul need threads to combine their values. Doing that through HBM would be far too slow, so they do it in shared memory, and that is why blocks exist."
+        },
+        {
+          "h": "Why bytes matter more than FLOPs"
+        },
+        {
+          "p": "<strong>Arithmetic intensity</strong> is FLOPs per byte moved to or from HBM. A B200 can do about 75 TFLOP/s in fp32 and move 8 TB/s, so a kernel needs about 9.4 FLOPs per byte to keep the arithmetic units busy. GeLU does about 9 operations per element (counting tanh as one) and moves 8 bytes, 4 in and 4 out. That is 1.1 FLOPs per byte: even a perfect GeLU kernel uses about 12% of the chip's arithmetic. It is <strong>memory-bound</strong>."
+        },
+        {
+          "p": "Large matmuls are the exception. They do \\(O(N^3)\\) work on \\(O(N^2)\\) data, so one loaded value can be used many times. Nearly everything else in a Transformer is memory-bound, and it adds up:"
+        },
+        {
+          "chart": "bertprofile"
+        },
+        {
+          "callout": "For memory-bound work, the way to go faster is to move fewer bytes. Both main techniques in this lecture do that: <strong>fusion</strong> keeps intermediate results on the chip, and <strong>tiling</strong> reuses what has been loaded.",
+          "kind": "key"
+        }
+      ]
+    },
+    {
+      "id": "hardware-effects",
+      "title": "Four hardware effects behind slow kernels",
+      "blocks": [
+        {
+          "p": "None of the following changes a kernel's result. All of it changes the runtime."
+        },
+        {
+          "h": "Warps and occupancy"
+        },
+        {
+          "p": "Threads run in groups of 32 called <strong>warps</strong>, in lockstep: one instruction for all 32. If a branch sends 9 threads one way and 23 the other, the warp runs both paths one after the other, with the idle lanes switched off. This is <strong>control divergence</strong>. In exchange, an SM can keep up to 64 warps resident and switch between them at no cost, so while one warp waits for HBM, another one works."
+        },
+        {
+          "p": "<strong>Occupancy</strong> is the share of those 64 slots that are filled. Registers are often what limits it, because every resident thread holds its registers the whole time. The lecture's example, with blocks of 128 threads that use 160 registers each:"
+        },
+        {
+          "math": "128 \\times 160 = 20{,}480 \\text{ registers per block}, \\qquad \\left\\lfloor \\frac{65{,}536}{20{,}480} \\right\\rfloor = 3 \\text{ blocks} = 12 \\text{ warps}, \\qquad \\frac{12}{64} = 18.75\\%"
+        },
+        {
+          "p": "An SM's 65,536 registers of 4 bytes are the 256 KB in the table. Filling all 64 slots (2,048 threads) leaves 32 registers per thread, while the hardware allows up to 255."
+        },
+        {
+          "callout": "Low occupancy is a symptom to check, and it isn't always a problem. With <strong>thread coarsening</strong>, each thread handles several elements. It needs more registers, so fewer warps fit, but each warp does more work per instruction. Occupancy is worth raising only when the SM really runs out of ready warps.",
+          "kind": "pitfall"
+        },
+        {
+          "h": "Bank conflicts in shared memory"
+        },
+        {
+          "p": "Shared memory is divided into 32 <strong>banks</strong>, each 4 bytes wide. In one cycle a bank serves one address (several threads may read the same address). If a warp's 32 threads want 32 different banks, one cycle is enough. If they all want different addresses in the same bank, it takes 32. Matmul can't avoid the bad case by choosing one layout, because it reads one matrix by rows and the other by columns. The fix is <strong>swizzling</strong>: store the values in a permuted order, such as row XOR column."
+        },
+        {
+          "anim": "bankconflict"
+        },
+        {
+          "h": "Coalescing in HBM"
+        },
+        {
+          "p": "HBM is read in cache lines of 128 bytes, and the requests of a warp are combined when they fall into the same line. If 32 threads read 32 neighboring fp32 values, that is \\(32 \\times 4 = 128\\) bytes and one transaction. If the values are 128 bytes apart, as in a column of a wide row-major matrix, the warp needs 32 lines: 4,096 bytes moved for 128 bytes used."
+        },
+        {
+          "callout": "The two effects look alike but want opposite things. Bank conflicts happen in on-chip shared memory, and the fix is to <em>spread</em> a warp's accesses. Coalescing concerns HBM, and the fix is to keep them <em>together</em>.",
+          "kind": "note"
+        },
+        {
+          "h": "Waves of blocks"
+        },
+        {
+          "p": "Blocks are assigned to SMs in waves. If each of a B200's 148 SMs takes one block at a time and you launch 160 equal blocks, the first wave has 148 and the second has 12, while 136 SMs do nothing. The work of 1.08 waves takes the time of 2. The best block count is a multiple of the number of SMs. (The lecture's slide says it should \"divide\" that number, but it is the other way round.) With many small blocks, one uneven last wave hardly matters: 1,024 blocks are 6.9 waves of work done in 7."
         }
       ]
     },
@@ -80,91 +155,148 @@ registerLecture({
       "title": "Benchmark, then profile",
       "blocks": [
         {
-          "p": "Spec sheets are marketing; real performance depends on your library version, hardware, and workload. There is no substitute for measuring. <strong>Benchmarking</strong> answers <em>how long?</em> (and how it scales); <strong>profiling</strong> answers <em>where did the time go?</em>"
+          "p": "Since so much of this is hidden, the recipe is to measure, change something, and measure again. <strong>Benchmarking</strong> gives the end-to-end time, which is good for comparing versions and seeing how time scales. <strong>Profiling</strong> shows which kernels ran and how long each one took."
         },
         {
-          "h": "Benchmarking"
+          "h": "A benchmark that measures the right thing"
         },
         {
-          "code": "def benchmark(description, run, num_warmups=1, num_trials=3):\n    for _ in range(num_warmups):      # pay one-time JIT / caching / autotune costs\n        run()\n    if torch.cuda.is_available():\n        torch.cuda.synchronize()      # CUDA is async -- wait for the GPU\n    times = []\n    for trial in range(num_trials):   # repeat to capture variance\n        start = time.time()\n        run()\n        if torch.cuda.is_available():\n            torch.cuda.synchronize()  # do NOT time just the kernel launch\n        times.append((time.time() - start) * 1000)\n    return mean(times)",
+          "code": "def benchmark(run, num_warmups=1, num_trials=3):\n    for _ in range(num_warmups):\n        run()                                  # compilation and caches: not what we want to time\n    torch.cuda.synchronize()                   # wait until the GPU has finished\n    times = []\n    for _ in range(num_trials):\n        start = torch.cuda.Event(enable_timing=True)\n        end = torch.cuda.Event(enable_timing=True)\n        start.record()                         # put a timestamp into the GPU's queue\n        run()\n        end.record()\n        torch.cuda.synchronize()               # the timestamps exist only once the GPU is done\n        times.append(start.elapsed_time(end))  # milliseconds\n    return sum(times) / len(times)",
           "lang": "python"
         },
         {
-          "callout": "Kernel launches are <strong>asynchronous</strong>: the CPU enqueues work and returns immediately. Omit <code>torch.cuda.synchronize()</code> and you time the launch, not the execution — getting absurdly fast, meaningless numbers. Always warm up first (the first call pays JIT/caching/autotune costs) and synchronize before reading the clock.",
+          "callout": "Kernel launches are <strong>asynchronous</strong>: the CPU puts work into a queue and moves on. Read a CPU clock without <code>torch.cuda.synchronize()</code> and you have timed the queueing. <strong>CUDA Events</strong> are recorded by the GPU itself, in order with the kernels, so they leave out most of the time the CPU spends in Python.",
           "kind": "pitfall"
         },
         {
-          "h": "Profiling"
-        },
-        {
-          "p": "PyTorch's profiler shows which CUDA kernels actually fire. The names are informative: <code>cutlass_80_simt_sgemm_256x128_8x4_nn_align1</code> tells you it dispatched a CUTLASS SGEMM with a 256×128 tile. Different input shapes route to different kernels; <code>manual_gelu</code> shows many tiny elementwise kernels while <code>F.gelu</code> shows one."
-        },
-        {
-          "callout": "Compute-bound vs memory-bound is the lens for reading a profile: a matmul that lands on a well-tiled CUTLASS/tensor-core kernel is near peak FLOPs; a fused-vs-unfused activation differs only in kernel <em>count</em> (HBM traffic). Optimize the bound that actually binds.",
-          "kind": "note"
-        }
-      ]
-    },
-    {
-      "id": "options",
-      "title": "Five ways to write a kernel",
-      "blocks": [
-        {
-          "p": "There is a spectrum from \"write nothing\" to \"write everything,\" trading control for effort. The lecture writes the same GeLU five ways: by hand in PyTorch, with the built-in op, with <code>torch.compile</code>, in CUDA, and in Triton. The right choice depends on whether you need fusion the compiler won't find. The table adds CUTLASS and ThunderKittens, two C++ libraries for tensor-core kernels that the lecture does not write code in."
+          "p": "The lecture multiplies two square fp32 matrices on a B200-class GPU (the kernel names in its trace say Blackwell):"
         },
         {
           "table": {
             "head": [
-              "Approach",
-              "Level",
-              "You control",
-              "Automated for you"
+              "Side",
+              "256",
+              "512",
+              "1024",
+              "2048",
+              "4096",
+              "8192"
             ],
             "rows": [
               [
-                "PyTorch eager",
-                "Python op dispatch",
-                "which ops you call",
-                "everything — but each op is its own kernel"
-              ],
-              [
-                "torch.compile",
-                "Python → Triton",
-                "graph capture",
-                "fusion + codegen"
-              ],
-              [
-                "Triton",
-                "Python, block-level JIT",
-                "grid, BLOCK, tiles, masks",
-                "coalescing, shared mem, intra-SM sched"
-              ],
-              [
-                "CUDA / C++",
-                "C++ ext (load_inline)",
-                "threads, shared mem, sync — all of it",
-                "almost nothing"
-              ],
-              [
-                "CUTLASS",
-                "C++ templates",
-                "GEMM/conv tiling primitives",
-                "tuned tensor-core MMA pipelines"
-              ],
-              [
-                "ThunderKittens",
-                "C++/CUDA tile DSL",
-                "tile ops (multiples of 16×16), warp/block",
-                "tensor-core pipelining"
+                "Time",
+                "0.62 ms",
+                "0.59 ms",
+                "0.59 ms",
+                "0.70 ms",
+                "2.56 ms",
+                "17.6 ms"
               ]
             ]
           }
         },
         {
-          "p": "<strong>CUDA</strong> is C/C++ plus GPU APIs; <code>load_inline</code> compiles a kernel string and binds it to Python. You write code for one thread using <code>(blockIdx, blockDim, threadIdx)</code>. Elementwise ops are easy; anything that reads multiple values (matmul, softmax, RMSNorm) forces you to manage shared memory and synchronization by hand."
+          "p": "From 256 to 1024 the work grows 64-fold and the time doesn't move. Only from 4096 to 8192 does it approach the expected \\(2^3 = 8\\): it grows 6.9-fold. At 8192 the rate is \\(2 \\cdot 8192^3 / 17.6\\,\\text{ms} \\approx 62\\) TFLOP/s. At 256 you are timing a fixed cost."
         },
         {
-          "p": "<strong>Triton</strong> (OpenAI, 2021) raises the abstraction from threads to <em>blocks</em>: you think in tiles, write Python, and can step through the kernel in a Python interpreter for debugging. The lecture notes that Triton can outperform PyTorch's own kernels, but its simple examples do not: in the Spring 2025 trace GeLU took about 1.8 ms in Triton, 1.8 ms in naive CUDA, 1.5 ms with <code>torch.compile</code> and 1.1 ms built in."
+          "h": "What the profiler adds"
+        },
+        {
+          "p": "<code>torch.profiler</code> lists the kernels that ran. For the 2048 matmul it shows one kernel of 0.33 ms, against 0.70 ms in the benchmark, and for a 128 matmul one of 0.0045 ms. So most of a small operation's time is spent around the kernel. The names are informative too:"
+        },
+        {
+          "code": "cutlass3x_sm100_simt_sgemm_f32_f32_f32_f32_f32_64x64x16_1x1x1_3_nnn_align1_…",
+          "lang": "text"
+        },
+        {
+          "list": [
+            "<code>cutlass</code>: NVIDIA's library of matmul building blocks, <code>sm100</code>: the Blackwell architecture (B200).",
+            "<code>simt</code>: ordinary fp32 units. CUTLASS calls kernels for the tensor cores <code>tensorop</code>.",
+            "<code>64x64x16</code>: the tile shape, explained below. The 128 matmul gets a different kernel with 32×32×16 tiles, so the library chooses by shape."
+          ]
+        },
+        {
+          "p": "In Assignment 2 you use NVIDIA's Nsight Systems, which puts the same information on a timeline together with the CPU."
+        }
+      ]
+    },
+    {
+      "id": "options",
+      "title": "GeLU three ways: what fusion buys",
+      "blocks": [
+        {
+          "code": "def naive_gelu(x):\n    return 0.5 * x * (1 + torch.tanh(0.79788456 * (x + 0.044715 * x * x * x)))\n\ndef builtin_gelu(x):\n    return torch.nn.functional.gelu(x, approximate=\"tanh\")\n\ncompiled_gelu = torch.compile(naive_gelu)",
+          "lang": "python"
+        },
+        {
+          "p": "All three compute the same function. In eager mode, every operator in <code>naive_gelu</code> is its own kernel: six multiplications, two additions and one tanh. Each one reads its inputs from HBM and writes its result back, only for the next kernel to load it again. The other two run a single <strong>fused</strong> kernel: read \\(x\\) once, keep everything in registers, write \\(y\\) once."
+        },
+        {
+          "table": {
+            "head": [
+              "16384×16384, fp32",
+              "Kernels",
+              "Time in kernels",
+              "Benchmark"
+            ],
+            "rows": [
+              [
+                "Naive",
+                "9",
+                "3.39 ms",
+                "3.76 ms"
+              ],
+              [
+                "torch.compile",
+                "1",
+                "0.34 ms",
+                "0.94 ms"
+              ],
+              [
+                "Built-in",
+                "1",
+                "0.31 ms",
+                "0.67 ms"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "The benchmark says fusion is 4 to 5.6 times faster, and the profiler says 10 to 11 times. They differ by 0.4 to 0.6 ms in every row, a cost around the kernels that fusion doesn't remove."
+        },
+        {
+          "h": "Count the bytes"
+        },
+        {
+          "p": "One such tensor has 268 million elements, or 1.07 GB. Of the nine kernels, five read one tensor and write one (scalar multiplications, <code>1 +</code>, tanh), and four read two and write one:"
+        },
+        {
+          "math": "5 \\times 2 + 4 \\times 3 = 22 \\text{ tensors} = 23.6 \\text{ GB} \\quad\\longrightarrow\\quad 2 \\text{ tensors} = 2.15 \\text{ GB}"
+        },
+        {
+          "p": "That is 11 times less traffic, and the kernels are 11 times faster. The number of FLOPs didn't change. At 8 TB/s, moving 2.15 GB takes 0.27 ms, so the built-in kernel at 0.31 ms is already close to the limit."
+        },
+        {
+          "chart": "kerneltimes"
+        },
+        {
+          "h": "Who writes the fused kernel?"
+        },
+        {
+          "list": [
+            "<strong>Someone at PyTorch</strong>, if a built-in op exists. Use it.",
+            "<strong>A compiler.</strong> <code>torch.compile</code> captures the graph and generates Triton: the kernel in the trace is called <code>triton_poi_fused_add_mul_tanh_0</code>. XLA plays the same role for JAX. Compilers are good at chains of elementwise ops.",
+            "<strong>You</strong>, when the speedup needs a new way to organize the computation, as FlashAttention does. No compiler will find that for you."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "triton-model",
+      "title": "Writing Triton: GeLU and softmax",
+      "blocks": [
+        {
+          "p": "In <strong>CUDA</strong> you write what one thread does. You control everything, and you manage shared memory and synchronization yourself. In <strong>Triton</strong>, a Python-based language from OpenAI, you write what one <em>block</em> does: load a tile, compute on it, store the result."
         },
         {
           "table": {
@@ -175,258 +307,299 @@ registerLecture({
             ],
             "rows": [
               [
-                "Memory coalescing (DRAM transfer)",
-                "manual",
-                "automatic"
+                "Splitting a block's work over threads",
+                "you",
+                "compiler"
               ],
               [
-                "Shared-memory management",
-                "manual",
-                "automatic"
+                "Coalescing HBM accesses",
+                "you",
+                "compiler"
               ],
               [
-                "Scheduling within SMs",
-                "manual",
-                "automatic"
+                "Placing data in shared memory",
+                "you",
+                "compiler"
               ],
               [
-                "Scheduling across SMs (the grid)",
-                "manual",
-                "manual"
+                "Choosing the grid and the tile sizes",
+                "you",
+                "you"
               ]
             ]
           }
         },
         {
-          "callout": "These collapse into each other: <code>torch.compile</code> codegens <em>Triton</em>; PyTorch's matmuls often run CUTLASS kernels, as the profiler names show; tile-DSLs like ThunderKittens target the tensor cores directly. Triton sits in the sweet spot — Python ergonomics, block-level control, but you still choose the grid (how blocks map across SMs).",
-          "kind": "connection"
-        }
-      ]
-    },
-    {
-      "id": "triton-model",
-      "title": "The Triton programming model",
-      "blocks": [
-        {
-          "p": "A Triton kernel is launched over a <strong>grid</strong> of programs; each program (≈ a thread block) gets its <code>program_id</code>, computes a vector of <code>offsets</code> into the tensor, builds a <code>mask</code> for the ragged tail, then <code>tl.load</code> → compute → <code>tl.store</code>. You never touch individual threads."
+          "h": "GeLU"
         },
         {
-          "code": "def triton_gelu(x):\n    y = torch.empty_like(x)\n    n = x.numel()\n    block_size = 1024                                  # elements per program\n    num_blocks = triton.cdiv(n, block_size)            # the GRID\n    triton_gelu_kernel[(num_blocks,)](x, y, n, BLOCK_SIZE=block_size)\n    return y\n\n@triton.jit\ndef triton_gelu_kernel(x_ptr, y_ptr, num_elements, BLOCK_SIZE: tl.constexpr):\n    pid = tl.program_id(axis=0)                        # which block am I?\n    offsets = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)\n    mask = offsets < num_elements                      # guard ragged last block\n    x = tl.load(x_ptr + offsets, mask=mask)            # HBM -> registers (once)\n    a = 0.79788456 * (x + 0.044715 * x * x * x)\n    exp = tl.exp(2 * a)\n    tanh = (exp - 1) / (exp + 1)                       # tl.tanh didn't exist\n    y = 0.5 * x * (1 + tanh)\n    tl.store(y_ptr + offsets, y, mask=mask)            # registers -> HBM (once)",
+          "code": "BLOCK_SIZE = 1024\nnum_blocks = triton.cdiv(num_elements, BLOCK_SIZE)        # division, rounded up\ntriton_gelu_kernel[(num_blocks,)](x, y, num_elements, BLOCK_SIZE=BLOCK_SIZE)\n\n@triton.jit\ndef triton_gelu_kernel(x_ptr, y_ptr, num_elements, BLOCK_SIZE: tl.constexpr):\n    pid = tl.program_id(axis=0)                           # which block am I?\n    offsets = pid * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE) # my 1,024 indices, as a vector\n    mask = offsets < num_elements                         # don't run past the end\n\n    x = tl.load(x_ptr + offsets, mask=mask)               # the only read from HBM\n    a = 0.79788456 * (x + 0.044715 * x * x * x)\n    exp = tl.exp(2 * a)\n    tanh = (exp - 1) / (exp + 1)                          # Triton has no tl.tanh\n    y = 0.5 * x * (1 + tanh)\n    tl.store(y_ptr + offsets, y, mask=mask)               # the only write",
           "lang": "python"
+        },
+        {
+          "p": "Nearly every Triton kernel has this shape. <code>program_id</code> says which part of the problem belongs to the block, <code>offsets</code> are its indices, and <code>mask</code> switches off positions past the end. A tensor of 8,192 elements, as in the lecture, needs exactly 8 blocks. With 8,200 elements there would be a ninth block with 1,016 of its 1,024 positions masked."
+        },
+        {
+          "h": "What the compiler makes of it"
+        },
+        {
+          "p": "Triton compiles to <strong>PTX</strong>, NVIDIA's assembly-like language. The PTX of this kernel is worth a look:"
         },
         {
           "list": [
-            "<strong>grid</strong> <code>(num_blocks,)</code>: how many programs to launch — you size it via <code>triton.cdiv</code>.",
-            "<strong>program_id</strong>: this block's index in the grid; the basis for its slice.",
-            "<strong>offsets</strong> = <code>pid*BLOCK + tl.arange(0, BLOCK)</code>: the vector of elements this block owns.",
-            "<strong>mask</strong>: disables out-of-bounds lanes when size isn't a multiple of <code>BLOCK_SIZE</code>.",
-            "<strong>tl.load / tl.store</strong>: the <em>only</em> HBM traffic — everything between them lives on-chip."
-          ],
-          "ordered": true
+            "<code>.reqntid 128</code>: a block has 128 threads. <code>BLOCK_SIZE</code> counts elements, and the compiler decides on the threads.",
+            "Two instructions <code>ld.global.v4.b32</code>: each thread loads two vectors of four floats, \\(128 \\times 8 = 1{,}024\\). This is thread coarsening.",
+            "<code>%ctaid.x</code> and <code>%tid.x</code> are the block and thread index. The loads and stores carry a predicate, which is the mask.",
+            "Shared memory doesn't appear at all. Elements are independent, so registers are enough."
+          ]
         },
         {
-          "h": "From elementwise to reductions: fused softmax"
+          "h": "Softmax: combining values within a block"
         },
         {
-          "p": "Softmax normalizes each row, so it must read the whole row to get the max and the sum. The naive PyTorch version pays for that in memory traffic — count the reads/writes:"
+          "p": "Softmax normalizes each row, so the values in a row depend on each other. In eager PyTorch it takes five kernels. For \\(M\\) rows and \\(N\\) columns:"
         },
         {
-          "code": "def manual_softmax(x):                 # x: (M rows, N cols)\n    M, N = x.shape\n    x_max = x.max(dim=1)[0]            # MN reads,  M writes\n    x = x - x_max[:, None]            # MN+M reads, MN writes\n    numerator = torch.exp(x)          # MN reads,  MN writes\n    denom = numerator.sum(dim=1)      # MN reads,  M writes\n    y = numerator / denom[:, None]    # MN+M reads, MN writes\n    return y\n    # total: 5MN+2M reads, 3MN+2M writes -- ideal is MN/MN (~4x too much traffic)",
+          "table": {
+            "head": [
+              "Kernel",
+              "Reads",
+              "Writes"
+            ],
+            "rows": [
+              [
+                "row max",
+                "\\(MN\\)",
+                "\\(M\\)"
+              ],
+              [
+                "subtract the max",
+                "\\(MN + M\\)",
+                "\\(MN\\)"
+              ],
+              [
+                "exp",
+                "\\(MN\\)",
+                "\\(MN\\)"
+              ],
+              [
+                "row sum",
+                "\\(MN\\)",
+                "\\(M\\)"
+              ],
+              [
+                "divide",
+                "\\(MN + M\\)",
+                "\\(MN\\)"
+              ],
+              [
+                "<strong>Total</strong>",
+                "\\(5MN + 2M\\)",
+                "\\(3MN + 2M\\)"
+              ],
+              [
+                "<strong>One fused kernel</strong>",
+                "\\(MN\\)",
+                "\\(MN\\)"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "The fused version gives each row its own block, with <code>BLOCK_SIZE</code> rounded up to a power of two so that the whole row fits. (The lecture's code counts \\(5MN + M\\) reads; it leaves out the denominators read in the last step.)"
+        },
+        {
+          "code": "row = tl.program_id(0)                                   # one block per row: grid (M,)\ncols = tl.arange(0, BLOCK_SIZE)\nx_ptrs = x_ptr + row * x_row_stride + cols\nx = tl.load(x_ptrs, mask=cols < num_cols, other=float(\"-inf\"))\n\nx = x - tl.max(x, axis=0)                                # reductions across the block:\nnumerator = tl.exp(x)                                    # Triton arranges the communication\ny = numerator / tl.sum(numerator, axis=0)\n\ntl.store(y_ptr + row * y_row_stride + cols, y, mask=cols < num_cols)",
           "lang": "python"
         },
         {
-          "p": "The fix: launch <strong>one program per row</strong> with <code>BLOCK_SIZE = next_power_of_2(N)</code> so the entire row fits in SRAM. Max, exponentiate, sum, and normalize all happen on-chip — one HBM read in, one write out."
-        },
-        {
-          "code": "@triton.jit\ndef triton_softmax_kernel(x_ptr, y_ptr, x_row_stride, y_row_stride,\n                          num_cols, BLOCK_SIZE: tl.constexpr):\n    row = tl.program_id(0)                              # one program == one row\n    col = tl.arange(0, BLOCK_SIZE)                      # BLOCK_SIZE >= N\n    x_ptrs = x_ptr + row * x_row_stride + col\n    x_row = tl.load(x_ptrs, mask=col < num_cols, other=float(\"-inf\"))\n    x_row = x_row - tl.max(x_row, axis=0)              # safe softmax (subtract max)\n    num = tl.exp(x_row)\n    y_row = num / tl.sum(num, axis=0)                  # whole row stays in SRAM\n    y_ptrs = y_ptr + row * y_row_stride + col\n    tl.store(y_ptrs, y_row, mask=col < num_cols)",
-          "lang": "python"
-        },
-        {
-          "callout": "Keeping the row on-chip collapses the naive 5MN+2M reads / 3MN+2M writes to the ideal MN/MN — roughly a <strong>4× cut in memory traffic</strong>. (The lecture's tally says 5MN+M; it leaves out the M reads of the denominator.) Measured gains are smaller: in the Spring 2025 trace this kernel is about 1.9× faster than the manual version, not 4×.",
+          "callout": "Look at <code>other=float(\"-inf\")</code>. Padded positions take part in the max and the sum, so they need a value that changes neither, and \\(e^{-\\infty} = 0\\) does it. With zeros, a row of negative logits would get a wrong denominator. Traffic falls from about \\(8MN\\) to \\(2MN\\), or 4×.",
           "kind": "insight"
-        },
-        {
-          "chart": "kerneltimes"
         }
       ]
     },
     {
       "id": "tiling",
-      "title": "Tiling and shared memory",
+      "title": "Tiling: from a row sum to a matmul",
       "blocks": [
         {
-          "p": "Softmax worked because a row fits in SRAM. Matmul and attention don't — the operands are too big — so you need <strong>tiling</strong>: chop the problem into blocks small enough to stage in shared memory, reuse them, and accumulate partial results."
+          "p": "One block per row works as long as the row fits. If a row has 4,096 columns and the block size is 1,024, the kernel has to walk over the row in <strong>tiles</strong>. A row sum is the simplest case:"
         },
         {
-          "p": "Shared memory is ~10× faster than DRAM but tiny (≈164KB per block) and shared by all threads in a block. The payoff is <strong>data reuse</strong>: in \\(C = A B\\), output elements \\(C_{i,j}\\) and \\(C_{i,j+1}\\) both need the same row of \\(A\\), so loading it once into SRAM amortizes the cost across the whole tile."
+          "code": "acc = tl.zeros([BLOCK_SIZE], dtype=tl.float32)           # one accumulator per position in the tile\nfor start in range(0, N, BLOCK_SIZE):\n    cols = start + tl.arange(0, BLOCK_SIZE)\n    x = tl.load(x_ptr + row * N + cols, mask=cols < N, other=0.0)\n    acc += x                                             # no communication between threads\ntl.store(out_ptr + row, tl.sum(acc, axis=0))             # combine once, at the end",
+          "lang": "python"
         },
         {
-          "h": "Tiled matmul"
+          "p": "Take the row [3, 1, 4, 1, 5, 9, 2, 6, 5, 3] and tiles of 4. The accumulator goes from [3, 1, 4, 1] to [8, 10, 6, 7] to [13, 13, 6, 7], where the last tile has only two real values and two zeros. The final sum is 39. Here the padding is 0, which is neutral for a sum, just as \\(-\\infty\\) was for softmax."
+        },
+        {
+          "h": "Matmul: tiles that are used more than once"
+        },
+        {
+          "p": "For \\(C = AB\\) with \\(A\\) of size \\(M \\times K\\) and \\(B\\) of size \\(K \\times N\\), compare three ways to read the inputs:"
         },
         {
           "list": [
-            "Partition \\(A\\), \\(B\\), \\(C\\) into blocks.",
-            "For each pair of blocks: load the \\(A\\)-block and \\(B\\)-block from HBM into shared memory.",
-            "Do the mini matrix-multiply on-chip and accumulate into the running partial sum.",
-            "Write the finished \\(C\\)-block out once."
-          ],
-          "ordered": true
+            "<strong>No reuse.</strong> Read two values for each multiply-add: \\(2MKN\\) reads (the lecture writes \\(MKN\\), which leaves out the constant). Intensity is \\(O(1)\\), as bad as GeLU.",
+            "<strong>Everything on the chip.</strong> Read each input once: \\(MK + KN\\) reads, the best possible. But \\(A\\) and \\(B\\) are usually too large for shared memory.",
+            "<strong>Tiles.</strong> Each block computes one tile of \\(C\\). It walks along the matching rows of \\(A\\) and columns of \\(B\\) one tile pair at a time and adds the products to an accumulator that stays on the chip. Intensity is \\(O(\\text{tile size})\\)."
+          ]
         },
         {
-          "p": "With no reuse, a matmul costs \\(2MKN\\) reads, one per operand per multiply-add (the lecture writes \\(MKN\\)). Tiles of side \\(T\\) cut that by about \\(T\\times\\). The floor is \\(MK + KN\\), each input read once, and it is reached only when the operands fit on-chip. Going further, the <em>order</em> in which you walk the output blocks affects L2 reuse — a grouped (L2-aware) ordering can load 54 blocks where a row-major sweep loads 90."
+          "anim": "tilematmul"
         },
         {
-          "callout": "<strong>Tiling = stage-in-SRAM-and-reuse.</strong> It is one of the two ingredients (the other is the online softmax in the next section) that combine to give FlashAttention. Hold this idea: never re-read from HBM what you can keep on-chip.",
-          "kind": "key"
-        }
-      ]
-    },
-    {
-      "id": "online-softmax",
-      "title": "Online (streaming) softmax",
-      "blocks": [
-        {
-          "p": "A numerically safe softmax takes three passes over the row: find the max, sum the shifted exponentials, normalize. For attention that row is a length-\\(N\\) score vector you'd rather never store. Can we get the max and the sum in a <strong>single streaming pass</strong>, updating as each new value arrives?"
+          "p": "An elementwise activation after the matmul comes almost for free, because the finished tile is still on the chip. The lecture fuses a ReLU:"
         },
         {
-          "p": "Yes — the <em>online</em> softmax (Milakov &amp; Gimelshein 2018) keeps two running scalars per row: the max \\(m\\) and the denominator \\(d = \\sum e^{x - m}\\). As each new \\(x_i\\) arrives:"
+          "code": "# grid = (cdiv(M, BLOCK_M), cdiv(N, BLOCK_N));  BLOCK_M, BLOCK_N, BLOCK_K = 64, 64, 32\nrows = tl.program_id(0) * BLOCK_M + tl.arange(0, BLOCK_M)\ncols = tl.program_id(1) * BLOCK_N + tl.arange(0, BLOCK_N)\nks = tl.arange(0, BLOCK_K)\na_ptrs = a_ptr + rows[:, None] * stride_am + ks[None, :] * stride_ak   # BLOCK_M × BLOCK_K\nb_ptrs = b_ptr + ks[:, None] * stride_bk + cols[None, :] * stride_bn   # BLOCK_K × BLOCK_N\n\nacc = tl.zeros([BLOCK_M, BLOCK_N], dtype=tl.float32)\nfor k in range(0, K, BLOCK_K):\n    a = tl.load(a_ptrs, mask=(rows[:, None] < M) & (ks[None, :] + k < K), other=0.0)\n    b = tl.load(b_ptrs, mask=(ks[:, None] + k < K) & (cols[None, :] < N), other=0.0)\n    acc += tl.dot(a, b)\n    a_ptrs += BLOCK_K * stride_ak                                      # next tile of A\n    b_ptrs += BLOCK_K * stride_bk                                      # next tile of B\n\nacc = tl.maximum(acc, 0.0)                                             # the fused ReLU\nc_ptrs = c_ptr + rows[:, None] * stride_cm + cols[None, :] * stride_cn\ntl.store(c_ptrs, acc, mask=(rows[:, None] < M) & (cols[None, :] < N))",
+          "lang": "python"
         },
         {
-          "math": "m_i = \\max\\!\\left(m_{i-1},\\ x_i\\right), \\qquad d_i = d_{i-1}\\, e^{\\,m_{i-1} - m_i} \\,+\\, e^{\\,x_i - m_i}"
+          "p": "The pointer arithmetic uses <strong>strides</strong>, because memory is one long line. A 2×4 row-major matrix has strides (4, 1): one row down is 4 positions, one column right is 1. Element (1, 2) is at \\(1 \\cdot 4 + 2 \\cdot 1 = 6\\)."
         },
         {
-          "callout": "<strong>The online softmax is the key trick.</strong> The max and the sum, which normally need the whole row twice, fold into a single left-to-right pass — so you can tile the row, process one block at a time, and still get the exact normalizer. This is precisely what makes streaming attention possible.",
-          "kind": "insight"
-        },
-        {
-          "p": "After the last element the softmax is exact: \\(y_i = e^{\\,x_i - m_N} / d_N\\). Writing out every \\(y_i\\) still takes a second pass over the row, so a full softmax goes from three passes to two. Attention avoids even that one: it needs only the sum \\(\\sum_i y_i v_i\\), and a running weighted sum can be rescaled along with \\(d\\) and divided by \\(d_N\\) at the end."
-        },
-        {
-          "callout": "The rescaling factor \\(e^{\\,m_{i-1}-m_i}\\) is not optional. Every earlier term was exponentiated against the <em>old</em> max; when a new value raises the max to \\(m_i\\) you must multiply the running denominator (and, in attention, the running output) by \\(e^{\\,m_{i-1}-m_i}\\) to rebase them. Skip it and the normalization is wrong; drop the max-subtraction entirely and logits above about 11.1 overflow \\(e^{x}\\) in fp16 (max 65,504), giving inf and then NaN. Softmax is shift-invariant, so subtracting the max is exact — and mandatory for stability.",
-          "kind": "pitfall"
-        }
-      ]
-    },
-    {
-      "id": "flashattention",
-      "title": "FlashAttention: attention without the N×N",
-      "blocks": [
-        {
-          "p": "Standard attention computes \\(S = QK^\\top\\) (an \\(N \\times N\\) matrix), softmaxes it, then multiplies by \\(V\\). Materializing \\(S\\) and the probabilities in HBM costs \\(O(N^2)\\) memory and \\(O(N^2)\\) HBM reads and writes. For long sequences that traffic, not the multiplies, dominates the runtime."
-        },
-        {
-          "p": "<strong>FlashAttention</strong> (Dao et al., 2022) fuses attention into a single kernel. Tile \\(Q\\), \\(K\\), \\(V\\) into blocks; for each \\(Q\\)-block, loop over \\(K/V\\)-blocks, computing one score tile \\(S_j\\) at a time in SRAM and accumulating an unnormalized running output \\(\\tilde{O}\\) via online softmax stats \\((m, \\ell)\\), then divide by \\(\\ell\\) once at the end. The \\(N \\times N\\) matrix is never written to HBM:"
-        },
-        {
-          "math": "m^{\\text{new}} = \\max\\!\\big(m,\\ \\mathrm{rowmax}(S_j)\\big), \\qquad \\ell^{\\text{new}} = e^{\\,m - m^{\\text{new}}}\\,\\ell \\,+\\, \\mathrm{rowsum}\\!\\big(e^{\\,S_j - m^{\\text{new}}}\\big)"
-        },
-        {
-          "math": "\\tilde{O}^{\\text{new}} = e^{\\,m - m^{\\text{new}}}\\,\\tilde{O} \\;+\\; e^{\\,S_j - m^{\\text{new}}}\\, V_j, \\qquad S_j = \\frac{Q\\,K_j^{\\top}}{\\sqrt{d}}, \\qquad O = \\mathrm{diag}(\\ell)^{-1}\\tilde{O}"
+          "h": "The numbers for 1024×1024"
         },
         {
           "table": {
             "head": [
-              "",
-              "Standard attention",
-              "FlashAttention"
+              "fp32, M = N = K = 1024",
+              "Values read",
+              "Bytes"
             ],
             "rows": [
               [
-                "N×N scores in HBM",
-                "materialized",
-                "never (tiles live in SRAM)"
+                "No reuse",
+                "2.1 billion",
+                "8.6 GB"
               ],
               [
-                "Extra memory",
-                "O(N²)",
-                "O(N)"
+                "Tiles of 64×64",
+                "34 million",
+                "134 MB"
               ],
               [
-                "HBM accesses",
-                "Θ(N² + Nd)",
-                "Θ(N²d²/M) — still quadratic, far fewer"
-              ],
-              [
-                "Backward pass",
-                "reuse stored N×N",
-                "recompute from Q,K,V + (m, ℓ)"
-              ],
-              [
-                "Exact?",
-                "yes",
-                "yes — not an approximation"
+                "Each input once",
+                "2.1 million",
+                "8.4 MB"
               ]
             ]
           }
         },
         {
-          "p": "The backward pass would normally need the saved \\(N \\times N\\) probabilities. FlashAttention instead stores only \\(O\\) and the per-row stats \\((m, \\ell)\\) (FlashAttention-2 merges the two into one logsumexp per row), then <strong>recomputes</strong> the score and probability tiles on the fly from \\(Q, K, V\\). That trades extra matmul FLOPs for memory — a good deal because reading the \\(N\\times N\\) matrix from HBM would take longer than recomputing its tiles in SRAM."
+          "math": "\\text{reads} = MKN\\left(\\frac{1}{\\texttt{BLOCK\\_N}} + \\frac{1}{\\texttt{BLOCK\\_M}}\\right) = 2^{30} \\cdot \\frac{2}{64} \\approx 34 \\text{ million}"
+        },
+        {
+          "p": "Tiles of 64 read 64 times less than no reuse. <code>BLOCK_K</code> isn't in the formula: it only sets how much of the inputs is on the chip at once. Here that is 8 KB for each input tile plus 16 KB for the accumulator, 32 KB in total. The accumulator is why tiles can't grow forever: at 256×256 it alone would take 256 KB. The grid has \\(16 \\times 16 = 256\\) blocks."
+        },
+        {
+          "callout": "Fusion and tiling answer the same question: how can a value that is already on the chip save a trip to HBM? Fusion passes it on to the next operation. Tiling uses it again in the same one.",
+          "kind": "key"
+        }
+      ]
+    },
+    {
+      "id": "flashattention",
+      "title": "FlashAttention: the same tools applied to attention",
+      "blocks": [
+        {
+          "p": "Attention is a matmul, a softmax and another matmul, so a fused kernel should pay off. Lecture 5 explains the algorithm, and Assignment 2 asks you to write it in Triton. This section connects it to the kernels above."
+        },
+        {
+          "p": "The obstacle is the softmax. It needs the max and the sum of a whole row of \\(S = QK^\\top/\\sqrt{d}\\), and a row has as many entries as there are keys. The naive way stores the \\(N \\times N\\) matrices \\(S\\) and \\(P = \\mathrm{softmax}(S)\\) in HBM. With \\(N = 16{,}384\\), one of them takes 1.07 GB in fp32, per head and per sequence."
+        },
+        {
+          "p": "<strong>Online softmax</strong> removes the obstacle. It is the row sum again: loop over tiles of the row and keep an accumulator. Three values per query are enough: the largest score so far \\(m\\), the sum of exponentials \\(\\ell\\), and the weighted sum of values \\(O\\). For each new tile \\(S_j\\) with values \\(V_j\\):"
+        },
+        {
+          "math": "m' = \\max(m, \\max S_j), \\qquad \\ell' = e^{m - m'}\\,\\ell + \\textstyle\\sum e^{S_j - m'}, \\qquad O' = e^{m - m'}\\,O + e^{S_j - m'}\\,V_j"
+        },
+        {
+          "p": "The factor \\(e^{m - m'}\\) corrects everything added so far whenever the maximum rises. At the end, \\(O / \\ell\\) is the exact attention output."
+        },
+        {
+          "anim": "flashstream"
+        },
+        {
+          "p": "Subtracting the maximum is also what keeps the numbers in range. In fp16 the largest value is 65,504, so \\(e^x\\) overflows above \\(x \\approx 11.1\\). After the subtraction, no exponential is larger than 1."
+        },
+        {
+          "h": "In Triton terms"
+        },
+        {
+          "list": [
+            "<strong>Grid:</strong> one block per tile of queries (and per batch element and head).",
+            "<strong>Loop:</strong> over tiles of \\(K\\) and \\(V\\), with <code>tl.dot</code> for the scores and again for the weighted sum.",
+            "<strong>Accumulators:</strong> \\(m\\), \\(\\ell\\) and \\(O\\). Padding is \\(-\\infty\\), as in softmax. One division and one store at the end.",
+            "<strong>Extra memory:</strong> \\(O(N)\\) in place of \\(O(N^2)\\). The work is still quadratic."
+          ]
+        },
+        {
+          "p": "Training needs a backward pass, which would normally read \\(P\\) back from HBM. FlashAttention computes its tiles again from \\(Q\\), \\(K\\) and \\(V\\) instead. That costs extra FLOPs, but FLOPs on the chip are cheaper than the bytes they save:"
         },
         {
           "chart": "flashcost"
-        },
-        {
-          "callout": "FlashAttention is both <strong>faster and more memory-efficient</strong> precisely because it is <em>IO-aware</em>: it does <em>more</em> FLOPs (recomputation) yet fewer HBM accesses, and HBM is the bottleneck. FlashAttention-2 (2023) rebalanced the work partitioning for ~2× more throughput (50–73% of A100 fp16 peak); FlashAttention-3 (2024) exploits Hopper async + FP8. This kernel is what makes long-context training/inference (Llama, etc.) practical.",
-          "kind": "connection"
-        },
-        {
-          "callout": "<strong>Syllabus scope note:</strong> In the official Spring 2025 course materials, FlashAttention is introduced conceptually in the <strong>Lecture 5</strong> slides, while the <strong>Lecture 6</strong> executable (<code>lecture_06.py</code>) focuses on benchmarking/profiling, inline CUDA (<code>gelu.cu</code>), and Triton kernels (GeLU, fused softmax, and matmul — with Triton FlashAttention-2 implemented in Assignment 2). The matmul section is written in that file but not called from its <code>main()</code>. In Spring 2026, Lecture 6 (Percy Liang) adds B200 specs, occupancy, shared-memory bank conflicts, CUDA event timing, a tiled row sum and a tiled matmul fused with ReLU. The video title mentions XLA, but the lecture code does not cover it.",
-          "kind": "note"
         }
       ]
     }
   ],
   "takeaways": [
-    "Large matmuls are compute-bound; nearly all other Transformer ops (GeLU, softmax, normalization) are memory-bound, so HBM traffic—not FLOP count—sets runtime.",
-    "Operator fusion leaves FLOPs unchanged while keeping intermediates in registers/SRAM, collapsing per-op HBM round-trips to one read and one write.",
-    "CUDA kernel launches are asynchronous: always warm up and call <code>torch.cuda.synchronize()</code> (or use CUDA events) when benchmarking, then profile to inspect dispatched kernels.",
-    "Triton programs at block granularity (grid, <code>BLOCK_SIZE</code>, offsets, masks, <code>tl.load</code>/<code>tl.store</code>), automating coalescing, shared-memory layout, and intra-SM scheduling while leaving cross-SM grid mapping manual.",
-    "Online softmax tracks running \\((m, \\ell)\\) and rescales by \\(e^{m - m'}\\), fusing max and sum into one stable pass (two passes total to emit probabilities; one pass for attention's weighted value sum).",
-    "FlashAttention pairs tiling with online softmax to avoid materializing \\(N \\times N\\) scores (\\(O(N)\\) extra memory) and recomputes score tiles in SRAM during backward—faster despite higher FLOPs because HBM is the bottleneck.",
-    "<code>torch.compile</code> emits fused Triton kernels automatically; write custom Triton/CUDA kernels when the compiler misses cross-op fusions like FlashAttention."
+    "The programming model gives you correctness. Performance depends on hardware details it hides: warps, registers, banks, cache lines and waves of blocks.",
+    "Occupancy is limited by registers: 128 threads × 160 registers fills an SM with 12 of 64 warps. Low occupancy is fine if each thread does more work.",
+    "Bank conflicts are an SRAM problem, solved by spreading accesses out (swizzling). Coalescing is an HBM matter, solved by keeping accesses together.",
+    "Benchmark with a warmup, CUDA Events and <code>torch.cuda.synchronize()</code>, then profile to see which kernels ran. At small sizes you mostly time a fixed cost.",
+    "Fusion does the same FLOPs with less traffic. Naive GeLU moves 22 tensors in 9 kernels, the fused kernel moves 2, and the kernel time falls 11×.",
+    "In Triton you write what one block does: indices from <code>program_id</code>, a masked load, the computation, a masked store. Padding must be neutral: 0 for sums, −∞ for softmax.",
+    "Tiling reuses loaded data. A matmul with 64×64 output tiles reads HBM 64 times less than one with no reuse, limited by the on-chip memory for the accumulator.",
+    "FlashAttention is a tiled, fused kernel with online softmax. It never stores the \\(N \\times N\\) scores and gives the exact result."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 6 trace — Kernels, Triton (Spring 2025)",
-      "url": "https://cs336.stanford.edu/spring2025-lectures/?trace=var/traces/lecture_06.json"
+      "label": "CS336 Lecture 6 source: Kernels, Triton (Spring 2026)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py"
     },
     {
-      "label": "Tillet et al. 2019 — Triton: an IR & compiler for tiled neural-net kernels",
+      "label": "CS336 Lecture 6 video (Spring 2026)",
+      "url": "https://www.youtube.com/watch?v=xnDHaNUvHBg"
+    },
+    {
+      "label": "CS336 Assignment 2: Systems and Parallelism",
+      "url": "https://github.com/stanford-cs336/assignment2-systems"
+    },
+    {
+      "label": "Tillet et al. 2019, Triton: an IR and compiler for tiled neural-net kernels",
       "url": "https://www.eecs.harvard.edu/~htk/publication/2019-mapl-tillet-kung-cox.pdf"
     },
     {
-      "label": "Triton tutorial — fused softmax",
-      "url": "https://triton-lang.org/main/getting-started/tutorials/02-fused-softmax.html"
+      "label": "Triton tutorials: fused softmax, matrix multiplication",
+      "url": "https://triton-lang.org/main/getting-started/tutorials/index.html"
     },
     {
-      "label": "Dao et al. 2022 — FlashAttention: fast & memory-efficient exact attention",
+      "label": "Dao et al. 2022, FlashAttention: fast and memory-efficient exact attention",
       "url": "https://arxiv.org/abs/2205.14135"
     },
     {
-      "label": "Dao 2023 — FlashAttention-2: better parallelism & work partitioning",
+      "label": "Dao 2023, FlashAttention-2: better parallelism and work partitioning",
       "url": "https://arxiv.org/abs/2307.08691"
     },
     {
-      "label": "Shah et al. 2024 — FlashAttention-3 (Hopper, async, FP8)",
-      "url": "https://arxiv.org/abs/2407.08608"
-    },
-    {
-      "label": "Milakov & Gimelshein 2018 — Online normalizer calculation for softmax",
+      "label": "Milakov & Gimelshein 2018, Online normalizer calculation for softmax",
       "url": "https://arxiv.org/abs/1805.02867"
     },
     {
-      "label": "Horace He — Making Deep Learning Go Brrrr From First Principles",
+      "label": "Horace He, Making Deep Learning Go Brrrr From First Principles",
       "url": "https://horace.io/brrr_intro.html"
     },
     {
-      "label": "Ivanov et al. 2020 — Data Movement Is All You Need (BERT op breakdown)",
+      "label": "Ivanov et al. 2020, Data Movement Is All You Need (BERT op breakdown)",
       "url": "https://arxiv.org/abs/2007.00072"
     }
   ],
   "quiz": [
     {
       "id": 1,
-      "section": "Why kernels",
+      "section": "Programming model",
       "q": "In a BERT training profile, non-matmul ops account for about 0.2% of the FLOPs but about 39% of the runtime. What explains the gap?",
       "options": [
         "They run at higher precision, so each FLOP takes far more cycles",
@@ -439,110 +612,149 @@ registerLecture({
     },
     {
       "id": 2,
-      "section": "Why kernels",
-      "q": "You fuse a chain of elementwise PyTorch ops into one kernel. Which quantity stays the same?",
+      "section": "Programming model",
+      "q": "Why does the hardware always run all threads of one block on the same SM?",
       "options": [
-        "The number of bytes read from HBM",
-        "The number of FLOPs executed",
-        "The number of kernels launched",
-        "The arithmetic intensity of the work"
+        "They work through one shared memory, which belongs to a single SM",
+        "They execute one instruction in lockstep, which needs a single SM",
+        "They read one cache line of HBM, which goes to a single SM",
+        "They form one warp, which is the largest unit an SM can hold"
       ],
-      "answer": 1,
-      "explain": "Fusion does the same arithmetic but keeps intermediates in registers, so launches and HBM traffic fall. FLOPs per byte therefore goes up."
+      "answer": 0,
+      "explain": "A block is defined as threads that can use the same shared memory. Lockstep applies to the 32 threads of a warp, and a block usually has several warps."
     },
     {
       "id": 3,
-      "section": "Why kernels",
-      "q": "Your matmul kernel is memory-bound. Which change raises its arithmetic intensity?",
+      "section": "Hardware effects",
+      "q": "A kernel uses blocks of 256 threads and 64 registers per thread. An SM has 65,536 registers and room for 64 warps of 32 threads. What is the occupancy?",
       "options": [
-        "Reusing each loaded tile for more output elements",
-        "Running the same kernel on a GPU with faster HBM",
-        "Launching the same kernel with more thread blocks",
-        "Splitting it into a multiply kernel and an add kernel"
+        "25%",
+        "50%",
+        "75%",
+        "100%"
       ],
-      "answer": 0,
-      "explain": "Intensity is FLOPs per byte moved, a property of the algorithm. Faster HBM lowers the ridge point, which helps, but the kernel's own intensity is unchanged. Splitting it adds traffic."
+      "answer": 1,
+      "explain": "One block needs \\(256 \\times 64 = 16{,}384\\) registers, so 4 blocks fit. Each has 8 warps, which gives 32 of 64."
     },
     {
       "id": 4,
-      "section": "Benchmarking",
-      "q": "You time a GPU matmul without <code>torch.cuda.synchronize()</code> and get about 20 µs for both \\(4096\\times4096\\) and \\(8192\\times8192\\) inputs. What did you measure?",
+      "section": "Hardware effects",
+      "q": "How does swizzling speed up a kernel that reads both rows and columns of a tile in shared memory?",
       "options": [
-        "The time for the CPU to compile the kernel",
-        "The time for the GPU to load the first tiles",
-        "The time for the CPU to enqueue the kernel",
-        "The time for the GPU to reach peak clock speed"
+        "It places a column in one bank, so its reads merge into one request",
+        "It widens each bank, so more threads can read from it in one cycle",
+        "It spreads a column over the banks, so its reads don't have to queue",
+        "It copies the tile twice, so rows and columns have their own banks"
       ],
       "answer": 2,
-      "explain": "CUDA launches return before the work finishes. Real execution would take about 8× longer at twice the side, so a time that ignores size is launch overhead."
+      "explain": "A bank serves one address per cycle. Storing element (r, c) in bank r XOR c puts a column's values in different banks and keeps a row's values in different banks too."
     },
     {
       "id": 5,
-      "section": "Profiling",
-      "q": "Eager PyTorch runs <code>0.5 * x * (1 + torch.tanh(c * (x + a * x * x * x)))</code>, where <code>a</code> and <code>c</code> are Python floats. How many elementwise kernels does the profiler show?",
+      "section": "Hardware effects",
+      "q": "The 32 threads of a warp each load one fp32 value from HBM, and the values are 128 bytes apart. With 128-byte cache lines, how much data is moved for the 128 bytes the warp uses?",
       "options": [
-        "9",
-        "3",
-        "5",
-        "7"
+        "128 bytes",
+        "512 bytes",
+        "1,024 bytes",
+        "4,096 bytes"
       ],
-      "answer": 0,
-      "explain": "Count one kernel per operator: six multiplies, two adds and one tanh. Each reads its input from HBM and writes its output back, which is why the fused version is several times faster."
+      "answer": 3,
+      "explain": "Every value is in a different line, so nothing coalesces: \\(32 \\times 128 = 4{,}096\\) bytes. If the values were neighbors, one 128-byte line would do."
     },
     {
       "id": 6,
-      "section": "Options",
-      "q": "How does the unit you program differ between Triton and CUDA?",
+      "section": "Hardware effects",
+      "q": "On a B200 with 148 SMs, each SM runs one block at a time and all blocks take equally long. Which launch takes as long as one with 300 blocks?",
       "options": [
-        "Triton code describes one thread; CUDA code describes a block of elements",
-        "Triton code describes one warp; CUDA code describes a full grid of blocks",
-        "Triton code describes a whole tensor; CUDA code describes one tensor tile",
-        "Triton code describes a block of elements; CUDA code describes one thread"
+        "148 blocks",
+        "296 blocks",
+        "440 blocks",
+        "450 blocks"
       ],
-      "answer": 3,
-      "explain": "A Triton program works on vectors of offsets and the compiler splits them over threads. In CUDA you write what a single thread does, using its block and thread indices."
+      "answer": 2,
+      "explain": "Time goes by waves: \\(\\lceil 300/148 \\rceil = 3\\) and \\(\\lceil 440/148 \\rceil = 3\\). 296 blocks fill exactly 2 waves, and 450 need a fourth."
     },
     {
       "id": 7,
-      "section": "Options",
-      "q": "What does <code>torch.compile</code> do with a pure-Python <code>manual_gelu</code> on the GPU?",
+      "section": "Benchmarking",
+      "q": "You time a GPU matmul with <code>time.time()</code> and no <code>torch.cuda.synchronize()</code>. Inputs of side 4096 and 8192 both take about 20 µs. What did you measure?",
       "options": [
-        "Recognizes the formula and calls PyTorch's built-in GELU",
-        "Captures the graph and generates one fused Triton kernel",
-        "Instantiates a CUTLASS template with a matching tile size",
-        "Launches the same kernels but removes the Python overhead"
+        "The time for the CPU to put the kernel into the queue",
+        "The time for the GPU to load the first tiles of data",
+        "The time for the GPU to reach its peak clock speed",
+        "The time for the CPU to compile the kernel's code"
       ],
-      "answer": 1,
-      "explain": "The default backend traces the ops and emits a single Triton kernel for the pointwise chain. In the lecture's run that took 1.5 ms, against 8.1 ms eager and 1.1 ms for the built-in op."
+      "answer": 0,
+      "explain": "Launches return before the work is done. The real matmuls take milliseconds and differ by almost 8×, so a time that ignores the size is launch overhead."
     },
     {
       "id": 8,
-      "section": "Options",
-      "q": "Moving a kernel from CUDA to Triton automates several decisions. Which one do you still make yourself?",
+      "section": "Benchmarking",
+      "q": "Correctly timed, a matmul of side 256 and one of side 1024 both take about 0.6 ms, though the second does 64 times the work. What is the best explanation?",
       "options": [
-        "How a block's loads are merged into bursts",
-        "How many programs to launch over the data",
-        "When threads in a block synchronize",
-        "Which values are placed in shared memory"
+        "The larger one gets 64 times as many SMs",
+        "A fixed cost around the kernel dominates both",
+        "Both of them are limited by HBM bandwidth",
+        "The smaller one runs without a warmup step"
       ],
       "answer": 1,
-      "explain": "You still choose the grid, which is the scheduling across SMs. Coalescing, shared-memory management and scheduling inside an SM move to the compiler."
+      "explain": "The profiler shows kernels that take microseconds at this size. Scaling with the work appears only when the kernel itself takes longer than the fixed cost, here from about 2048 on."
     },
     {
       "id": 9,
-      "section": "Triton",
-      "q": "A Triton kernel processes a tensor of 5,000 elements with <code>BLOCK_SIZE = 1024</code> and sizes its grid with <code>triton.cdiv</code>. How many programs run, and how many positions of the last one are masked off?",
+      "section": "Fusion",
+      "q": "Eager PyTorch runs <code>x * torch.sigmoid(b * x) + c</code> with scalars <code>b</code> and <code>c</code>. Counting reads and writes, how many full tensors cross HBM? (A fused kernel needs 2.)",
       "options": [
-        "5 programs, 904 masked",
-        "4 programs, 904 masked",
-        "5 programs, 120 masked",
-        "4 programs, 120 masked"
+        "4",
+        "6",
+        "8",
+        "9"
       ],
-      "answer": 2,
-      "explain": "\\(\\lceil 5000/1024\\rceil = 5\\) programs cover 5,120 positions, so 120 fall past the end. The last program does have 904 real elements, which is the number not masked."
+      "answer": 3,
+      "explain": "Four kernels run. <code>b * x</code>, the sigmoid and <code>+ c</code> each read one tensor and write one, which makes 6. The product with <code>x</code> reads two and writes one, so the total is 9."
     },
     {
       "id": 10,
+      "section": "Fusion",
+      "q": "For GeLU, the profiler shows that fusion makes the kernels 11× faster, but the benchmark shows only 5.6×. Why do the two numbers differ?",
+      "options": [
+        "The benchmark includes a cost outside the kernels, which fusion keeps",
+        "The benchmark includes the warmup run, which compiles the fused kernel",
+        "The profiler leaves out the time to write the result, which fusion keeps",
+        "The profiler leaves out the slowest trial, which hits the naive version"
+      ],
+      "answer": 0,
+      "explain": "Both versions carry roughly 0.4 ms around the kernels: \\(3.76/0.67 = 5.6\\), while the kernels alone give \\(3.39/0.31 \\approx 11\\). The larger the tensor, the closer the two ratios get."
+    },
+    {
+      "id": 11,
+      "section": "Triton",
+      "q": "A Triton kernel processes 5,000 elements with <code>BLOCK_SIZE = 1024</code> and a grid from <code>triton.cdiv</code>. How many blocks run, and how many positions of the last one are masked off?",
+      "options": [
+        "5 blocks, 904 masked",
+        "4 blocks, 904 masked",
+        "5 blocks, 120 masked",
+        "4 blocks, 120 masked"
+      ],
+      "answer": 2,
+      "explain": "\\(\\lceil 5000/1024\\rceil = 5\\) blocks cover 5,120 positions, so 120 fall past the end. The last block has 904 real elements, which is the number <em>not</em> masked."
+    },
+    {
+      "id": 12,
+      "section": "Triton",
+      "q": "A Triton kernel uses <code>BLOCK_SIZE = 1024</code>, but its PTX says that a block has 128 threads. What does that mean?",
+      "options": [
+        "Each block covers only 128 of its elements",
+        "Each thread handles 8 elements of the block",
+        "Each group of 8 blocks shares 1,024 elements",
+        "Each thread waits for 7 others at every load"
+      ],
+      "answer": 1,
+      "explain": "<code>BLOCK_SIZE</code> counts elements. The compiler coarsens the threads: here each one issues two vector loads of 4 floats, and \\(128 \\times 8 = 1{,}024\\)."
+    },
+    {
+      "id": 13,
       "section": "Triton",
       "q": "A fused softmax pads each row to <code>BLOCK_SIZE</code>. By mistake the padding is loaded as 0.0 instead of \\(-\\infty\\), and every real logit is negative. What happens to the real probabilities?",
       "options": [
@@ -555,82 +767,43 @@ registerLecture({
       "explain": "Each padded position acts like an extra logit of 0, which outweighs every negative one. The larger max is harmless because softmax is shift-invariant, but the inflated sum is not."
     },
     {
-      "id": 11,
-      "section": "Triton",
-      "q": "A manual softmax over an \\(M\\times N\\) matrix makes about \\(5MN\\) reads and \\(3MN\\) writes. A fused kernel keeps each row on-chip. By about what factor does HBM traffic fall?",
-      "options": [
-        "5×",
-        "8×",
-        "3×",
-        "4×"
-      ],
-      "answer": 3,
-      "explain": "The fused kernel reads \\(MN\\) and writes \\(MN\\), so traffic goes from \\(8MN\\) to \\(2MN\\). Comparing reads alone gives 5×, and forgetting the final write gives 8×."
-    },
-    {
-      "id": 12,
+      "id": 14,
       "section": "Tiling",
-      "q": "You keep enlarging the tiles of a matmul kernel, and HBM reads fall each time. What eventually stops this from working?",
+      "q": "A tiled matmul uses <code>BLOCK_M = BLOCK_N = 64</code>. You change both to 128 and leave <code>BLOCK_K</code> alone. What happens to the HBM reads and to the accumulator?",
       "options": [
-        "The tiles no longer fit in the chip's L2 cache",
-        "The tiles hold more rows than a warp has threads",
-        "The tiles no longer fit in an SM's shared memory",
-        "The tiles need more FLOPs than the untiled version"
+        "Reads fall 4×, and the accumulator grows 4×",
+        "Reads fall 4×, and the accumulator grows 2×",
+        "Reads fall 2×, and the accumulator grows 4×",
+        "Reads fall 2×, and the accumulator grows 2×"
       ],
       "answer": 2,
-      "explain": "A tile of side \\(T\\) is reused about \\(T\\) times, but it has to be staged in one SM's roughly 200 KB of shared memory. L2 is hundreds of times larger, and tiling leaves the FLOP count alone."
-    },
-    {
-      "id": 13,
-      "section": "Online softmax",
-      "q": "You must write out every probability of a very long row. How many passes over the row does online softmax need, compared with standard safe softmax?",
-      "options": [
-        "One instead of two",
-        "Two instead of three",
-        "One instead of three",
-        "Two instead of four"
-      ],
-      "answer": 1,
-      "explain": "Safe softmax finds the max, sums, then normalizes. The online version merges the first two, but the final max and sum are known only at the end, so writing each probability takes another pass."
-    },
-    {
-      "id": 14,
-      "section": "Online softmax",
-      "q": "Softmax is computed in fp16 (largest finite value 65,504) without subtracting the max first. Which set of logits breaks it?",
-      "options": [
-        "\\([10, 9, 8]\\)",
-        "\\([5, 5, 5]\\)",
-        "\\([-3, -8, -9]\\)",
-        "\\([12, 0, -5]\\)"
-      ],
-      "answer": 3,
-      "explain": "\\(e^{12}\\approx 162{,}755\\) overflows to infinity, and infinity over infinity is NaN. \\(e^{10}+e^{9}+e^{8}\\approx 33{,}000\\) still fits. Subtracting the max keeps every exponential at or below 1."
+      "explain": "Reads are \\(MKN(1/\\texttt{BLOCK\\_N} + 1/\\texttt{BLOCK\\_M})\\), so they halve. The accumulator holds \\(\\texttt{BLOCK\\_M} \\times \\texttt{BLOCK\\_N}\\) values and quadruples, which is what limits the tile size."
     },
     {
       "id": 15,
-      "section": "FlashAttention",
-      "q": "FlashAttention computes each output row in one pass over the key and value tiles, without knowing the row's final max in advance. Why does that work?",
+      "section": "Tiling",
+      "q": "What does a matmul kernel save by applying ReLU before it stores each tile, compared with a separate ReLU kernel?",
       "options": [
-        "The partial weighted sum of \\(V\\) can be rescaled when the max changes",
-        "The row max can be bounded beforehand from the norms of \\(Q\\) and \\(K\\)",
-        "The raw scores are kept in HBM and are normalized after the last tile",
-        "Each tile gets its own softmax and the tile outputs are then averaged"
+        "One write of A and one of B",
+        "One read and one write of C",
+        "One read of A and one of B",
+        "One extra accumulator for C"
       ],
-      "answer": 0,
-      "explain": "Attention needs \\(\\sum_j p_j v_j\\), not the individual \\(p_j\\). Multiplying the running output and sum by \\(e^{m_{\\text{old}}-m_{\\text{new}}}\\) rebases them exactly. Averaging per-tile softmaxes would give a different, wrong answer."
+      "answer": 1,
+      "explain": "The separate kernel would load \\(C\\) from HBM and store it again. In the fused version, the values are still on the chip and are written once, already activated."
     },
     {
       "id": 16,
       "section": "FlashAttention",
-      "q": "In its backward pass FlashAttention recomputes attention scores, so it does more FLOPs than standard attention. Why is it still faster?",
+      "q": "While streaming over the keys, a query has running maximum \\(m = 3\\) and running sum \\(\\ell = 2\\). The next tile contains a single score of 5. What is the new \\(\\ell\\)?",
       "options": [
-        "Rebuilding the scores in fp8 costs less than reading them in fp16 from HBM",
-        "Rebuilding only the largest scores costs less than using every stored entry",
-        "Rebuilding score tiles in SRAM costs less than reading \\(N\\times N\\) from HBM",
-        "Rebuilding the scores on idle SMs costs less than waiting for the next wave"
+        "15.78",
+        "3.00",
+        "2.14",
+        "1.27"
       ],
-      "answer": 2,
-      "explain": "The stored matrix would have to be fetched from slow memory, while the tiles come from \\(Q\\), \\(K\\) and \\(V\\) with fast matmuls. The result is exact: nothing is quantized or pruned."
+      "answer": 3,
+      "explain": "The maximum rises to 5, so the old sum is multiplied by \\(e^{3-5} \\approx 0.135\\), and the new score adds \\(e^{0} = 1\\): \\(0.27 + 1 = 1.27\\). Without the correction you would get 3.00."
     }
   ]
 });

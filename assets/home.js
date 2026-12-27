@@ -10,14 +10,14 @@
     const kbLink = c.kbHref || "";
     const prog = C.getLec(c.id);
     const last = C.quizLast(c.id);
-    const kind = c.type === "exec" ? "Code lecture" : c.type === "slides" ? "Slides" : (c.editionTag || "Guest");
+    const kind = c.type === "exec" ? "Code lecture" : c.type === "slides" ? "Slides" : "Guest";
     const mins = has && window.LECTURES[c.id].estMinutes ? `${window.LECTURES[c.id].estMinutes} min read` : "";
-    const hay = [c.title, c.by, c.unit, kind, c.kicker || "", "l" + c.id, "lecture " + c.id].concat(c.topics || []).join(" ").toLowerCase();
+    const hay = [c.title, c.by, c.unit, kind, c.kicker || "", c.extra ? "extra 2025" : "l" + c.id + " lecture " + c.id].concat(c.topics || []).join(" ").toLowerCase();
 
     const state = guest ? (kbLink ? "Notes only" : "No materials")
       : (last ? `<b title="Latest quiz score">${last.score} / ${last.total}</b>` : "") + (prog.read ? "Read" : "Not read");
     const inner = `
-      <span class="num">${String(c.id).padStart(2, "0")}</span>
+      <span class="num">${c.type === "guest" && !C.lectureMeta(c.id) ? "\u2013" : C.lecNum(c.id)}</span>
       <div>
         <h3>${C.esc(c.title)}</h3>
         ${c.kicker ? `<div class="kick">${C.esc(c.kicker)}</div>` : ""}
@@ -35,7 +35,7 @@
   function progressStrip(content) {
     return content.map(c => {
       const read = C.getLec(c.id).read, quizzed = !!C.quizLast(c.id);
-      const label = `Lecture ${c.id}, ${c.title}: ${read ? "read" : "not read"}, quiz ${quizzed ? "done" : "not done"}`;
+      const label = `${C.lecName(c.id)}, ${c.title}: ${read ? "read" : "not read"}, quiz ${quizzed ? "done" : "not done"}`;
       return `<a class="${C.UNIT_CLASS[c.unit]}" style="--fill:${50 * read + 50 * quizzed}%" href="lecture.html?id=${c.id}" title="${C.esc(label)}" aria-label="${C.esc(label)}"></a>`;
     }).join("");
   }
@@ -52,7 +52,7 @@
     const next = content.find(c => C.hasContent(c.id) && !C.getLec(c.id).read) || content.find(c => C.hasContent(c.id));
     const allRead = readCount === content.length;
     const continueBtn = next
-      ? `<a class="btn primary" href="lecture.html?id=${next.id}">${allRead ? "Revisit" : (readCount ? "Continue" : "Start")} lecture ${next.id}</a>`
+      ? `<a class="btn primary" href="lecture.html?id=${next.id}">${allRead ? "Revisit" : (readCount ? "Continue" : "Start")} ${C.lecName(next.id).toLowerCase()}</a>`
       : "";
 
     document.getElementById("dash").innerHTML = `

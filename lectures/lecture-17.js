@@ -1,550 +1,1031 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 17,
-  "estMinutes": 21,
+  "estMinutes": 23,
   "topics": [
-    "policy gradient",
-    "PPO",
-    "GRPO",
-    "DPO",
-    "RLHF"
+    "CLIP",
+    "SigLIP",
+    "LLaVA",
+    "Qwen-VL",
+    "Chameleon"
   ],
-  "overview": "Alignment as optimization: once a response can be scored, policy gradients steer the LM toward higher expected reward. Lecture 17 builds the stack from scratch in PyTorch — <strong>REINFORCE</strong> (score-function gradient), variance-reducing <strong>baselines/advantages</strong>, the <strong>PPO</strong> clipped surrogate, critic-free <strong>GRPO</strong> + Schulman's \\(k_3\\) KL estimator — and synthesizes <strong>DPO</strong>, which collapses KL-regularized RLHF into a single supervised pairwise loss.",
+  "overview": "A language model reads tokens, so teaching it to see means turning pictures into tokens. Lecture 17 follows that idea from <strong>ViT</strong> patches and the contrastive encoders <strong>CLIP</strong> and <strong>SigLIP</strong> to the recipe behind most open models, <strong>encoder + projector + language model</strong> (LLaVA, Qwen-VL), and then to <strong>Chameleon</strong>, which makes images discrete so that one model can also draw them. Throughout, the same bill comes due: detail costs tokens.",
   "sections": [
     {
-      "id": "rl-setup",
-      "title": "RL for language models: the setup",
+      "id": "everything-a-token",
+      "title": "Everything becomes a token",
       "blocks": [
         {
-          "p": "Frame post-training as a tiny MDP over tokens. The <strong>state</strong> \\(s\\) is the prompt plus the response generated so far; an <strong>action</strong> \\(a\\) is the next token; the <strong>transition</strong> is deterministic, \\(s' = s + a\\); and the <strong>policy</strong> \\(\\pi_\\theta(a \\mid s)\\) is just a (fine-tuned) language model. For notation we let \\(a\\) denote the entire response and \\(R(s, a)\\) the terminal reward."
+          "p": "Every model so far has been text in, text out. The long-term goal is an <strong>omni model</strong>: any mix of text, images, audio and video in (<em>understanding</em>), any mix out (<em>generation</em>). The transformer stays, because it scales and because the text model already exists. A transformer takes a sequence of vectors, so the work is in turning a picture into a sequence whose elements each mean something."
         },
         {
-          "list": [
-            "<strong>Outcome reward</strong>: scores the whole response, not per token — e.g. whether the final answer is correct.",
-            "<strong>Verifiable reward</strong>: deterministic to compute (unit tests, exact match), so there is no learned reward model to over-optimize. The checker itself can still be exploited (weak tests, leaked answers).",
-            "Discounting and bootstrapping are less applicable here: one terminal reward, deterministic dynamics.",
-            "States are just token strings (unlike robotics), so you can return to any state and branch from it. That makes planning and test-time search possible, at the cost of extra inference."
-          ]
-        },
-        {
-          "math": "J(\\theta) = \\mathbb{E}_{\\,s \\sim p(\\cdot),\\; a \\sim \\pi_\\theta(\\cdot \\mid s)}\\big[\\, R(s, a) \\,\\big]"
-        },
-        {
-          "callout": "<strong>Objective:</strong> maximize expected reward \\(J(\\theta) = \\mathbb{E}[R]\\), the expectation taken over prompts \\(s\\) and sampled response tokens \\(a \\sim \\pi_\\theta\\). Everything below is a way to estimate \\(\\nabla_\\theta J\\) with low enough variance to actually learn.",
-          "kind": "key"
-        },
-        {
-          "callout": "The whole pitch of RL over SFT: <em>if you can measure it, you can optimize it.</em> SFT can only imitate demonstrations; RL on a verifiable reward is not tied to them. DeepSeek-R1-Zero produced long chain-of-thought reasoning from rule-based accuracy and format rewards, with no reasoning demonstrations.",
-          "kind": "insight"
-        },
-        {
-          "quote": "If you can measure it, you can optimize it.",
-          "cite": "Percy Liang, CS336 Lecture 17"
-        }
-      ]
-    },
-    {
-      "id": "policy-gradient",
-      "title": "Policy gradient / REINFORCE",
-      "blocks": [
-        {
-          "p": "We want \\(\\nabla_\\theta J\\), but \\(a\\) is sampled <em>from</em> \\(\\pi_\\theta\\), so the parameter appears in the sampling distribution. The <strong>log-derivative (REINFORCE) trick</strong> moves the gradient inside the expectation using \\(\\nabla_\\theta \\pi = \\pi\\, \\nabla_\\theta \\log \\pi\\):"
-        },
-        {
-          "math": "\\begin{aligned} \\nabla_\\theta J &= \\int p(s)\\, \\nabla_\\theta \\pi_\\theta(a \\mid s)\\, R(s,a) \\\\ &= \\int p(s)\\, \\pi_\\theta(a \\mid s)\\, \\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s,a) \\\\ &= \\mathbb{E}\\big[\\, \\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s,a) \\,\\big] \\end{aligned}"
-        },
-        {
-          "p": "This is <strong>REINFORCE</strong>: sample a prompt \\(s\\), sample a response \\(a \\sim \\pi_\\theta\\), and ascend \\(\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s,a)\\). It has the same form as the SFT cross-entropy gradient, except that the responses come from the model and each one is <em>weighted</em> by its reward."
-        },
-        {
-          "callout": "With a binary verifiable reward \\(R \\in \\{0, 1\\}\\), REINFORCE updates only on correct responses: it is SFT on the model's own successes (à la STaR / rejection sampling), except the dataset is <strong>on-policy</strong> — it shifts every time \\(\\pi_\\theta\\) moves.",
-          "kind": "connection"
-        },
-        {
-          "code": "def sort_inclusion_ordering_reward(prompt, response):\n    # 1 point per prompt token that appears in the response\n    inclusion = sum(1 for x in prompt if x in response)\n    # 1 point per adjacent pair in the response that is in order\n    ordering = sum(1 for x, y in zip(response, response[1:]) if x <= y)\n    return inclusion + ordering",
-          "lang": "python"
-        },
-        {
-          "callout": "<strong>High variance.</strong> Verifiable rewards are sparse — early in training almost every sample gets \\(R = 0\\), so the gradient is mostly zeros punctuated by rare spikes. (Learned RLHF reward models are smoother, but hackable.) Taming this variance is the rest of the lecture.",
-          "kind": "pitfall"
-        }
-      ]
-    },
-    {
-      "id": "variance-reduction",
-      "title": "Baselines, advantage, and variance reduction",
-      "blocks": [
-        {
-          "p": "Subtract a <strong>baseline</strong> \\(b(s)\\) that depends on the state but not the action. The estimator stays unbiased, but its variance can drop dramatically:"
-        },
-        {
-          "math": "\\nabla_\\theta J = \\mathbb{E}\\big[\\, \\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\,\\big(R(s,a) - b(s)\\big) \\,\\big]"
-        },
-        {
-          "callout": "Unbiased because \\(\\mathbb{E}_a[\\nabla_\\theta \\log \\pi_\\theta] = \\sum_a \\nabla_\\theta \\pi_\\theta = \\nabla_\\theta \\sum_a \\pi_\\theta = \\nabla_\\theta 1 = 0\\). Since \\(b(s)\\) is constant in \\(a\\), the extra term \\(\\mathbb{E}[\\nabla_\\theta \\log \\pi_\\theta\\, b(s)] = 0\\) : the baseline leaves the gradient's mean unchanged and affects only its variance. (A badly chosen baseline can also raise the variance.)",
-          "kind": "key"
-        },
-        {
-          "p": "Why it matters — two states, uniform sampling: \\(s_1\\) with rewards \\(\\{11, 9\\}\\) and \\(s_2\\) with \\(\\{0, 2\\}\\). Raw rewards reinforce \\(s_1 \\to a_2\\) (reward 9) far more than \\(s_2 \\to a_2\\) (reward 2), even though \\(a_2\\) is the <em>worse</em> action in \\(s_1\\) and the <em>better</em> action in \\(s_2\\). Centering with \\(b(s_1)=10,\\ b(s_2)=1\\) cuts the sample std of the update weights from \\(\\approx 5.32\\) to \\(\\approx 1.15\\) (note: <code>lecture_17.py</code> prints &ldquo;variance&rdquo; for these numbers, though it computes <code>torch.std</code>; actual sample variance drops from \\(28.33\\) to \\(1.33\\))."
-        },
-        {
-          "chart": "baselines"
-        },
-        {
-          "math": "b^*(s) = \\frac{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2\\, R \\mid s \\,\\big]}{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2 \\mid s \\,\\big]} , \\qquad \\text{heuristic: } b(s) = \\mathbb{E}[R \\mid s] = V(s)"
-        },
-        {
-          "math": "A(s,a) = Q(s,a) - V(s), \\qquad Q(s,a) = \\mathbb{E}[R \\mid s, a], \\qquad V(s) = \\mathbb{E}[R \\mid s]"
-        },
-        {
-          "p": "The exact optimal baseline is awkward to compute (and equals \\(V(s)\\) only when \\(\\lVert\\nabla_\\theta\\log\\pi_\\theta\\rVert^2\\) is uncorrelated with \\(R\\) given \\(s\\); note <code>lecture_17.py:102</code> omits the <code>log</code> inside \\(\\nabla\\log\\pi\\)), so in practice we use the heuristic \\(b(s)=V(s)=\\mathbb{E}[R\\mid s]\\). With that choice the baselined reward <em>is</em> the advantage \\(A(s,a)\\) (here \\(Q = R\\), since \\(a\\) is the whole response with an outcome reward). In general we ascend \\(\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\,\\delta\\) for some advantage-like \\(\\delta\\)."
-        },
-        {
-          "callout": "Every method below is just a different \\(\\delta\\): raw reward, centered reward (subtract group mean), normalized reward (divide by group std), GAE, max-reward. Lower-variance \\(\\delta\\) ⇒ faster, more stable learning. The choice of \\(\\delta\\) is the main design choice. Not every option is unbiased: dividing by the group std or keeping only the max reward changes what is being optimized.",
-          "kind": "insight"
-        }
-      ]
-    },
-    {
-      "id": "ppo",
-      "title": "PPO: clipped surrogate + KL control",
-      "blocks": [
-        {
-          "p": "REINFORCE is on-policy: each batch of rollouts is good for one gradient step, which is wasteful when generation is the expensive part. <strong>PPO</strong> reuses a batch for several steps via an importance ratio against the snapshot \\(\\pi_{\\theta_{\\mathrm{old}}}\\) that produced the samples:"
-        },
-        {
-          "math": "r_t(\\theta) = \\frac{\\pi_\\theta(a_t \\mid s_t)}{\\pi_{\\theta_{\\mathrm{old}}}(a_t \\mid s_t)}"
-        },
-        {
-          "p": "Nothing in that ratio objective stops the policy from moving far from the samples it is reusing, where the estimate is unreliable. PPO's <strong>clipped surrogate</strong> removes the incentive to do so:"
-        },
-        {
-          "math": "L^{\\mathrm{CLIP}}(\\theta) = \\mathbb{E}_t\\Big[\\, \\min\\big(\\, r_t(\\theta)\\,\\hat{A}_t,\\;\\; \\mathrm{clip}\\big(r_t(\\theta),\\, 1-\\epsilon,\\, 1+\\epsilon\\big)\\,\\hat{A}_t \\,\\big) \\,\\Big]"
-        },
-        {
-          "p": "The \\(\\min\\) makes the clip one-sided. When \\(\\hat{A}_t>0\\) there is no further gain from pushing \\(r\\) above \\(1+\\epsilon\\); when \\(\\hat{A}_t<0\\) there is none from pushing it below \\(1-\\epsilon\\). If \\(r\\) has moved the <em>wrong</em> way, the full unclipped penalty applies. The result is a pessimistic lower bound on the unclipped surrogate. It removes the incentive to move further, but it does not strictly bound the ratio. The toy uses \\(\\epsilon = 0.01\\); production PPO uses \\(\\epsilon \\approx 0.1\\)–\\(0.3\\)."
-        },
-        {
-          "chart": "ppoclip"
-        },
-        {
-          "code": "def compute_loss(log_probs, old_log_probs, advantages, epsilon=0.2):\n    # PPO clipped surrogate; ratios r = pi / pi_old (per token)\n    ratios    = torch.exp(log_probs - old_log_probs)\n    unclipped = ratios * advantages\n    clipped   = torch.clamp(ratios, 1 - epsilon, 1 + epsilon) * advantages\n    return -torch.minimum(unclipped, clipped).mean()",
-          "lang": "python"
-        },
-        {
-          "callout": "<strong>Freeze \\(\\pi_{\\theta_{\\mathrm{old}}}\\).</strong> The ratio's denominator must be a constant. If gradients flow through it, at \\(r = 1\\) the numerator and denominator gradients cancel exactly and nothing is learned — wrap the old/reference forward pass in <code>torch.no_grad()</code>.",
-          "kind": "pitfall"
-        },
-        {
-          "code": "w = torch.tensor(2.0, requires_grad=True)\np = torch.sigmoid(w)\nwith torch.no_grad():            # treat pi_old as a CONSTANT\n    p_old = torch.sigmoid(w)\nratio = p / p_old\nratio.backward()                 # without no_grad, grad wrongly cancels to 0",
-          "lang": "python"
-        }
-      ]
-    },
-    {
-      "id": "grpo",
-      "title": "GRPO: group-relative advantage",
-      "blocks": [
-        {
-          "p": "To form the advantage, PPO trains a <strong>critic</strong> (value network \\(V(s)\\)) — a second large model that is finicky to fit. <strong>GRPO</strong> exploits structure unique to LMs: you can restart from the same prompt as often as you like, so sample a <em>group</em> of \\(G\\) responses and use their mean reward as the baseline, with no critic. (The mean includes the response's own reward, which only scales the expected gradient by \\((G-1)/G\\).)"
-        },
-        {
-          "math": "\\hat{A}_i = \\frac{r_i - \\operatorname{mean}(r_1, \\dots, r_G)}{\\operatorname{std}(r_1, \\dots, r_G)}, \\qquad i = 1, \\dots, G"
-        },
-        {
-          "code": "def compute_deltas(rewards, mode):          # rewards: [batch, trial]\n    if mode == \"centered_rewards\":          # subtract the group baseline\n        return rewards - rewards.mean(dim=-1, keepdim=True)\n    if mode == \"normalized_rewards\":        # GRPO advantage\n        mean = rewards.mean(dim=-1, keepdim=True)\n        std  = rewards.std(dim=-1, keepdim=True)\n        return (rewards - mean) / (std + 1e-5)",
-          "lang": "python"
-        },
-        {
-          "p": "This maps onto the lecture's sorting experiments: raw rewards have still not learned to sort well by the end of the run; <strong>centered</strong> rewards (subtract the group mean) give below-average samples a negative push and produce zero update when all \\(G\\) responses tie; dividing by the group std changes little. The lecture puts this down to all responses having the same length, but equal lengths only neutralize GRPO's \\(1/|y|\\) factor. The std is a separate effect: it changes how much each prompt counts."
-        },
-        {
-          "callout": "<strong>Dr. GRPO:</strong> GRPO has two biases. Dividing by the group std up-weights prompts with low reward variance, both the very easy and the very hard (difficulty bias). The per-response \\(1/|y_i|\\) factor spreads a wrong answer's penalty over its tokens, which favors <em>longer wrong</em> answers and <em>shorter right</em> ones (length bias). Dr. GRPO drops both (arXiv 2503.20783).",
-          "kind": "pitfall"
-        },
-        {
-          "p": "GRPO also adds an <em>explicit</em> KL term \\(\\beta\\, \\mathbb{D}_{\\mathrm{KL}}[\\pi_\\theta \\Vert \\pi_{\\mathrm{ref}}]\\) to the loss (vs InstructGPT-PPO, which shapes the per-token reward). Letting \\(r = \\pi_{\\mathrm{ref}}/\\pi_\\theta\\) for samples from \\(\\pi_\\theta\\), Schulman's three estimators trade off bias, variance, and sign: naive \\(k_1 = -\\log r = \\log(\\pi_\\theta/\\pi_{\\mathrm{ref}})\\) is unbiased but high-variance and can be negative per sample; \\(k_2 = \\tfrac{1}{2}(\\log r)^2\\) is non-negative and low-variance but biased; <strong>\\(k_3 = (r - 1) - \\log r\\)</strong> is unbiased (\\(\\mathbb{E}_{\\pi_\\theta}[r-1]=0\\)), non-negative (\\(r - 1 - \\log r \\ge 0\\) for all \\(r>0\\)), and low-variance. Evaluating \\(k_3\\) per token and summing over positions (by the KL chain rule) avoids exponential variance in sequence length:"
-        },
-        {
-          "math": "\\mathbb{D}_{\\mathrm{KL}}\\!\\big[\\pi_\\theta \\,\\Vert\\, \\pi_{\\mathrm{ref}}\\big] \\;\\approx\\; \\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta} - \\log\\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta} - 1 \\;\\ge\\; 0"
-        },
-        {
-          "chart": "klest"
-        },
-        {
-          "code": "def compute_kl_penalty(log_probs, ref_log_probs):\n    # per-token k3 estimator of KL(pi || ref), summed over response positions:\n    # unbiased, low-variance, always >= 0 (log_probs shape: [batch, trial, pos])\n    diff = ref_log_probs - log_probs\n    return (torch.exp(diff) - diff - 1).sum(dim=-1).mean()",
-          "lang": "python"
-        },
-        {
-          "callout": "Two separate savings: GRPO drops the <em>critic</em>, and a rule-based verifier drops the <em>reward model</em>. With both, only policy + reference stay in memory instead of policy + reference + reward + value. DeepSeek-R1-Zero trained this way; DeepSeekMath, which introduced GRPO, still used a learned reward model.",
-          "kind": "connection"
-        }
-      ]
-    },
-    {
-      "id": "dpo",
-      "title": "DPO: RLHF without the RL",
-      "blocks": [
-        {
-          "p": "Classic RLHF is a four-model, multi-stage pipeline: fit a reward model on preference pairs, then run PPO (policy + reference + reward + critic) with an online sampling loop. <strong>DPO</strong> asks whether the RL is necessary at all — and starts from the <em>same</em> KL-regularized objective PPO optimizes:"
-        },
-        {
-          "math": "\\max_{\\pi_\\theta}\\; \\mathbb{E}_{x \\sim \\mathcal{D}}\\!\\left[\\,\\mathbb{E}_{y \\sim \\pi_\\theta(\\cdot \\mid x)}\\big[r(x, y)\\big] \\;-\\; \\beta\\, \\mathbb{D}_{\\mathrm{KL}}\\!\\big(\\pi_\\theta(\\cdot \\mid x) \\,\\Vert\\, \\pi_{\\mathrm{ref}}(\\cdot \\mid x)\\big)\\right]"
-        },
-        {
-          "p": "This objective is not a black box — if you optimize over all distributions (not just those the network can represent), it has a closed-form optimum: \\(\\pi_{\\mathrm{ref}}\\) reweighted by the exponentiated reward:"
-        },
-        {
-          "math": "\\pi^*(y \\mid x) = \\frac{1}{Z(x)}\\, \\pi_{\\mathrm{ref}}(y \\mid x)\\, \\exp\\!\\Big(\\tfrac{1}{\\beta}\\, r(x, y)\\Big), \\qquad Z(x) = \\sum_y \\pi_{\\mathrm{ref}}(y \\mid x)\\, \\exp\\!\\Big(\\tfrac{1}{\\beta}\\, r(x, y)\\Big)"
-        },
-        {
-          "p": "The trick: <em>invert</em> this to write the reward as a function of its own optimal policy — an <strong>implicit reward</strong>. The intractable partition function \\(Z(x)\\) survives only as an additive, prompt-only term:"
-        },
-        {
-          "math": "r(x, y) = \\beta\\, \\log\\frac{\\pi^*(y \\mid x)}{\\pi_{\\mathrm{ref}}(y \\mid x)} \\;+\\; \\beta\\, \\log Z(x)"
-        },
-        {
-          "p": "Now plug into the <strong>Bradley–Terry</strong> preference model \\(p(y_w \\succ y_l \\mid x) = \\sigma\\big(r(x,y_w) - r(x,y_l)\\big)\\). Because \\(Z(x)\\) depends only on \\(x\\), it cancels in the difference — no explicit reward model is needed, leaving a maximum-likelihood loss in \\(\\pi_\\theta\\) alone (with \\(\\pi_{\\mathrm{ref}}\\) frozen):"
-        },
-        {
-          "math": "\\mathcal{L}_{\\mathrm{DPO}} = -\\,\\mathbb{E}_{(x, y_w, y_l) \\sim \\mathcal{D}}\\bigg[\\, \\log \\sigma\\!\\Big(\\, \\beta \\log\\frac{\\pi_\\theta(y_w \\mid x)}{\\pi_{\\mathrm{ref}}(y_w \\mid x)} \\;-\\; \\beta \\log\\frac{\\pi_\\theta(y_l \\mid x)}{\\pi_{\\mathrm{ref}}(y_l \\mid x)} \\,\\Big) \\,\\bigg]"
-        },
-        {
-          "code": "def dpo_loss(pi_w, pi_l, ref_w, ref_l, beta=0.1):\n    # pi_*, ref_* are summed log-probs over COMPLETION tokens only (prompt masked;\n    # ref_* computed under frozen pi_ref with torch.no_grad())\n    pi_logratio  = pi_w  - pi_l\n    ref_logratio = ref_w - ref_l\n    margin = beta * (pi_logratio - ref_logratio)   # implicit-reward margin\n    return -F.logsigmoid(margin).mean()",
-          "lang": "python"
-        },
-        {
-          "callout": "DPO is a classifier on preference pairs. Its gradient scales by \\(\\sigma(\\hat r_l - \\hat r_w)\\) — large exactly when the implicit reward currently ranks the loser above the winner — so hard, mis-ranked pairs dominate, unlike plain SFT-on-winners. No reward model, no sampling, no RL loop: just 4 sequence forward passes per pair (\\(y_w\\) and \\(y_l\\) under both policy and frozen reference), typically run as 2 concatenated/batched forward passes.",
-          "kind": "insight"
-        },
-        {
-          "callout": "<strong>Over-optimization.</strong> The implicit-reward margin is unbounded, so DPO can keep widening it by driving \\(P(y_l)\\) down faster than it lifts \\(P(y_w)\\) — sometimes lowering the winner's absolute likelihood. With \\(\\beta\\) too small it drifts far from \\(\\pi_{\\mathrm{ref}}\\) and degrades; variants (IPO, cDPO, anchored/SLiC) bound the margin.",
-          "kind": "pitfall"
-        }
-      ]
-    },
-    {
-      "id": "tradeoffs",
-      "title": "Tradeoffs: DPO vs PPO/GRPO",
-      "blocks": [
-        {
-          "p": "So when do you reach for DPO vs PPO/GRPO? The split is mostly <strong>off-policy vs on-policy</strong> and how much infrastructure you can afford."
+          "p": "Text needed that step too: Lecture 1 spent its time on BPE because bytes are too small a unit. For a 336×336 RGB image the choices look like this:"
         },
         {
           "table": {
             "head": [
-              "Axis",
-              "DPO",
-              "PPO / GRPO"
+              "Unit",
+              "Sequence length",
+              "What one element says"
             ],
             "rows": [
               [
-                "Reward signal",
-                "implicit (no model trained)",
-                "explicit: learned RM or rule-based verifier"
+                "pixel",
+                "112,896",
+                "a color, almost nothing on its own"
               ],
               [
-                "Data",
-                "fixed off-policy preference pairs",
-                "fresh on-policy rollouts each step"
+                "14×14 patch",
+                "576",
+                "an edge, an eye, part of a letter"
               ],
               [
-                "Models in memory",
-                "policy + frozen reference",
-                "policy + reference (+ RM unless rewards are rule-based; + critic for PPO)"
-              ],
-              [
-                "Compute / step",
-                "4 sequence passes (or 2 batched: policy + ref), no generation",
-                "generate \\(G\\) samples + score + update"
-              ],
-              [
-                "Stability knobs",
-                "β (and variant choice)",
-                "clip ε, KL coeff, critic/GAE tuning"
-              ],
-              [
-                "Typical failure",
-                "over-optimization, off-policy drift",
-                "reward hacking, critic/value error"
+                "whole image",
+                "1",
+                "“a dog on a beach”, with the details gone"
               ]
             ]
           }
         },
         {
-          "callout": "On-policy is the crux. PPO/GRPO sample <em>fresh</em> rollouts each step, so the reward is always measured on what the current policy produces. DPO trains on a <strong>fixed</strong> preference set; as \\(\\pi_\\theta\\) moves away from the data distribution, the gradient is increasingly off-policy and stale — 'off-policy drift'. Iterative/online DPO (regenerate pairs, relabel, repeat) narrows the gap.",
+          "p": "Patches are the usual compromise. After that there is one more choice, and it splits the lecture in two."
+        },
+        {
+          "table": {
+            "head": [
+              "",
+              "Discrete token",
+              "Continuous token"
+            ],
+            "rows": [
+              [
+                "What it is",
+                "an id from a fixed vocabulary",
+                "a vector straight out of an encoder"
+              ],
+              [
+                "Into the model",
+                "look up its embedding",
+                "project it to the model's width"
+              ],
+              [
+                "Out of the model",
+                "softmax over the vocabulary, as with text",
+                "needs another kind of output, such as diffusion"
+              ],
+              [
+                "Loses",
+                "whatever the vocabulary can't express",
+                "whatever the encoder wasn't trained to keep"
+              ],
+              [
+                "Used by",
+                "Chameleon (last section)",
+                "LLaVA, Qwen-VL and most current models"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "Two questions organize the field: how do images get <em>in</em>, and how do they get <em>out</em>? Most of the lecture, and most open models, answer only the first. LLaVA and Qwen-VL read images and write text.",
+          "kind": "key"
+        }
+      ]
+    },
+    {
+      "id": "vit",
+      "title": "ViT: a picture is a sequence of patches",
+      "blocks": [
+        {
+          "p": "The <strong>Vision Transformer</strong> (Dosovitskiy et al. 2020) does the obvious thing. Cut the image into squares of \\(P\\times P\\) pixels, flatten each into a vector of \\(3P^2\\) numbers, multiply by one learned matrix, add a position embedding, and run a standard transformer encoder. There are no convolutions beyond the cut itself and no causal mask: every patch attends to every other."
+        },
+        {
+          "math": "N \\;=\\; \\frac{H}{P}\\cdot\\frac{W}{P}, \\qquad z_i \\;=\\; E\\,x_i + e^{\\mathrm{pos}}_i, \\quad x_i\\in\\mathbb{R}^{3P^2},\\; E\\in\\mathbb{R}^{d\\times 3P^2}"
+        },
+        {
+          "anim": "patchtokens"
+        },
+        {
+          "table": {
+            "head": [
+              "Encoder",
+              "Input",
+              "Patches",
+              "Tokens"
+            ],
+            "rows": [
+              [
+                "ViT-B/16",
+                "224×224",
+                "14×14",
+                "196"
+              ],
+              [
+                "ViT-L/14",
+                "224×224",
+                "16×16",
+                "256"
+              ],
+              [
+                "CLIP ViT-L/14@336px",
+                "336×336",
+                "24×24",
+                "576"
+              ],
+              [
+                "SigLIP SO400M/14",
+                "384×384",
+                "27×27",
+                "729"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "The number after the slash is the patch size, so a <em>smaller</em> number means more tokens. Halving \\(P\\) gives 4× the tokens and 16× the attention pairs. Doubling the image side does the same."
+        },
+        {
+          "h": "Two details that carry over"
+        },
+        {
+          "list": [
+            "<strong>Positions barely needed to be 2D.</strong> In ViT's ablation (ImageNet 5-shot, B/16) learned 1D positions score 64.2%, 2D positions 64.0% and no positions 61.4%. With 196 fixed slots the model can learn the layout itself. That stops working once image sizes vary, which is why 2D comes back later in this lecture.",
+            "<strong>Raising the resolution means more tokens.</strong> Keep \\(P\\), feed a bigger image and interpolate the position embeddings. CLIP's best model trained at 224 and then ran one more epoch at 336, going from 256 to 576 tokens."
+          ]
+        },
+        {
+          "callout": "Cutting and projecting throws nothing away. A 336×336×3 image is 338,688 numbers, and 576 tokens of width 1,024 are 589,824. The detail is lost later, when the encoder is trained on a goal that doesn't need it. So the training goal decides what a vision-language model can see.",
+          "kind": "insight"
+        }
+      ]
+    },
+    {
+      "id": "clip",
+      "title": "CLIP: let captions be the labels",
+      "blocks": [
+        {
+          "p": "Vision models used to learn from labeled sets like ImageNet: 1.28M images, 1,000 classes. <strong>CLIP</strong> (Radford et al. 2021) asked whether noisy (image, caption) pairs from the web could replace the labels. It searched for 500K queries, kept up to 20K pairs for each, and ended with 400M pairs. The set was never released; OpenCLIP later reproduced the recipe on the public LAION-5B, which was itself filtered with CLIP."
+        },
+        {
+          "h": "The game"
+        },
+        {
+          "p": "Take a batch of \\(N\\) pairs. Encode every image and every caption into one shared space and normalize them to unit length, so that \\(v_i^\\top t_j\\) is a cosine similarity. For each image, pick its caption out of all \\(N\\). For each caption, pick its image out of all \\(N\\). That is \\(2N\\) classification problems from one \\(N\\times N\\) matrix:"
+        },
+        {
+          "math": "\\mathcal{L}_{\\mathrm{CLIP}} = -\\frac{1}{2N}\\sum_{i=1}^{N}\\left[\\log\\frac{e^{v_i^\\top t_i/\\tau}}{\\sum_j e^{v_i^\\top t_j/\\tau}} + \\log\\frac{e^{v_i^\\top t_i/\\tau}}{\\sum_j e^{v_j^\\top t_i/\\tau}}\\right]"
+        },
+        {
+          "code": "v = normalize(image_encoder(images))         # [N, d]\nt = normalize(text_encoder(captions))        # [N, d]\nlogits = v @ t.T / tau                       # [N, N], tau is learned, starts at 0.07\nlabels = arange(N)                           # the match is on the diagonal\nloss = (cross_entropy(logits, labels)        # each image picks a caption\n      + cross_entropy(logits.T, labels)) / 2 # each caption picks an image",
+          "lang": "python"
+        },
+        {
+          "p": "CLIP uses \\(N=32{,}768\\). Guessing scores \\(\\ln 32{,}768 \\approx 10.4\\) nats, and a big batch makes the game hard, because among 32K captions there will be other dogs. Two captions that fit the same image are label noise, which training tolerates because true pairs still win on average."
+        },
+        {
+          "h": "Why it works"
+        },
+        {
+          "list": [
+            "<strong>Ranking is easier than writing.</strong> OpenAI first trained the model to <em>generate</em> the caption. Predicting only its bag of words learned 3× faster, and swapping prediction for the contrastive goal gave another 4×. The exact wording of a caption is mostly noise, so predicting it wastes compute.",
+            "<strong>Text brings meaning.</strong> Image-only contrastive methods (SimCLR) match two crops of one photo. No crop or color shift turns a beagle into a poodle, but the word “dog” covers both.",
+            "<strong>Classes become sentences.</strong> To classify, embed “a photo of a {label}” for each label and take the closest. CLIP reaches 76.2% on ImageNet this way, level with the original ResNet-50, without using any of its 1.28M labeled images."
+          ]
+        },
+        {
+          "h": "What it gives up"
+        },
+        {
+          "p": "CLIP keeps what helps to match a caption. Captions rarely say how many chairs there are, what the small print reads or what is left of what, so those details are free to vanish. Preprocessing hurts too: scale the short side to 336 and crop the center. A 3:2 photo loses a third of its area, and a page of text becomes unreadable."
+        },
+        {
+          "callout": "The softmax ties the loss to the batch. Every row and column needs all \\(N\\) similarities before a single probability exists, so the loss doesn't split cleanly across devices, and a different \\(N\\) is a different task. Small batches make a poor CLIP.",
+          "kind": "pitfall"
+        }
+      ]
+    },
+    {
+      "id": "siglip",
+      "title": "SigLIP: one yes-or-no question per pair",
+      "blocks": [
+        {
+          "p": "<strong>SigLIP</strong> (Zhai et al. 2023) keeps the two encoders and changes the loss. Each cell of the matrix becomes its own binary question, “do these two belong together?”, with label \\(z_{ij}=+1\\) on the diagonal and \\(-1\\) elsewhere:"
+        },
+        {
+          "math": "\\mathcal{L}_{\\mathrm{SigLIP}} = -\\frac{1}{N}\\sum_{i=1}^{N}\\sum_{j=1}^{N}\\log\\sigma\\!\\left(z_{ij}\\,(a\\,v_i^\\top t_j + b)\\right)"
+        },
+        {
+          "anim": "contrast"
+        },
+        {
+          "h": "Why there is a bias"
+        },
+        {
+          "p": "Of \\(N^2\\) questions only \\(N\\) have the answer yes. At \\(N=32{,}768\\) that is one in 32,768, so an untrained model with \\(b=0\\) starts with a loss of \\(N\\ln 2\\approx 22{,}700\\) per image, nearly all of it from negatives, and spends its first steps learning to say no. SigLIP starts at \\(a=10,\\ b=-10\\), which already says no to everything:"
+        },
+        {
+          "table": {
+            "head": [
+              "At similarity 0",
+              "Positives, per image",
+              "Negatives, per image",
+              "Total"
+            ],
+            "rows": [
+              [
+                "\\(b=0\\)",
+                "\\(\\ln 2 = 0.69\\)",
+                "\\(32{,}767\\times 0.69 \\approx 22{,}712\\)",
+                "\\(\\approx 22{,}713\\)"
+              ],
+              [
+                "\\(b=-10\\)",
+                "\\(\\ln(1+e^{10}) = 10.0\\)",
+                "\\(32{,}767\\times 4.5\\times10^{-5} \\approx 1.5\\)",
+                "\\(\\approx 11.5\\)"
+              ]
+            ]
+          }
+        },
+        {
+          "h": "What the change buys"
+        },
+        {
+          "list": [
+            "<strong>It splits across devices.</strong> The loss is a plain sum over cells. Each device holds its own images, computes one block of the matrix, passes its block of captions to its neighbor and repeats until every block is done. It is the ring from Lecture 8, and no device ever holds the full matrix.",
+            "<strong>The batch size is free.</strong> A smaller batch asks fewer questions of the same kind. SigLIP beats the softmax clearly below 16K. The authors went up to 1M and found that <strong>32K is enough</strong>, much like the critical batch size of Lecture 9.",
+            "<strong>It is cheap.</strong> A B/16 model reaches 73.4% zero-shot on ImageNet in 5 days on 32 TPUv4 chips. The paper puts CLIP at about 10 days on 256 TPUv3 cores."
+          ]
+        },
+        {
+          "p": "The data changed as well: WebLI, billions of pairs in 100 languages, with text read out of the images and only the best-matching 10% kept. SigLIP and its successor SigLIP 2 are now the usual eyes of an open vision-language model, including LLaVA-OneVision and Qwen3-VL below."
+        },
+        {
+          "callout": "Both losses train the same thing: an encoder that maps an image to its meaning. For a language model we skip the pooled vector and take the <strong>grid of patch vectors</strong> from the last layers, which still knows what is where.",
+          "kind": "note"
+        }
+      ]
+    },
+    {
+      "id": "vlm-recipe",
+      "title": "LLaVA: encoder, projector, language model",
+      "blocks": [
+        {
+          "p": "<strong>LLaVA</strong> (Liu et al. 2023) set the template that nearly all open vision-language models (VLMs) follow. Take a trained vision encoder (CLIP ViT-L/14) and a trained language model (Vicuna, a LLaMA tuned on ShareGPT chats), and connect them with one matrix."
+        },
+        {
+          "math": "\\underbrace{X_{\\mathrm{image}}}_{336\\times336\\times3}\\;\\xrightarrow{\\ \\text{ViT}\\ }\\;\\underbrace{H}_{576\\times1024}\\;\\xrightarrow{\\ W\\ }\\;\\underbrace{HW}_{576\\times4096}\\;\\xrightarrow{\\ \\text{joined with text embeddings}\\ }\\;\\text{LM}"
+        },
+        {
+          "code": "img = vision_encoder(image)            # [576, 1024]  one vector per patch\nimg = projector(img)                   # [576, 4096]  the language model's width\ntxt = lm.embed(tokens)                 # [T, 4096]\nx   = concat([txt[:k], img, txt[k:]])  # the image sits where <image> stood in the prompt\nlogits = lm(x)                         # loss only on the assistant's text",
+          "lang": "python"
+        },
+        {
+          "p": "The projected vectors match no word in the vocabulary, and they don't need to. The language model only has to find them useful. (The original LLaVA ran at 224; the numbers here are LLaVA-1.5's, at 336.)"
+        },
+        {
+          "h": "Training: align first, then tune"
+        },
+        {
+          "table": {
+            "head": [
+              "Stage",
+              "Trains",
+              "Frozen",
+              "Data"
+            ],
+            "rows": [
+              [
+                "1. Alignment",
+                "the projector \\(W\\)",
+                "encoder, LM",
+                "595K image-caption pairs"
+              ],
+              [
+                "2. Instruction tuning",
+                "\\(W\\) and the LM",
+                "encoder",
+                "158K generated conversations"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "A fresh projector outputs noise. Trained together from step one, its noise would send large, useless gradients into a language model that already works. So the projector first learns to speak to a fixed listener. This only makes sense because the listener was pretrained: with a random LM there would be nothing to align to."
+        },
+        {
+          "h": "Data from a model that never saw the images"
+        },
+        {
+          "p": "COCO images come with human captions and object boxes. LLaVA's authors pasted those as text into a <em>text-only</em> GPT-4 and asked for a conversation about the scene, a detailed description, or a question that needs reasoning. That gave 58K, 23K and 77K examples. The famous demo is a man ironing clothes on the back of a taxi: asked what is unusual, LLaVA explains why this is an odd place to iron."
+        },
+        {
+          "h": "Kinds of projector"
+        },
+        {
+          "table": {
+            "head": [
+              "Connector",
+              "Example",
+              "Visual tokens",
+              "Trade-off"
+            ],
+            "rows": [
+              [
+                "Linear or 2-layer MLP",
+                "LLaVA, LLaVA-1.5",
+                "one per patch: 576",
+                "simple, keeps layout, long sequences"
+              ],
+              [
+                "Learned queries with cross-attention",
+                "Flamingo, BLIP-2, Qwen-VL",
+                "fixed: 64, 32, 256",
+                "short sequences, detail squeezed out"
+              ],
+              [
+                "Merge 2×2, then MLP",
+                "Qwen2-VL, Qwen3-VL",
+                "patches ÷ 4",
+                "keeps layout, follows image size"
+              ],
+              [
+                "Add into several LM layers",
+                "DeepStack in Qwen3-VL",
+                "none extra",
+                "early and late features both arrive"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "The field moved from clever connectors to plain ones. LLaVA-1.5 beat models with elaborate resamplers by swapping the matrix for a 2-layer MLP, raising the resolution to 336 and adding task data."
+        },
+        {
+          "callout": "Look at where the parameters are. In LLaVA-OneVision 72B the projector has 72M, the vision encoder about 0.4B and the language model 72.7B. Seeing patches is a local job. Knowing that taxis don't usually come with an ironing board is the language model's.",
+          "kind": "insight"
+        }
+      ]
+    },
+    {
+      "id": "resolution",
+      "title": "Resolution is paid for in tokens",
+      "blocks": [
+        {
+          "p": "At 336×336 a page of text is a blur, and a J looks like an I. More pixels fix that, and more pixels mean more tokens. Models handle it in three ways:"
+        },
+        {
+          "list": [
+            "<strong>Fixed budget.</strong> Qwen-VL resizes to 448×448, gets 1,024 patches, and lets 256 learned queries summarize them. The context cost never changes; the detail does.",
+            "<strong>Tiles (AnyRes).</strong> The encoder only knows 384×384, so cut a large image into 384×384 crops, encode each on its own, and add one downsized overview so the model sees how the crops fit together. This started in LLaVA-1.5-HD and LLaVA-NeXT; LLaVA-OneVision allows up to 9 crops' worth of tokens and shrinks the features by bilinear interpolation beyond that.",
+            "<strong>Native resolution.</strong> Qwen2-VL gives the encoder 2D RoPE in place of learned positions, so it accepts any size, and then merges each 2×2 group of patches with a small MLP. One token covers 28×28 pixels. In Qwen3-VL the patch is 16, so a token covers 32×32."
+          ]
+        },
+        {
+          "anim": "tiling"
+        },
+        {
+          "math": "N_{\\mathrm{AnyRes}} = 729\\,(1 + \\text{crops}), \\qquad N_{\\mathrm{native}} = \\frac{H}{P m}\\cdot\\frac{W}{P m} + 2 \\quad (m=2)"
+        },
+        {
+          "p": "The Qwen2-VL paper's example is a 224×224 image with \\(P=14\\): 16×16 = 256 patches, merged to 64, plus a start and an end marker, <strong>66 tokens</strong>."
+        },
+        {
+          "chart": "visiontokens"
+        },
+        {
+          "h": "Is the detail worth it?"
+        },
+        {
+          "p": "Qwen2-VL-7B was tested with every image forced to a fixed number of tokens, and then at each image's own size:"
+        },
+        {
+          "table": {
+            "head": [
+              "Tokens per image",
+              "InfoVQA (dense graphics)",
+              "OCRBench",
+              "MMMU (reasoning)"
+            ],
+            "rows": [
+              [
+                "64",
+                "28.9",
+                "572",
+                "53.3"
+              ],
+              [
+                "576",
+                "65.7",
+                "828",
+                "52.8"
+              ],
+              [
+                "1,600",
+                "75.0",
+                "824",
+                "52.9"
+              ],
+              [
+                "3,136",
+                "77.3",
+                "786",
+                "53.4"
+              ],
+              [
+                "native, 1,924 on average",
+                "75.9",
+                "866",
+                "53.4"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Reading needs tokens. Reasoning about a diagram barely does. And blowing small images up can hurt, as OCRBench shows at 3,136."
+        },
+        {
+          "h": "What it costs"
+        },
+        {
+          "p": "Image tokens are ordinary context: they fill the window and sit in the KV cache (Lecture 10). Qwen3-VL-8B has 36 layers with 8 KV heads of 128 dimensions, so each token takes \\(2\\times36\\times8\\times128\\times2 = 147{,}456\\) bytes in bf16. A 1024×1024 image is 1,024 tokens, or <strong>151 MB</strong>. In text, 1,024 tokens would be about a page and a half."
+        },
+        {
+          "h": "Video: spend the same budget differently"
+        },
+        {
+          "p": "A video is a pile of images that mostly repeat each other. OneVision keeps the totals close, so no input type dominates training:"
+        },
+        {
+          "table": {
+            "head": [
+              "Input",
+              "Tokens each",
+              "Maximum"
+            ],
+            "rows": [
+              [
+                "One image",
+                "729 per view",
+                "(1 + 9) × 729 = 7,290"
+              ],
+              [
+                "Several images",
+                "729 per image",
+                "12 × 729 = 8,748"
+              ],
+              [
+                "Video",
+                "196 per frame",
+                "32 × 196 = 6,272"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Qwen2-VL samples 2 frames per second, fuses each pair of frames into one grid, and caps a video at 16,384 tokens. One minute leaves 273 tokens per second of video, roughly a 460×460 picture. Ten minutes leave 27, roughly 145×145."
+        },
+        {
+          "callout": "OneVision's other lesson is about data, as in Lecture 14. Its middle stage adds 4M “high-quality knowledge” examples, 99.8% of them synthetic, mostly new captions by an earlier LLaVA. Training goes from easy to hard, and skills transfer: chart reading learned on single images shows up in questions about several images and in video.",
+          "kind": "connection"
+        }
+      ]
+    },
+    {
+      "id": "qwen-vl",
+      "title": "From Qwen-VL to Qwen3-VL",
+      "blocks": [
+        {
+          "p": "Three generations of one family show what changed while the template stayed the same."
+        },
+        {
+          "table": {
+            "head": [
+              "",
+              "Qwen-VL (2023)",
+              "Qwen2-VL (2024)",
+              "Qwen3-VL (2025)"
+            ],
+            "rows": [
+              [
+                "Encoder",
+                "OpenCLIP ViT-bigG, 1.9B",
+                "ViT from DFN, 675M",
+                "SigLIP 2 SO400M"
+              ],
+              [
+                "Connector",
+                "cross-attention, 256 queries",
+                "2×2 merge + MLP",
+                "2×2 merge + MLP, DeepStack"
+              ],
+              [
+                "Image tokens",
+                "256, always",
+                "follow the image size",
+                "follow the image size"
+              ],
+              [
+                "Positions in the LM",
+                "1D",
+                "M-RoPE",
+                "interleaved M-RoPE + timestamps"
+              ],
+              [
+                "Language model",
+                "Qwen-7B",
+                "Qwen2, up to 72B",
+                "Qwen3, up to 235B-A22B (MoE)"
+              ],
+              [
+                "Longest context trained",
+                "2K",
+                "32K class, 16K of it video",
+                "256K"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Qwen-VL already answered with boxes, written as text: special tokens mark an image, a box and the phrase it refers to, and the coordinates are plain numbers. No pixels come out of any of these models."
+        },
+        {
+          "h": "M-RoPE: three position numbers per token"
+        },
+        {
+          "p": "Flatten a 32×32 image row by row and two patches that touch vertically end up 32 positions apart. The next word lands 1,024 positions later. <strong>M-RoPE</strong> gives every token a triple \\((t,h,w)\\) and splits the rotary dimensions between the three. For text all three are equal, which is exactly ordinary RoPE, so a pretrained language model still works."
+        },
+        {
+          "anim": "mrope"
+        },
+        {
+          "p": "The next piece of the sequence starts at the largest id so far plus one. A 32×32 image therefore uses up 32 positions instead of 1,024, which helps on inputs longer than any seen in training."
+        },
+        {
+          "h": "Why Qwen3-VL interleaves the axes"
+        },
+        {
+          "p": "RoPE turns pair \\(k\\) of the 64 pairs at a rate \\(\\theta^{-k/64}\\): the first pairs spin fast, the last ones hardly move. Qwen2-VL-7B handed them out in blocks: 16 pairs to time, then 24 to height, then 24 to width. With its \\(\\theta=10^6\\) the wavelengths are:"
+        },
+        {
+          "table": {
+            "head": [
+              "Axis",
+              "Pairs",
+              "Wavelengths, in positions",
+              "Consequence"
+            ],
+            "rows": [
+              [
+                "time",
+                "0–15",
+                "6.3 to 160",
+                "nothing slow: far-apart moments blur together"
+              ],
+              [
+                "height",
+                "16–39",
+                "199 to 28,000",
+                "nothing fast"
+              ],
+              [
+                "width",
+                "40–63",
+                "35,000 to 5 million",
+                "one step right turns the fastest pair by 0.0002 radians"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "So a 40-column image is almost invisible to the width channels, and a video longer than 160 steps wraps around in the time channels. Qwen3-VL deals the pairs out like cards, t, h, w, t, h, w, so each axis gets fast pairs for near neighbors and slow pairs for long range."
+        },
+        {
+          "h": "The other changes in Qwen3-VL"
+        },
+        {
+          "list": [
+            "<strong>Timestamps as text.</strong> Each video step is prefixed with a string such as <code>&lt;3.0 seconds&gt;</code>. “What happens after two seconds?” becomes a lookup, and the ids no longer have to encode real time.",
+            "<strong>Square-root loss weights.</strong> Take a chat with 100 supervised tokens and a long video example with 10,000. Averaged per token, the long one counts 100× as much; averaged per example, the same. Dividing each example's summed loss by \\(\\sqrt{n}\\) gives 10×.",
+            "<strong>DeepStack.</strong> The encoder's last layer knows what things are; earlier layers still know edges and strokes. Features from three encoder depths (layers 8, 16 and 24 of 27 in the 8B model) go through their own mergers and are <em>added</em> to the image positions in the first three LM layers. More detail arrives and no token is added."
+          ]
+        },
+        {
+          "h": "Stages, again"
+        },
+        {
+          "table": {
+            "head": [
+              "Model",
+              "First",
+              "Then",
+              "Last"
+            ],
+            "rows": [
+              [
+                "Qwen-VL",
+                "encoder + adapter, 1.4B noisy pairs, LM frozen",
+                "everything, task data at 448×448",
+                "adapter + LM on instructions, encoder frozen"
+              ],
+              [
+                "Qwen2-VL",
+                "encoder only",
+                "everything, mixed data",
+                "LM on instructions, encoder frozen"
+              ],
+              [
+                "Qwen3-VL",
+                "merger only, 67B tokens at 8K",
+                "everything: ~1T tokens at 8K, ~1T at 32K, 100B at 256K",
+                "SFT, distillation from a stronger model, RL"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "The order is always the same: align the connector, unfreeze everything on lots of data, finish on instructions. Long sequences come last because they are the most expensive, as with long-context training for text. Qwen3-VL finds an inserted frame in a 30-minute video, about 256K tokens, 100% of the time.",
+          "kind": "insight"
+        }
+      ]
+    },
+    {
+      "id": "chameleon-generation",
+      "title": "Chameleon, and how images get out",
+      "blocks": [
+        {
+          "p": "LLaVA and Qwen-VL are <strong>late fusion</strong>: two separately trained models joined near the top. <strong>Chameleon</strong> (Meta, 2024) is <strong>early fusion</strong>: turn images into <em>discrete</em> tokens, mix them with text from the first step of pretraining, and train one ordinary decoder on everything. Input and output then work the same way, and the model can write a paragraph, an image and another paragraph."
+        },
+        {
+          "h": "An image tokenizer: VQ-VAE"
+        },
+        {
+          "list": [
+            "An <strong>encoder</strong> turns the image into a grid of vectors.",
+            "Each vector is <strong>rounded</strong> to the nearest entry of a learned codebook. The entry's index is the token.",
+            "A <strong>decoder</strong> rebuilds the image from the entries, and all parts train to make the copy match. Rounding has no useful gradient, so the gradient is copied straight across it, with extra terms that pull codebook and encoder together."
+          ]
+        },
+        {
+          "p": "Chameleon's tokenizer turns 512×512 pixels into 32×32 = 1,024 tokens from a codebook of 8,192. Each token has \\(\\log_2 8192 = 13\\) bits, so an image is 1,664 bytes, against 786,432 bytes of raw RGB: <strong>473× smaller</strong>. A 16×16 patch holding a few small letters doesn't fit in 13 bits, and the paper says so: images with a lot of text come back badly, which caps the model on OCR."
+        },
+        {
+          "h": "Two modalities in one softmax"
+        },
+        {
+          "p": "The first 80% of training used 2.9T text tokens, 1.5T from image-caption pairs and 400B from interleaved pages; the last 20% shifted to better data. The runs kept diverging. The next word is often easy to guess, but the exact shade of the next patch is not, so image tokens have much higher entropy. Softmax gives the same output when all its inputs shift by a constant, so nothing stops the logits from drifting, and the two modalities pushed each other's norms up until bf16 broke down."
+        },
+        {
+          "list": [
+            "<strong>QK-norm</strong> normalizes queries and keys, which bounds what enters the attention softmax. Without it the 7B run diverged after about 20% of an epoch.",
+            "<strong>z-loss</strong> adds \\(10^{-5}\\log^2 Z\\) and holds the output softmax in place.",
+            "The 34B model also needed its norms moved to the outputs of the blocks."
+          ]
+        },
+        {
+          "p": "Lecture 3 covers the first two as general stability tricks. Here they decided whether training finished."
+        },
+        {
+          "h": "Three ways to produce an image"
+        },
+        {
+          "table": {
+            "head": [
+              "Route",
+              "How",
+              "Strength and weakness"
+            ],
+            "rows": [
+              [
+                "Discrete tokens",
+                "predict 1,024 codes one by one, then decode (Chameleon)",
+                "one model, one loss; quality capped by the codebook"
+              ],
+              [
+                "Diffusion inside the transformer",
+                "one transformer, next-token loss on text, denoising loss on continuous patches (Transfusion)",
+                "no rounding, one model; two losses to balance"
+              ],
+              [
+                "Separate generator",
+                "the LM writes a prompt or features, a diffusion model paints",
+                "good images, easy to swap; a detour through text loses detail"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Transfusion (Zhou et al. 2024) compared the first two with the same data and compute, and beat the Chameleon recipe on image quality with less than a third of the compute. Discrete codes have lost ground to diffusion for generation, although the simplicity of one token stream still attracts new work."
+        },
+        {
+          "callout": "<strong>Understanding and generation want different encoders.</strong> To answer a question, a model needs meaning and can drop the texture. To paint, it needs the texture. CLIP features are good at the first and poor at the second; a VQ-VAE or VAE trained to rebuild pixels is the reverse. That tension is why nobody has one tokenizer for everything.",
           "kind": "insight"
         },
         {
-          "p": "Empirically it is contested: Xu et al. (2024) found that well-tuned PPO beats DPO on dialogue (HH-RLHF) and on competition code generation (APPS, CodeContest). Llama 3's post-training used rejection sampling + DPO, reporting that DPO needed less compute than PPO at scale and did better on instruction following. Reasoning models (DeepSeek-R1, Qwen3) use GRPO. Which one wins depends on whether the task is verifiable and on the compute budget."
-        },
-        {
-          "callout": "<strong>Goodhart for both.</strong> Reward over-optimization (Gao et al. 2023): pushing any proxy reward too far diverges from true quality. In PPO the proxy is the learned RM (reward hacking); in DPO it is the implicit reward (margin blow-up). KL control, early stopping, and a larger \\(\\beta\\) are the standard guards.",
-          "kind": "pitfall"
-        },
-        {
-          "callout": "<strong>Curriculum &amp; Spring 2026 note:</strong> In Spring 2025, official <code>lecture_17.py</code> focuses on policy gradients, baselines, and GRPO (while DPO was covered in Lectures 15–16 and is synthesized here for comparison). In <strong>Spring 2026</strong>, Lecture 17 shifted entirely to <strong>Multimodal Models</strong> (CLIP, SigLIP, LLaVA/AnyRes, Qwen2/3-VL MRoPE, and Chameleon discrete image tokens).",
-          "kind": "note",
-          "title": "Spring 2026 update"
+          "p": "Frontier labs call their models natively multimodal and publish few details. Percy Liang's guess is continuous encoders on the way in, a transformer in the middle and diffusion on the way out. The open question for training is balance: images and video bring many tokens with little information in each, and text brings few tokens with a lot."
         }
       ]
     }
   ],
   "takeaways": [
-    "REINFORCE uses the score-function identity \\(\\nabla_\\theta J = \\mathbb{E}[\\nabla_\\theta\\log\\pi_\\theta\\cdot R]\\): reward-weighted on-policy SFT, unbiased but high-variance under sparse verifiable rewards.",
-    "Any state-only baseline \\(b(s)\\) keeps \\(\\nabla_\\theta J\\) unbiased (\\(\\mathbb{E}_a[\\nabla\\log\\pi]=0\\)); the heuristic \\(b(s)=V(s)\\) turns weights into advantages \\(A=Q-V\\) (whereas variance-optimal \\(b^*\\) weights \\(R\\) by \\(\\lVert\\nabla\\log\\pi\\rVert^2\\)).",
-    "PPO reuses rollouts via \\(r_t = \\pi_\\theta/\\pi_{\\theta_{\\mathrm{old}}}\\) and one-sided clipping to \\([1-\\epsilon,1+\\epsilon]\\): favorable drift stops getting gradient, unfavorable drift keeps full penalty; always detach \\(\\pi_{\\theta_{\\mathrm{old}}}\\).",
-    "GRPO drops the critic via a \\(G\\)-sample group baseline: centering alone equals \\(\\tfrac{G-1}{G}\\) times unbiased RLOO, while dividing by \\(\\mathrm{std}\\) (difficulty bias) and \\(1/|y_i|\\) (length bias) are dropped in Dr. GRPO.",
-    "Schulman's \\(k_3 = r - \\log r - 1\\) (\\(r=\\pi_{\\mathrm{ref}}/\\pi_\\theta\\)) is unbiased, non-negative, and low-variance when evaluated per token and summed over response positions.",
-    "DPO inverts \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) into \\(r = \\beta\\log(\\pi^*/\\pi_{\\mathrm{ref}}) + \\beta\\log Z(x)\\); substituting into Bradley–Terry cancels \\(Z(x)\\), giving a single supervised pairwise loss (init loss \\(\\ln 2 \\approx 0.693\\), weight \\(0.5\\)).",
-    "Tradeoff: DPO is simple (2 models, no rollouts) but suffers off-policy drift and margin blow-up; PPO/GRPO score fresh on-policy rollouts at higher systems and memory cost."
+    "A transformer needs a sequence of meaningful vectors. A ViT cuts the image into \\(P\\times P\\) patches and projects them, giving \\(HW/P^2\\) tokens: 576 for a 336×336 image with \\(P=14\\).",
+    "CLIP learns images from captions by matching pairs in an \\(N\\times N\\) matrix with softmax in both directions. It reached 76.2% zero-shot on ImageNet, and it keeps only what captions talk about.",
+    "SigLIP asks an independent yes-or-no question per pair, so the loss splits into blocks across devices and works at smaller batches. 32K pairs are enough, and a bias of −10 handles the flood of negatives.",
+    "The standard VLM is a pretrained encoder, a small projector and a pretrained language model. Train the projector first with the rest frozen, then unfreeze, then finish on instructions.",
+    "Resolution is paid for in context: AnyRes costs \\(729\\,(1+\\text{crops})\\) tokens, a 2×2 merge costs one token per 28×28 pixels (Qwen2-VL) or 32×32 (Qwen3-VL). OCR needs those tokens; MMMU barely notices.",
+    "M-RoPE gives each token a \\((t,h,w)\\) position and equals plain RoPE on text. Qwen3-VL interleaves the axes so each gets fast and slow frequencies, and adds text timestamps, square-root loss weights and DeepStack.",
+    "Chameleon turns images into 1,024 discrete codes so one model reads and writes both. It pays with lost detail and unstable training (fixed by QK-norm and z-loss), and diffusion now generates better images."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 17 trace (Percy Liang)",
+      "label": "CS336 Lecture 17 (executable lecture)",
       "url": "https://cs336.stanford.edu/lectures/?trace=lecture_17"
     },
     {
-      "label": "Williams 1992 — REINFORCE (policy gradient)",
-      "url": "https://link.springer.com/article/10.1007/BF00992696"
+      "label": "Dosovitskiy et al. 2020 — ViT",
+      "url": "https://arxiv.org/abs/2010.11929"
     },
     {
-      "label": "Schulman et al. 2017 — PPO",
-      "url": "https://arxiv.org/abs/1707.06347"
+      "label": "Radford et al. 2021 — CLIP",
+      "url": "https://arxiv.org/abs/2103.00020"
     },
     {
-      "label": "Shao et al. 2024 — DeepSeekMath (GRPO)",
-      "url": "https://arxiv.org/abs/2402.03300"
+      "label": "Cherti et al. 2022 — OpenCLIP scaling laws",
+      "url": "https://arxiv.org/abs/2212.07143"
     },
     {
-      "label": "Rafailov et al. 2023 — Direct Preference Optimization",
-      "url": "https://arxiv.org/abs/2305.18290"
+      "label": "Zhai et al. 2023 — SigLIP",
+      "url": "https://arxiv.org/abs/2303.15343"
     },
     {
-      "label": "Liu et al. 2025 — Dr. GRPO (R1-Zero-like training)",
-      "url": "https://arxiv.org/abs/2503.20783"
+      "label": "Tschannen et al. 2025 — SigLIP 2",
+      "url": "https://arxiv.org/abs/2502.14786"
     },
     {
-      "label": "Ouyang et al. 2022 — InstructGPT (RLHF)",
-      "url": "https://arxiv.org/abs/2203.02155"
+      "label": "Chen et al. 2022 — PaLI (WebLI data)",
+      "url": "https://arxiv.org/abs/2209.06794"
     },
     {
-      "label": "Gao et al. 2023 — Reward model over-optimization",
-      "url": "https://arxiv.org/abs/2210.10760"
+      "label": "Alayrac et al. 2022 — Flamingo",
+      "url": "https://arxiv.org/abs/2204.14198"
     },
     {
-      "label": "Xu et al. 2024 — Is DPO superior to PPO for LLM alignment?",
-      "url": "https://arxiv.org/abs/2404.10719"
+      "label": "Li et al. 2023 — BLIP-2",
+      "url": "https://arxiv.org/abs/2301.12597"
+    },
+    {
+      "label": "Liu et al. 2023 — LLaVA",
+      "url": "https://arxiv.org/abs/2304.08485"
+    },
+    {
+      "label": "Liu et al. 2023 — LLaVA-1.5",
+      "url": "https://arxiv.org/abs/2310.03744"
+    },
+    {
+      "label": "Li et al. 2024 — LLaVA-OneVision",
+      "url": "https://arxiv.org/abs/2408.03326"
+    },
+    {
+      "label": "Bai et al. 2023 — Qwen-VL",
+      "url": "https://arxiv.org/abs/2308.12966"
+    },
+    {
+      "label": "Wang et al. 2024 — Qwen2-VL",
+      "url": "https://arxiv.org/abs/2409.12191"
+    },
+    {
+      "label": "Bai et al. 2025 — Qwen3-VL",
+      "url": "https://arxiv.org/abs/2511.21631"
+    },
+    {
+      "label": "Meng et al. 2024 — DeepStack",
+      "url": "https://arxiv.org/abs/2406.04334"
+    },
+    {
+      "label": "van den Oord et al. 2017 — VQ-VAE",
+      "url": "https://arxiv.org/abs/1711.00937"
+    },
+    {
+      "label": "Gafni et al. 2022 — Make-A-Scene",
+      "url": "https://arxiv.org/abs/2203.13131"
+    },
+    {
+      "label": "Chameleon Team 2024 — Chameleon",
+      "url": "https://arxiv.org/abs/2405.09818"
+    },
+    {
+      "label": "Zhou et al. 2024 — Transfusion",
+      "url": "https://arxiv.org/abs/2408.11039"
     }
   ],
   "quiz": [
     {
       "id": 1,
-      "section": "Policy gradient",
-      "q": "REINFORCE turns \\(\\nabla_\\theta \\mathbb{E}[R]\\) into an expectation you can estimate from samples. Which identity makes this possible?",
+      "section": "Tokens",
+      "q": "What makes a 14×14 patch a better token for a transformer than a single pixel?",
       "options": [
-        "\\(\\nabla R = R\\,\\nabla\\log \\pi\\), so the gradient flows through the sampled reward",
-        "\\(\\nabla \\pi = \\pi\\,\\nabla\\log \\pi\\), so the integral becomes an expectation under \\(\\pi\\)",
-        "\\(\\nabla \\pi = R\\,\\nabla\\log \\pi\\), so the reward takes over the role of the density",
-        "\\(\\nabla\\log \\pi = \\pi\\,\\nabla \\pi\\), so the integral becomes an expectation under \\(\\pi\\)"
+        "It carries local structure and keeps the sequence far shorter",
+        "It can be looked up in a fixed vocabulary, which a single pixel never can be",
+        "It is smaller in memory than a pixel once both are projected to model width",
+        "It removes the need for position information, since each patch is unique"
       ],
-      "answer": 1,
-      "explain": "Substituting \\(\\nabla\\pi = \\pi\\,\\nabla\\log\\pi\\) into \\(\\int\\nabla\\pi\\cdot R\\) gives \\(\\mathbb{E}_\\pi[\\nabla\\log\\pi \\cdot R]\\). The reward is only evaluated, never differentiated, so it can be a unit test or an exact-match check."
+      "answer": 0,
+      "explain": "A 336×336 image has 112,896 pixels but 576 patches, and a patch can show an edge or part of a letter. Patches are continuous vectors with no vocabulary, projection gives every token the same width, and positions still help (61.4% against 64.2% in ViT's ablation)."
     },
     {
       "id": 2,
-      "section": "Policy gradient",
-      "q": "Rewards are 0 or 1 and REINFORCE has no baseline. In a batch of 16 responses, 3 are correct. What does the update do?",
+      "section": "ViT",
+      "q": "A ViT uses 14×14 patches on a 448×448 image. How many patch tokens does it produce?",
       "options": [
-        "Raises the likelihood of all 16, with more weight on the 3 correct ones",
-        "Raises the likelihood of the 3 correct ones and lowers that of the other 13",
-        "Lowers the likelihood of the 13 wrong ones; the 3 correct add no gradient",
-        "Raises the likelihood of the 3 correct ones; the other 13 add no gradient"
+        "256",
+        "1,024",
+        "2,048",
+        "4,096"
       ],
-      "answer": 3,
-      "explain": "Each response contributes \\(R\\cdot\\nabla\\log\\pi\\), which is zero when \\(R = 0\\), so the update looks like SFT on the model's own successes. Pushing the wrong ones down directly requires a baseline."
+      "answer": 1,
+      "explain": "448/14 = 32 patches per side, and 32×32 = 1,024. A 224×224 image gives 256, so doubling the side multiplies the count by four."
     },
     {
       "id": 3,
-      "section": "Variance reduction",
-      "q": "Why does subtracting a state-only baseline \\(b(s)\\) leave the policy gradient unbiased?",
+      "section": "ViT",
+      "q": "You swap a ViT-B/32 for a ViT-B/16 at the same input size. What happens to the encoder's attention matrix?",
       "options": [
-        "\\(\\mathbb{E}_a[R(s,a) - b(s)] = 0\\), so the baselined reward has zero mean in each state",
-        "\\(\\mathbb{E}_s[b(s)] = 0\\), so the baseline averages out across the prompts in a batch",
-        "\\(\\mathbb{E}_a[\\nabla\\log \\pi(a\\mid s)] = 0\\), so a factor that is constant in \\(a\\) contributes nothing",
-        "\\(\\nabla_\\theta b(s) = 0\\), so the baseline drops out when the objective is differentiated"
+        "It has 2× as many entries per head",
+        "It has 4× as many entries per head",
+        "It has 8× as many entries per head",
+        "It has 16× as many entries per head"
       ],
-      "answer": 2,
-      "explain": "\\(\\sum_a \\pi\\,\\nabla\\log\\pi = \\nabla\\sum_a \\pi = \\nabla 1 = 0\\), and \\(b(s)\\) factors out of that sum. No property of \\(b\\) is needed beyond not depending on \\(a\\): it need not equal the mean reward, so a zero-mean weight is not the reason."
+      "answer": 3,
+      "explain": "Halving the patch side gives 4× the tokens. Attention compares every token with every other, so the matrix grows by 4² = 16."
     },
     {
       "id": 4,
-      "section": "Variance reduction",
-      "q": "In state \\(s_1\\), action \\(a_1\\) earns 11 and \\(a_2\\) earns 9. In \\(s_2\\), \\(a_1\\) earns 0 and \\(a_2\\) earns 2. Actions are sampled uniformly. What goes wrong if the raw rewards are the update weights?",
+      "section": "CLIP",
+      "q": "In a CLIP batch of 4 image-caption pairs, how many classification problems does the loss contain?",
       "options": [
-        "\\(s_1\\to a_2\\) gets a bigger push than \\(s_2\\to a_2\\), although it is the worse action in \\(s_1\\)",
-        "\\(s_1\\to a_1\\) gets the biggest push of the four, although it is the worse action in \\(s_1\\)",
-        "\\(s_2\\to a_1\\) gets a push away from it, although it is the better action in \\(s_2\\)",
-        "\\(s_2\\to a_2\\) gets a bigger push than \\(s_1\\to a_2\\), although it is the worse action in \\(s_2\\)"
+        "4, one for each matching pair",
+        "8, one per image and per caption",
+        "16, one for each cell of the matrix",
+        "12, one for each mismatched pair"
       ],
-      "answer": 0,
-      "explain": "The weights are 9 for \\(s_1\\to a_2\\) and 2 for \\(s_2\\to a_2\\), yet \\(a_2\\) is the worse action in \\(s_1\\) and the better one in \\(s_2\\). Subtracting the state means (10 and 1) gives weights \\(+1, -1, -1, +1\\) and cuts their sample std from 5.32 to 1.15."
+      "answer": 1,
+      "explain": "Each image picks among 4 captions and each caption picks among 4 images: 2N = 8 softmaxes. Sixteen independent questions, one per cell, is SigLIP."
     },
     {
       "id": 5,
-      "section": "Variance reduction",
-      "q": "On one prompt the policy is correct 25% of the time, with rewards of 0 or 1. Using \\(b(s) = V(s)\\), what are the weights for a correct and a wrong response?",
+      "section": "CLIP",
+      "q": "OpenAI first tried training the model to generate captions. Why did the contrastive goal learn faster?",
       "options": [
-        "+1.00 and 0.00",
-        "+0.25 and −0.75",
-        "+1.00 and −0.25",
-        "+0.75 and −0.25"
+        "It needs no text encoder, so all the compute goes into the image side",
+        "It uses clean labels, while generated captions have to come from the web",
+        "It only tells captions apart instead of predicting every word",
+        "It works with small batches, while generating captions needs large ones"
       ],
-      "answer": 3,
-      "explain": "\\(V(s) = 0.25\\), so the advantages are \\(1 - 0.25 = +0.75\\) and \\(0 - 0.25 = -0.25\\). Their mean under the policy is \\(0.25\\cdot 0.75 - 0.75\\cdot 0.25 = 0\\), as it must be for an advantage. Without the baseline they would be +1.00 and 0.00."
+      "answer": 2,
+      "explain": "Much of a caption's wording is arbitrary. Predicting a bag of words was 3× more efficient than predicting the sequence, and the contrastive goal another 4×. CLIP does have a text encoder, uses noisy web captions, and needs large batches."
     },
     {
       "id": 6,
-      "section": "PPO",
-      "q": "A token has advantage \\(\\hat{A} = -1\\), clip range \\(\\epsilon = 0.2\\), and its ratio \\(r\\) has risen to 1.5. What does PPO's term \\(\\min(r\\cdot\\hat{A},\\, \\mathrm{clip}(r)\\cdot\\hat{A})\\) give?",
+      "section": "CLIP",
+      "q": "A VLM built on CLIP features names every object in a photo but misreads a small street sign. What best explains it?",
       "options": [
-        "−1.2, and the gradient is zero",
-        "−1.5, and the gradient pushes \\(r\\) down",
-        "−1.2, and the gradient pushes \\(r\\) down",
-        "−0.8, and the gradient is zero"
+        "The softmax loss makes the encoder forget rare objects such as signs",
+        "The text encoder is too small to have learned how signs are spelled",
+        "Matching captions rarely required the encoder to keep small text",
+        "The patch projection compresses each patch to far fewer numbers"
       ],
-      "answer": 1,
-      "explain": "\\(\\min(-1.5,\\, -1.2) = -1.5\\): the unclipped branch is active, so the full penalty applies and pushes \\(r\\) down. Clipping only removes the incentive to move further in the favorable direction (here, \\(r\\) below 0.8)."
+      "answer": 2,
+      "explain": "The encoder keeps what helped to match captions, and those seldom quote small print. The projection isn't the bottleneck: 14×14×3 = 588 numbers go into a vector of 1,024. Center-cropping and a 336-pixel input make it worse."
     },
     {
       "id": 7,
-      "section": "PPO",
-      "q": "You compute \\(r = \\pi_\\theta/\\pi_{\\mathrm{old}}\\) but leave gradients on for both terms, with both evaluated at the same \\(\\theta\\). What gradient does \\(r\\) pass back to \\(\\theta\\)?",
+      "section": "SigLIP",
+      "q": "Why does SigLIP's loss split across devices more easily than CLIP's?",
       "options": [
-        "Zero, because the numerator and denominator terms cancel",
-        "The right value, because the two policies are equal here",
-        "An undefined one, because the ratio of gradients is 0/0",
-        "Twice the right value, because both of the terms contribute"
+        "Each cell is scored alone, so the matrix splits cleanly into blocks",
+        "Its embeddings are shorter, so sending them between devices is cheaper",
+        "Its diagonal terms are dropped, so matching pairs need not be collected",
+        "Its batch is smaller, so the whole matrix always fits on a single device"
       ],
       "answer": 0,
-      "explain": "If both depend on \\(\\theta\\), \\(r\\) is identically 1 and its derivative is 0. Computing \\(\\pi_{\\mathrm{old}}\\) under <code>no_grad</code> leaves \\(\\nabla r = \\nabla\\pi_\\theta/\\pi_{\\mathrm{old}}\\), which equals \\(\\nabla\\log\\pi_\\theta\\) at \\(r = 1\\)."
+      "explain": "A softmax needs a whole row or column before any probability exists. A sigmoid scores one cell from one image and one caption, so devices can rotate caption blocks and add up partial sums. The diagonal holds the positives and is essential."
     },
     {
       "id": 8,
-      "section": "PPO",
-      "q": "You raise PPO's clip range \\(\\epsilon\\) from 0.1 to 0.3. What is the direct effect?",
+      "section": "SigLIP",
+      "q": "SigLIP starts its bias at −10. What problem does that avoid?",
       "options": [
-        "The advantage estimates get larger, since they are scaled by \\(1 + \\epsilon\\)",
-        "The policy can move further from \\(\\pi_{\\mathrm{ref}}\\) before the KL penalty applies",
-        "The policy can move further from \\(\\pi_{\\mathrm{old}}\\) before the incentive disappears",
-        "The policy stops gaining from a rollout batch sooner than it did before"
+        "Embeddings that grow without limit, because nothing normalizes their length",
+        "A first phase dominated by negatives, which outnumber matches N − 1 to 1",
+        "A temperature that falls to zero, because all similarities start out equal",
+        "Duplicate captions in one batch, which would be counted as wrong matches"
       ],
-      "answer": 2,
-      "explain": "\\(\\epsilon\\) sets the interval \\([1-\\epsilon,\\, 1+\\epsilon]\\) around \\(\\pi_{\\mathrm{old}}\\) within which moving the ratio still pays. Distance from \\(\\pi_{\\mathrm{ref}}\\) is controlled by the separate KL coefficient."
+      "answer": 1,
+      "explain": "At zero similarity and zero bias every pair costs ln 2, or about 22,700 nats per image at N = 32,768, nearly all from negatives. Starting at “no” brings that down to about 11.5. Embeddings are normalized in both methods."
     },
     {
       "id": 9,
-      "section": "GRPO",
-      "q": "You run GRPO with a rule-based verifier and cache the old log-probs at sampling time. Which networks must be loaded for the update (ref = frozen reference, RM = reward model)?",
+      "section": "VLM recipe",
+      "q": "Why does LLaVA train only the projector in its first stage?",
       "options": [
-        "Policy and ref",
-        "Policy, ref and critic",
-        "Policy, ref and RM",
-        "Policy and critic"
+        "The projector has most of the parameters, so it needs the most training",
+        "The encoder and language model would no longer fit in memory together",
+        "The first-stage captions are too long for a language model to learn from",
+        "An untrained projector would send useless gradients into a working model"
       ],
-      "answer": 0,
-      "explain": "GRPO removes the critic and the verifier removes the RM, leaving the policy and the frozen reference for the KL term. GRPO by itself does not remove the RM: DeepSeekMath ran it with a learned one."
+      "answer": 3,
+      "explain": "The encoder and LM are already trained, and the projector starts random. Freezing them gives it a fixed target to align to. It is by far the smallest part: 72M against 72.7B in LLaVA-OneVision 72B."
     },
     {
       "id": 10,
-      "section": "GRPO",
-      "q": "According to Dr. GRPO, which part of GRPO's objective encourages wrong answers to grow longer?",
+      "section": "VLM recipe",
+      "q": "How did LLaVA's authors get 158K visual conversations from a GPT-4 that could not see images?",
       "options": [
-        "The group mean, which rises with length and so lowers every advantage",
-        "The KL term, which shrinks with length and so favors longer answers",
-        "The \\(1/\\mathrm{std}\\) factor, which inflates advantages in groups with long answers",
-        "The \\(1/|y|\\) factor, which spreads a wrong answer's penalty over more tokens"
+        "They gave it the human captions and object boxes of each image as text",
+        "They gave it the CLIP embedding of each image as a list of numbers",
+        "They gave it the image's file name and had people check the answers",
+        "They gave it the questions and had LLaVA fill in the answers itself"
       ],
-      "answer": 3,
-      "explain": "With \\(1/|y|\\), a longer wrong answer is penalized less per token, and a shorter right answer is rewarded more per token. Dividing by the std causes a different problem: it overweights very easy and very hard prompts."
+      "answer": 0,
+      "explain": "COCO images already had captions and boxes. In text form they describe the scene well enough for GPT-4 to write conversations, descriptions and reasoning questions, which were then paired with the original images."
     },
     {
       "id": 11,
-      "section": "GRPO",
-      "q": "For one sampled token, \\(\\pi_{\\mathrm{ref}}/\\pi_\\theta = 2\\). Compare the \\(k_3\\) estimate of \\(\\mathrm{KL}(\\pi_\\theta\\|\\pi_{\\mathrm{ref}})\\), \\(\\pi_{\\mathrm{ref}}/\\pi_\\theta - \\ln(\\pi_{\\mathrm{ref}}/\\pi_\\theta) - 1\\), with the naive \\(k_1\\) estimate \\(\\ln(\\pi_\\theta/\\pi_{\\mathrm{ref}})\\).",
+      "section": "Resolution",
+      "q": "With AnyRes, an image is cut into 2×2 crops and an overview is added. At 729 tokens per view, how many tokens is that?",
       "options": [
-        "k3 is −0.31 and naive is −0.69",
-        "k3 is −0.31 and naive is +0.69",
-        "k3 is +0.31 and naive is −0.69",
-        "k3 is +0.31 and naive is +0.69"
+        "1,458",
+        "2,916",
+        "3,645",
+        "7,290"
       ],
       "answer": 2,
-      "explain": "\\(k_3 = 2 - \\ln 2 - 1 \\approx +0.31\\), and \\(k_1 = -\\ln 2 \\approx -0.69\\). Both are unbiased under samples from \\(\\pi_\\theta\\), but individual \\(k_1\\) terms can be negative while \\(k_3\\) terms never are."
+      "explain": "Four crops plus one overview are 5 views, and 5×729 = 3,645. Leaving out the overview gives 2,916; 7,290 is the maximum, with 9 crops."
     },
     {
       "id": 12,
-      "section": "DPO",
-      "q": "The optimum of \\(\\mathbb{E}[r] - \\beta\\,\\mathrm{KL}(\\pi\\|\\pi_{\\mathrm{ref}})\\) is \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\). Suppose \\(\\pi_{\\mathrm{ref}}(y_1) = 0.1\\), \\(\\pi_{\\mathrm{ref}}(y_2) = 0.2\\), and \\(r(y_1) - r(y_2) = \\beta\\ln 4\\). What is \\(\\pi^*(y_1) : \\pi^*(y_2)\\)?",
+      "section": "Resolution",
+      "q": "Qwen3-VL uses 16-pixel patches and merges them 2×2. About how many tokens does a 1920×1080 screenshot take?",
       "options": [
-        "4 : 1",
-        "2 : 1",
-        "8 : 1",
-        "1 : 2"
+        "About 500",
+        "About 2,000",
+        "About 8,000",
+        "About 32,000"
       ],
       "answer": 1,
-      "explain": "The ratio is \\((0.1/0.2)\\cdot\\exp(\\ln 4) = 0.5\\cdot 4 = 2\\). Ignoring the reference gives 4 : 1, inverting it gives 8 : 1, and ignoring the reward gives 1 : 2."
+      "explain": "One token covers 32×32 = 1,024 pixels. 1920×1080 is 2,073,600 pixels, so about 2,025 tokens (60×34 = 2,040 after rounding the sides). Without the merge it would be about 8,100."
     },
     {
       "id": 13,
-      "section": "DPO",
-      "q": "Why can DPO train on preference pairs without fitting a separate reward model?",
+      "section": "M-RoPE",
+      "q": "Under M-RoPE, text ends at position 9 and is followed by an image of 6×8 merged tokens. What position does the next word get?",
       "options": [
-        "The reward is the same for every response at the optimum, so it drops out",
-        "The reward is estimated by a critic that is trained on the same pairs",
-        "The reward can be read off the labels, as 1 for the winner and 0 for the loser",
-        "The reward can be written in terms of \\(\\pi\\) and \\(\\pi_{\\mathrm{ref}}\\), plus a prompt-only constant"
+        "11",
+        "16",
+        "18",
+        "58"
       ],
-      "answer": 3,
-      "explain": "Inverting \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) gives \\(r = \\beta\\log(\\pi^*/\\pi_{\\mathrm{ref}}) + \\beta\\log Z(x)\\). In Bradley–Terry the prompt-only term cancels, so the policy itself acts as the reward model."
+      "answer": 2,
+      "explain": "The image starts at 10. Its rows are 10–15 and its columns 10–17, so the largest id is 17 and text continues at 18. Counting all 48 tokens in one dimension would give 58."
     },
     {
       "id": 14,
-      "section": "DPO",
-      "q": "DPO training starts with \\(\\pi_\\theta = \\pi_{\\mathrm{ref}}\\). What are the per-pair loss and the gradient weight \\(\\sigma(\\hat{r}_l - \\hat{r}_w)\\) at step 0?",
+      "section": "Qwen3-VL",
+      "q": "Qwen2-VL gave RoPE pairs to time, height and width in three blocks. What did interleaving them fix?",
       "options": [
-        "Loss 0.69, weight 0.5",
-        "Loss 0.5, weight 0.69",
-        "Loss 0.69, weight 0",
-        "Loss 0, weight 0"
+        "Each axis got only one band of frequencies, either fast, medium or slow",
+        "Each axis got the same frequencies, so the three could not be separated",
+        "Each axis got too few pairs, so the head dimension had to be increased",
+        "Each axis got its own rotation, so plain text no longer matched 1D RoPE"
       ],
       "answer": 0,
-      "explain": "All log-ratios are zero, so the loss is \\(-\\ln\\sigma(0) = \\ln 2 \\approx 0.69\\) and the weight is \\(\\sigma(0) = 0.5\\). Training starts at once even though the policy equals the reference; a different initial loss usually means a masking or reference bug."
+      "explain": "Pair k turns at θ^(−k/64), so time had wavelengths of only 6 to 160 positions and width 35,000 or more. Dealing the pairs out in turn gives every axis fast and slow ones. Text matches 1D RoPE under both layouts, because its three ids are equal."
     },
     {
       "id": 15,
-      "section": "Tradeoffs",
-      "q": "During DPO the loss keeps falling, but the log-prob of the chosen responses is falling as well. What explains this?",
+      "section": "Chameleon",
+      "q": "Chameleon stores a 512×512 image as 1,024 codes from a codebook of 8,192. How much information is that at most?",
       "options": [
-        "The loss depends on a KL term, which falls as \\(\\pi\\) moves toward \\(\\pi_{\\mathrm{ref}}\\)",
-        "The loss depends on a margin, which grows if the rejected falls faster",
-        "The loss is measured on new rollouts, which drift from the chosen data",
-        "The loss is averaged over length, which lowers log-probs of long answers"
+        "About 1.7 KB",
+        "About 13 KB",
+        "About 65 KB",
+        "About 786 KB"
       ],
-      "answer": 1,
-      "explain": "DPO rewards the gap between the chosen and rejected log-ratios, not the chosen likelihood itself, so both can fall while the margin grows. Standard DPO never samples rollouts; it trains on fixed preference pairs."
+      "answer": 0,
+      "explain": "Each code is log₂ 8,192 = 13 bits, and 1,024×13 bits = 13,312 bits = 1,664 bytes. Raw RGB would be 786 KB, 473 times as much, which is why small text gets lost."
     },
     {
       "id": 16,
-      "section": "DPO",
-      "q": "For the KL-regularized objective, what does the optimal policy \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) approach as \\(\\beta \\to \\infty\\)?",
+      "section": "Generation",
+      "q": "Transfusion beat the Chameleon recipe on image quality at under a third of the compute. What did it change?",
       "options": [
-        "The reward-maximizing policy, because the KL term vanishes",
-        "The reference policy's top response, because \\(\\exp(r/\\beta)\\) sharpens it",
-        "The reference policy, because \\(\\exp(r/\\beta)\\) tends to 1",
-        "The uniform policy, because \\(\\exp(r/\\beta)\\) tends to 1"
+        "It trained a separate image generator and passed it a written prompt",
+        "It kept image patches continuous and trained them with a diffusion loss",
+        "It used a larger codebook, so each image token could carry more detail",
+        "It generated images first and text second, so both used the same tokens"
       ],
-      "answer": 2,
-      "explain": "With \\(r/\\beta \\to 0\\) every response keeps its reference probability, so \\(\\pi^* \\to \\pi_{\\mathrm{ref}}\\). The reward-maximizing limit is \\(\\beta \\to 0\\). A flat \\(\\exp(r/\\beta)\\) leaves \\(\\pi_{\\mathrm{ref}}\\) unchanged; it does not make the policy uniform."
+      "answer": 1,
+      "explain": "One transformer handles both, with next-token loss on text and a denoising loss on continuous patches, so no codebook limits the detail. A separate generator that gets a prompt from the LM is a different route."
     }
   ]
 });

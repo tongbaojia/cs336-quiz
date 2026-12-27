@@ -2,6 +2,7 @@
 """Rebuild kb/index.json, kb/graph.json and assets/kb-data.js from kb/**/*.md.
 
 Run from anywhere after editing a note:  python3 scripts/build_kb.py
+With --check, only the links are checked and nothing is written.
 Exits non-zero (writing nothing) if a relative link points at a missing file.
 """
 import json
@@ -19,7 +20,7 @@ UNITS = {
     "02-systems": [5, 6, 7, 8, 10],
     "03-scaling-laws": [9, 11],
     "04-data": [12, 13, 14],
-    "05-alignment": [15, 16, 17],
+    "05-alignment": [15, 16, 17, 20],
 }
 
 
@@ -65,6 +66,8 @@ def main():
                 broken.append(f"{src} -> {href}")
     if broken:
         sys.exit("Broken links:\n  " + "\n  ".join(broken))
+    if "--check" in sys.argv:
+        return print(f"{len(docs)} notes, links ok")
 
     is_lec = lambda p: p.startswith("lectures/")
     nodes = [

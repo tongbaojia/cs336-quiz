@@ -4,26 +4,23 @@ registerEssayZh(7, {
   "read": 3,
   "blocks": [
     {
-      "p": "用混合精度 Adam 训练一个 70B 模型，<strong>每个参数约需 16 bytes</strong>：光是权重、梯度和优化器状态就超过 1 TB，还没算任何 activation。而一块 H100 只有 80&nbsp;GB。计算的基本单位不再是 GPU，而是整个<strong>数据中心</strong>。所有并行策略说的都是同一套 collective 语言，根基是一条恒等式：<strong><code>all_reduce = reduce_scatter + all_gather</code></strong>，通信量约为消息大小的 \\(2\\times\\)（对梯度而言即 \\(2\\times\\) #params），在带宽受限时已是最优。"
+      "p": "“分布式训练”听上去是个庞大的系统，这一讲却让你看到底层机制有多精简：每张 GPU 跑的是同一个程序，彼此只在几个 <strong>collective</strong> 处碰头。亲眼看过 <code>reduce_scatter</code> 接 <code>all_gather</code> 打印出 [6, 10, 14, 18]，和一次 <code>all_reduce</code> 的结果分毫不差，那些成本示意图就都变成了具体的字节数。大部分工作由三个 collective 完成，MoE 再加一个 <code>all_to_all</code>，pipeline 则用普通的 <code>send</code>/<code>recv</code>。铁律只有一条：同一个 group 里的每个 rank 必须以相同顺序调用相同的 collective，否则作业会一直卡住，直到超时终止。"
     },
     {
-      "p": "先看<strong>数据并行（DDP）</strong>和 <strong>ZeRO</strong>。DDP 切分 batch，每步对梯度做一次 <code>all_reduce</code>（\\(2\\times\\) #params）：算力线性扩展，显存却<em>一点没省</em>。由于 <code>all_reduce</code> 可以拆成 <code>reduce_scatter</code> 加 <code>all_gather</code>，<strong>ZeRO-1</strong> 把优化器状态分片到 \\(D\\) 个 rank（\\(4 + K/D\\) B/param，其中 4 是 bf16 的权重加梯度，\\(K = 12\\) 是 fp32 主权重加 Adam 的一阶、二阶矩），<strong>ZeRO-2</strong> 再把梯度也分片（\\(2 + (2+K)/D\\)），带宽开销<em>完全不变</em>，仍是 \\(2\\times\\) #params。<strong>ZeRO-3 / FSDP</strong> 连参数也分片（\\((4+K)/D\\)），通信量升到 \\(3\\times\\) #params（两次 all-gather 加一次 reduce-scatter），并在当前层做 matmul 的同时预取下一层。要注意的是，ZeRO 1–3 都不能减少 <strong>activation 显存</strong>。"
+      "p": "通信为什么值得专门讲一课？因为有<strong>带宽墙</strong>。在 B200 上，HBM 有 8&nbsp;TB/s；到同节点其他 GPU 的 NVLink 5.0，双向相加是 1.8&nbsp;TB/s（单向 900&nbsp;GB/s）；到下一个节点的 400&nbsp;Gb/s InfiniBand 端口，只剩 50&nbsp;GB/s。最后这一步差了 18 倍，所以 NVIDIA 才会造 <strong>NVL72</strong> 这样的机柜，把 72 张 GPU 放进同一个 NVLink 域。程序实际能拿到的只是标称值的一部分：课上 4 卡实测，<code>all_reduce</code> 为 366–426&nbsp;GB/s，<code>reduce_scatter</code> 为 450–490&nbsp;GB/s，日志没有写明 GPU 型号。测速本身也有坑，因为你面对的是<strong>两层异步</strong>：GPU stream（<code>torch.cuda.synchronize()</code>）和各自独立的进程（<code>dist.barrier()</code>）。漏掉前者，测到的是 Python 的耗时；漏掉后者，每个 rank 掐的就不是同一段时间。设有 \\(p\\) 个 rank，耗时为 \\(T\\)，all-reduce 的数据为 \\(S\\) bytes，reduce-scatter 每个 rank 的输入为 \\(D\\) bytes，则："
     },
     {
-      "p": "想切分 activation，或者想在慢速链路上也跑得动，就得切模型本身，而且要顺着<strong>带宽悬崖</strong>来切：节点内是 NVLink，节点间是 InfiniBand（TPU pod 则换成环面网格，只有相邻芯片之间才快）。<strong>Tensor Parallelism（TP）</strong>沿宽度切开 matmul：没有 bubble，对 batch size 也没有要求，但每个 Transformer 层在关键路径上前向有两次 all-reduce，反向还有两次，所以只能留在单节点内（8 卡服务器上走 NVLink，\\(\\text{TP} \\le 8\\)）。<strong>Pipeline Parallelism（PP）</strong>把不同的层放到不同节点上，只需点对点传输 \\(bsh\\) 大小的 activation，通信量很小，代价是 \\(p\\) 个 stage、\\(m\\) 个 micro-batch 时有 <strong>\\((p-1)/m\\) 的 pipeline bubble</strong>（空闲时间与有效计算时间之比）。要压低它，就得用大 batch，或者用 zero-bubble 调度，把计算权重梯度的工作塞进空闲时段。"
+      "math": "B^{\\text{all-reduce}} = \\frac{2(p-1)}{p}\\frac{S}{T}, \\qquad B^{\\text{reduce-scatter}} = \\frac{p-1}{p}\\frac{D}{T}"
     },
     {
-      "p": "即使用了 TP，仍有 \\(10sbh\\) bytes 的逐点 activation（norm、dropout、block 输入）在每个 rank 上各存一份。给 TP 配上 <strong>Sequence Parallelism（SP）</strong>，把那些 all-reduce 换成沿序列维度的 all-gather 和 reduce-scatter，再对随序列长度平方增长的 attention 项做选择性重算（FlashAttention 根本不存的正是这一项），每层的 activation 显存（按 BF16 activation 加 1-byte dropout mask 计）才终于随 rank 数 \\(t\\) 按 \\(1/t\\) 下降：<strong>\\(sbh(34/t)\\) bytes</strong>。"
+      "p": "有了这些原语，切模型的办法有三种。切 <strong>batch</strong>：data parallelism 只比单卡训练多一步，在 <code>optimizer.step()</code> 之前调用 <code>dist.all_reduce(param.grad, op=ReduceOp.AVG)</code>（误用 <code>SUM</code>，SGD 的学习率就悄悄变成了 \\(p\\) 倍）。切<strong>宽度</strong>：每一层算完都要对 activation 做一次 all-gather。切<strong>深度</strong>：每个 rank 把 microbatch 传给下一个。以课上的 4 层 MLP、4 个 rank 为例，第一种每步每个 rank 发送 24&nbsp;MiB，但只发一次；第二种 forward 只发 1.5&nbsp;MiB，却要停四次，每次所有人一起等；第三种只发 0.5&nbsp;MiB，代价是有 rank 闲着。每种切法各有各的瓶颈，所以大规模训练总是组合着用。"
     },
     {
-      "math": "\\mathrm{AllReduce} = \\mathrm{AllGather}\\!\\circ\\!\\mathrm{ReduceScatter}, \\qquad \\frac{T_{\\text{bubble}}}{T_{\\text{useful}}} = \\frac{p-1}{m}, \\qquad \\text{Act}_{\\text{TP+SP}} = \\frac{34\\,sbh}{t}\\;\\text{bytes}"
+      "p": "但正确不等于快。课上的写法是等 backward 全部跑完，再逐个参数做 all-reduce：计算时网络闲着，通信时 GPU 闲着。真正的 DDP 会把梯度<strong>分桶</strong>（每桶约 25&nbsp;MB），backward 填满一个桶，就立刻发出去。靠后的层最先算好，它们的梯度在路上时，靠前的层还在计算。数学上什么都没变，等待却大多消失了。重叠是调度问题，collective 还是那个 collective。"
     },
     {
-      "p": "<strong>3D parallelism</strong> 按严格的层级把这些切法叠起来：TP+SP 用满一个节点内的 GPU，PP 跨节点切，直到整个模型放得下，剩下的 GPU 全部用来做 DP（前沿训练还会加上 Expert Parallelism 或 Context Parallelism）。这样扩展到几千张卡，单卡利用率仍能大致持平。"
-    },
-    {
-      "callout": "注意，这一整套并行方案其实只用两种货币计价：数据并行一族按 <strong>#params</strong> 算（一次梯度 all-reduce 是 \\(2\\times\\)，FSDP 是 \\(3\\times\\)），TP 和 PP 按 <strong>activation</strong>（\\(bsh\\)）算；它们也受制于同一道带宽悬崖（NVLink 与 InfiniBand 之隔）。所以你选的从来不是并行方案，而是显存、带宽、batch size 这三样稀缺资源里，哪一样你最花得起。",
-      "kind": "insight"
+      "callout": "这一切背后其实是同一个问题：一个值以后还要用，是<strong>重算</strong>一遍，<strong>留</strong>在显存里，还是放在<strong>别的 GPU 的显存</strong>里，用时再取？第 8 讲的 <strong>FSDP</strong> 对权重选了第三种：某一层要用时才把参数 all-gather 进来，用完立刻释放，梯度再做 reduce-scatter。PyTorch 用一个封装把这些全藏了起来；亲手写过这些原语，你就知道它到底在传什么。",
+      "kind": "key"
     }
   ]
 });

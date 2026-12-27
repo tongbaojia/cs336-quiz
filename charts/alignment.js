@@ -203,4 +203,38 @@
       };
     },
   };
+
+  CHARTS.visiontokens = {
+    title: "Native resolution with 2×2 merge scales smoothly; AnyRes jumps in 729-token steps",
+    note: "Square images from 224×224 to 1536×1536 px. AnyRes (LLaVA-OneVision) cuts into 384×384 SigLIP tiles (729 tokens each) plus one overview, capped at 9 crops (7,290 tokens). Qwen2-VL (P = 14) and Qwen3-VL (P = 16) run the ViT at native size, merge 2×2 adjacent patches, and add 2 boundary tokens. Fixed 336×336 resize stays flat at 576 tokens by discarding detail.",
+    controls: [{ key: "s", label: "Square image size (pixels)", values: [224, 336, 384, 512, 768, 1024, 1152, 1536], init: 768, fmt: v => `${v}×${v}` }],
+    draw({ s }) {
+      const anyres = x => 729 * (1 + Math.min(9, Math.ceil(x / 384) ** 2));
+      const qwen2 = x => Math.ceil(x / 28) ** 2 + 2;
+      const qwen3 = x => Math.ceil(x / 32) ** 2 + 2;
+      const fmt = v => Math.round(v).toLocaleString("en-US");
+      const a = anyres(s), q2 = qwen2(s), q3 = qwen3(s);
+      const crops = Math.min(9, Math.ceil(s / 384) ** 2);
+      const ratio = (a / q3).toFixed(1);
+      return {
+        plots: [{
+          x: { min: 224, max: 1536, ticks: [224, 384, 768, 1152, 1536], label: "Square image side (pixels)", name: "px", fmt: v => `${Math.round(v)}×${Math.round(v)}`, tick: v => `${v}`, step: 32 },
+          y: { min: 0, max: 8000, ticks: [0, 2000, 4000, 6000, 8000], label: "Visual tokens sent to the LM", fmt, tick: fmt },
+          series: [
+            { name: "Fixed 336×336 (P = 14)", cls: "ref", f: () => 576 },
+            { name: "AnyRes (384 px crops + overview)", cls: "s1", f: anyres },
+            { name: "Qwen2-VL native (P = 14, 2×2 merge)", cls: "s3", f: qwen2 },
+            { name: "Qwen3-VL native (P = 16, 2×2 merge)", cls: "s2", f: qwen3 },
+          ],
+          dots: [
+            { x: s, y: a, cls: "s1" },
+            { x: s, y: q2, cls: "s3" },
+            { x: s, y: q3, cls: "s2" },
+          ],
+          sample: [224, 384, 512, 768, 1024, 1152, 1536],
+        }],
+        say: `At <b>${s}×${s}</b>, AnyRes uses ${crops} crop${crops === 1 ? "" : "s"} plus an overview: <b>${fmt(a)} tokens</b>. Qwen3-VL's native 2×2 merge uses <b>${fmt(q3)} tokens</b> (${ratio}× fewer; Qwen2-VL uses ${fmt(q2)}), while fixed 336×336 resize stays at 576 tokens by downsampling the image.`,
+      };
+    },
+  };
 })();

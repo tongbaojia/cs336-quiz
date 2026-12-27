@@ -10,7 +10,7 @@ Browse via the [Knowledge Base explorer](https://tongbaojia.github.io/cs336-quiz
 
 - **[Big Picture](big-picture.md):** end-to-end LLM lifecycle diagram, six cross-cutting themes, and system tradeoff matrix
 - **[Dependency Graph](dependency-graph.md):** lecture-to-lecture and lecture-to-assignment prerequisites
-- **[Concepts](concepts.md):** A–Z glossary of 103 core terms across S2025 and S2026
+- **[Concepts](concepts.md):** A–Z glossary of 117 core terms across S2026 and S2025
 - **[Formulas](formulas.md):** equations, hardware constants, worked checks, and official-material errata by unit
 - **[Assignments](assignments.md):** deliverables, core algorithms, and implementation pitfalls for Assignments 1–5
 - **[2025 vs. 2026](editions-2025-vs-2026.md):** structural and curriculum delta between the two public offerings
@@ -25,7 +25,7 @@ Browse via the [Knowledge Base explorer](https://tongbaojia.github.io/cs336-quiz
 
 ---
 
-## Complete Catalog: 5 Units & 19 Lecture Pages
+## Complete Catalog: 5 Units & 20 Lecture Pages
 
 ### Unit Syntheses
 | Unit | Scope | File |
@@ -34,30 +34,31 @@ Browse via the [Knowledge Base explorer](https://tongbaojia.github.io/cs336-quiz
 | **Unit 2: Systems** | L05–L08, L10 (+ L18) | [units/02-systems.md](units/02-systems.md) |
 | **Unit 3: Scaling Laws** | L09, L11 | [units/03-scaling-laws.md](units/03-scaling-laws.md) |
 | **Unit 4: Evaluation & Data** | L12–L14 | [units/04-data.md](units/04-data.md) |
-| **Unit 5: Alignment** | L15–L17 | [units/05-alignment.md](units/05-alignment.md) |
+| **Unit 5: Alignment & Multimodality** | L15–L17, Extra | [units/05-alignment.md](units/05-alignment.md) |
 
-### Lecture Pages
+### Lecture Pages (Spring 2026 Order)
 | # | Lecture | Unit | Instructor | Edition Notes |
 |---:|---|---|---|---|
-| 01 | [Overview, Tokenization](lectures/01-overview-tokenization.md) | Basics | Percy Liang | S2026: Modal/B200, `o200k_base`, `AGENTS.md`, explicit `6ND` |
-| 02 | [PyTorch & Resource Accounting](lectures/02-pytorch-resource-accounting.md) | Basics | Percy Liang | S2026: `einops`, roofline, grad accum, checkpointing, `nvfp4` |
-| 03 | [Architectures & Hyperparameters](lectures/03-architectures-hyperparameters.md) | Basics | Tatsunori Hashimoto | Stable across S2025/S2026 |
-| 04 | [Mixture of Experts](lectures/04-mixture-of-experts.md) | Basics | Tatsunori Hashimoto | S2026: + Attention Alternatives (Mamba-2, Gated DeltaNet, DSA) |
-| 05 | [GPUs](lectures/05-gpus.md) | Systems | Tatsunori Hashimoto | S2026: + TPUs, FP8/MXFP8/MXFP4 |
-| 06 | [Kernels & Triton](lectures/06-kernels-triton.md) | Systems | Tatsunori Hashimoto (S2025) / Percy Liang (S2026) | S2026: B200, occupancy, bank conflicts, CUDA Events, tiled matmul *(video title adds XLA)* |
-| 07 | [Parallelism (Basics)](lectures/07-parallelism-basics.md) | Systems | Tatsunori Hashimoto (S2025) / Percy Liang (S2026) | **S2025 slides ↔ S2026 executable `.py`** |
-| 08 | [Parallelism (Implementation)](lectures/08-parallelism-implementation.md) | Systems | Percy Liang (S2025) / Tatsunori Hashimoto (S2026) | **S2025 executable `.py` ↔ S2026 slides** |
-| 09 | [Scaling Laws (Basics)](lectures/09-scaling-laws-basics.md) | Scaling Laws | Tatsunori Hashimoto | S2026: Porian et al. (2024), DataDecide, MoE IsoFLOP |
-| 10 | [Inference](lectures/10-inference.md) | Systems | Percy Liang | S2026: DeepSeek-V4, GPTQ, SGLang, ~8.6T tok/day |
-| 11 | [Scaling Laws (Details)](lectures/11-scaling-laws-details.md) | Scaling Laws | Tatsunori Hashimoto | S2026: Muon, StepFun Step Law, Kimi K2 |
-| 12 | [Evaluation](lectures/12-evaluation.md) | Data | Percy Liang | S2026: TerminalBench, ARC-AGI-3, GDPVal, Elo math, Docent |
-| 13 | [Data I: Curation](lectures/13-data-curation.md) | Data | Percy Liang | S2026: Decline of Consent, 2025 lawsuits, Stack v2, CommonPile |
-| 14 | [Data II: Processing](lectures/14-data-processing.md) | Data | Percy Liang | S2026: FinePDFs, UniMax/RegMix, synthetic post-training data |
-| 15 | [Alignment — SFT & RLHF](lectures/15-alignment-sft-rlhf.md) | Alignment | Tatsunori Hashimoto | S2026: Mid-training, Nemotron agentic SFT, decay ablation |
-| 16 | [Alignment — RL (RLVR)](lectures/16-alignment-rlvr.md) | Alignment | Tatsunori Hashimoto | S2026: Qwen3-Coder-Next (~70.6% SWE-bench), verifier exploits |
-| 17 | [Alignment — Policy Gradients](lectures/17-alignment-policy-gradients.md) | Alignment | Percy Liang | **S2026 replaces L17 with Multimodal Models** |
-| 18 | [Guest: Dan Fu — Full-Stack Inference](lectures/18-guest-dan-fu-inference-2026.md) | Guest (S2026) | Dan Fu | Playlist #18 (schedule L19); from recording, no official slides/code |
-| 19 | [Guests: Qwen & Llama](lectures/19-guest-qwen-llama-status.md) | Guest (S2025) | Junyang Lin / Mike Lewis | No public materials *(also notes S2026 L18 Daniel Selsam)* |
+| 01 | [Overview, Tokenization](lectures/01-overview-tokenization.md) | Basics | Percy Liang | Modal/B200, `o200k_base`, `AGENTS.md`, explicit `6ND` |
+| 02 | [PyTorch & Resource Accounting](lectures/02-pytorch-resource-accounting.md) | Basics | Percy Liang | `einops`, roofline, grad accum, checkpointing, `nvfp4` |
+| 03 | [Architectures & Hyperparameters](lectures/03-architectures-hyperparameters.md) | Basics | Tatsunori Hashimoto | Gemma 4, OLMo 3, Qwen 3/3.5, QK-norm, hybrid attention, p-RoPE/YaRN |
+| 04 | [Attention Alternatives & MoE](lectures/04-attention-alternatives-moe.md) | Basics | Tatsunori Hashimoto | Linear attention, Mamba-2, Gated DeltaNet, DSA, MoE routing & balancing |
+| 05 | [GPUs & TPUs](lectures/05-gpus.md) | Systems | Tatsunori Hashimoto | GPU hierarchy, FlashAttention, TPU systolic MXUs, FP8/MXFP8/MXFP4 |
+| 06 | [Kernels & Triton](lectures/06-kernels-triton.md) | Systems | Percy Liang | B200, occupancy, bank conflicts, CUDA Events, fused softmax & tiled matmul |
+| 07 | [Parallelism in Code](lectures/07-parallelism-in-code.md) | Systems | Percy Liang | Executable `.py`: NCCL collectives, `all-to-all`, RDMA, Modal BW benchmarks *(swapped with L08 from 2025)* |
+| 08 | [Parallelism at Scale](lectures/08-parallelism-at-scale.md) | Systems | Tatsunori Hashimoto | Slides: ZeRO/FSDP, TP+SP, PP, EP, CP, GPU fat-tree vs. TPU torus *(swapped with L07 from 2025)* |
+| 09 | [Scaling Laws (Basics)](lectures/09-scaling-laws-basics.md) | Scaling Laws | Tatsunori Hashimoto | Power laws, Chinchilla IsoFLOP, Porian et al. (2024), DataDecide, MoE IsoFLOP |
+| 10 | [Inference](lectures/10-inference.md) | Systems | Percy Liang | Prefill/decode, KV cache, MLA, GPTQ, speculative decoding, SGLang/vLLM |
+| 11 | [Scaling Laws (Details)](lectures/11-scaling-laws-details.md) | Scaling Laws | Tatsunori Hashimoto | $\mu$P, WSD, Muon, Step Law, data-constrained & over-training |
+| 12 | [Evaluation](lectures/12-evaluation.md) | Data | Percy Liang | Perplexity/BPB, Arena Elo, TerminalBench, ARC-AGI-3, GDPVal, Docent |
+| 13 | [Data I: Sources & Datasets](lectures/13-data-curation.md) | Data | Percy Liang | Common Crawl WARC, corpora lineage, Decline of Consent, 2025 lawsuits, Stack v2, CommonPile |
+| 14 | [Data II: Filtering, Dedup & Mixing](lectures/14-data-processing.md) | Data | Percy Liang | FinePDFs/HTML extraction, quality filters, MinHash+LSH, UniMax/RegMix, synthetic post-training data |
+| 15 | [Mid- & Post-Training: SFT & RLHF](lectures/15-alignment-sft-rlhf.md) | Alignment | Tatsunori Hashimoto | Mid-training decay, SFT, Nemotron agentic traces, Bradley-Terry RM, PPO/DPO |
+| 16 | [RL with Verifiable Rewards](lectures/16-alignment-rlvr.md) | Alignment | Tatsunori Hashimoto | RLVR, GRPO/Dr. GRPO, DeepSeek-R1, Qwen3-Coder-Next, verifier exploits |
+| 17 | [Multimodal Models](lectures/17-multimodal.md) | Alignment | Percy Liang | New in 2026: ViT, CLIP, SigLIP, LLaVA/OneVision, Qwen-VL/2-VL/3-VL, Chameleon, Transfusion |
+| Extra | [Policy Gradients from Scratch (2025)](lectures/20-policy-gradients-2025.md) | Alignment | Percy Liang | Kept from 2025 L17: REINFORCE, baselines, PPO clipping, GRPO, $k_3$ KL |
+| 18 | [Guest: Dan Fu — Full-Stack Inference](lectures/18-guest-dan-fu-inference-2026.md) | Guest | Dan Fu | Playlist #18 (schedule L19); cache-aware routing, ThunderKittens megakernels, Parcae |
+| 19 | [Guests Without Recordings](lectures/19-guests-without-recordings.md) | Guest | Daniel Selsam / Junyang Lin / Mike Lewis | Schedule metadata only (2026 L18 Daniel Selsam; 2025 Qwen & Llama guests) |
 
 ---
 

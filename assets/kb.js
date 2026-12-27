@@ -36,22 +36,23 @@
         { path: "lectures/01-overview-tokenization.md", label: "L01 \u00b7 Overview & Tokenization" },
         { path: "lectures/02-pytorch-resource-accounting.md", label: "L02 \u00b7 PyTorch & Resource Acct." },
         { path: "lectures/03-architectures-hyperparameters.md", label: "L03 \u00b7 Architectures & HPs" },
-        { path: "lectures/04-mixture-of-experts.md", label: "L04 \u00b7 Mixture of Experts" },
-        { path: "lectures/05-gpus.md", label: "L05 \u00b7 GPUs" },
+        { path: "lectures/04-attention-alternatives-moe.md", label: "L04 \u00b7 Attention Alternatives & MoE" },
+        { path: "lectures/05-gpus.md", label: "L05 \u00b7 GPUs & TPUs" },
         { path: "lectures/06-kernels-triton.md", label: "L06 \u00b7 Kernels & Triton" },
-        { path: "lectures/07-parallelism-basics.md", label: "L07 \u00b7 Parallelism Basics" },
-        { path: "lectures/08-parallelism-implementation.md", label: "L08 \u00b7 Parallelism Impl." },
+        { path: "lectures/07-parallelism-in-code.md", label: "L07 \u00b7 Parallelism in Code" },
+        { path: "lectures/08-parallelism-at-scale.md", label: "L08 \u00b7 Parallelism at Scale" },
         { path: "lectures/09-scaling-laws-basics.md", label: "L09 \u00b7 Scaling Laws Basics" },
         { path: "lectures/10-inference.md", label: "L10 \u00b7 Inference" },
         { path: "lectures/11-scaling-laws-details.md", label: "L11 \u00b7 Scaling Laws Details" },
         { path: "lectures/12-evaluation.md", label: "L12 \u00b7 Evaluation" },
-        { path: "lectures/13-data-curation.md", label: "L13 \u00b7 Data I \u2014 Curation" },
-        { path: "lectures/14-data-processing.md", label: "L14 \u00b7 Data II \u2014 Processing" },
+        { path: "lectures/13-data-curation.md", label: "L13 \u00b7 Data I \u2014 Sources" },
+        { path: "lectures/14-data-processing.md", label: "L14 \u00b7 Data II \u2014 Filtering" },
         { path: "lectures/15-alignment-sft-rlhf.md", label: "L15 \u00b7 SFT & RLHF" },
         { path: "lectures/16-alignment-rlvr.md", label: "L16 \u00b7 RLVR & Reasoning" },
-        { path: "lectures/17-alignment-policy-gradients.md", label: "L17 \u00b7 Policy Gradients" },
-        { path: "lectures/18-guest-dan-fu-inference-2026.md", label: "L18 \u00b7 Guest: Dan Fu (S2026)" },
-        { path: "lectures/19-guest-qwen-llama-status.md", label: "L19 \u00b7 Qwen/Llama (Status)" },
+        { path: "lectures/17-multimodal.md", label: "L17 \u00b7 Multimodal Models" },
+        { path: "lectures/20-policy-gradients-2025.md", label: "Extra \u00b7 Policy Gradients" },
+        { path: "lectures/18-guest-dan-fu-inference-2026.md", label: "L18 \u00b7 Guest: Dan Fu" },
+        { path: "lectures/19-guests-without-recordings.md", label: "Guests Without Recordings" },
       ],
     },
   ];
@@ -416,7 +417,7 @@
     { key: "Scaling laws", label: "Unit 3 · Scaling Laws", cls: "scaling" },
     { key: "Data",         label: "Unit 4 · Eval & Data",  cls: "data" },
     { key: "Alignment",    label: "Unit 5 · Alignment",    cls: "alignment" },
-    { key: "Guest",        label: "Frontier · S2026 Guest",cls: "guest" },
+    { key: "Guest",        label: "Frontier · Guest",cls: "guest" },
   ];
 
   function buildLectureGraphData() {
@@ -424,13 +425,13 @@
     const byPath = {};
     graphNodes.forEach(n => { byPath[n.path] = n; });
 
-    const lectures = (C.CATALOG || []).filter(c => c.id >= 1 && c.id <= 18).map(c => {
+    const lectures = (C.CATALOG || []).filter(c => C.lectureMeta(c.id)).map(c => {
       const meta = (C.lectureMeta && C.lectureMeta(c.id)) || {};
       const kbPath = meta.kb || (c.kbHref ? decodeURIComponent(c.kbHref.replace(/^kb\.html#doc=/, "")) : "");
       const gnode = byPath[kbPath] || {};
       return {
         id: c.id,
-        code: "L" + String(c.id).padStart(2, "0"),
+        code: C.lecCode(c.id),
         title: c.title,
         unit: c.unit,
         unitCls: (C.UNIT_CLASS && C.UNIT_CLASS[c.unit]) || "guest",
@@ -442,7 +443,7 @@
       };
     });
 
-    // Ensure symmetric prereq <-> next consistency across all 18 lectures
+    // Ensure symmetric prereq <-> next consistency across all lectures
     const byId = {};
     lectures.forEach(l => { byId[l.id] = l; });
     lectures.forEach(l => {
@@ -462,8 +463,8 @@
 
   function renderGraphExplorerHtml() {
     const { lectures } = buildLectureGraphData();
-    const filters = [{ key: "All", label: "All 18" }].concat(
-      UNIT_ORDER.map(u => ({ key: u.key, label: u.key === "Guest" ? "S2026 Guest" : u.key }))
+    const filters = [{ key: "All", label: "All" }].concat(
+      UNIT_ORDER.map(u => ({ key: u.key, label: u.key }))
     );
 
     const cols = UNIT_ORDER.map(u => {
@@ -521,7 +522,7 @@
         n.classList.toggle("is-dim", nid !== id && !preSet.has(nid) && !nextSet.has(nid));
       });
       if (status) {
-        const fmt = arr => arr.length ? arr.map(x => "L" + String(x).padStart(2, "0")).join(", ") : "None";
+        const fmt = arr => arr.length ? arr.map(C.lecCode).join(", ") : "None";
         status.innerHTML =
           `<strong>${lec.code} \u00b7 ${esc(lec.title)}</strong>` +
           `<span class="gx-st-pre">Builds on (${lec.prereqs.length}): ${fmt(lec.prereqs)}</span>` +
@@ -566,9 +567,9 @@
       ? arr.map(p => `<a class="kb-pill" href="kb.html#doc=${encodeURIComponent(p)}">${esc(labelFor(p))}</a>`).join("")
       : `<span class="kb-muted">None</span>`;
 
-    // For lecture docs (L01-L18), lead with the prerequisite and downstream lectures
+    // For lecture docs, lead with the prerequisite and downstream lectures
     let depStrip = "";
-    if (lecId && lecId >= 1 && lecId <= 18) {
+    if (lecId && C.lectureMeta(lecId)) {
       const { byId } = buildLectureGraphData();
       const lec = byId[lecId];
       if (lec) {
@@ -737,11 +738,20 @@
     sel.value = activePath;
   }
 
+  // Notes renamed when the site moved to the 2026 schedule; old links still open them.
+  const RENAMED = {
+    "lectures/04-mixture-of-experts.md": "lectures/04-attention-alternatives-moe.md",
+    "lectures/07-parallelism-basics.md": "lectures/08-parallelism-at-scale.md",
+    "lectures/08-parallelism-implementation.md": "lectures/07-parallelism-in-code.md",
+    "lectures/17-alignment-policy-gradients.md": "lectures/20-policy-gradients-2025.md",
+    "lectures/19-guest-qwen-llama-status.md": "lectures/19-guests-without-recordings.md",
+  };
+
   function currentHashParams() {
     const hash = (location.hash || "").replace(/^#/, "");
     const docM = hash.match(/(?:^|&)doc=([^&]+)/);
     const secM = hash.match(/(?:^|&)sec=([^&]+)/);
-    const p = docM ? decodeURIComponent(docM[1]) : "big-picture.md";
+    const asked = docM ? decodeURIComponent(docM[1]) : "big-picture.md", p = RENAMED[asked] || asked;
     return {
       path: KB.docs[p] ? p : "big-picture.md",
       sec: secM ? decodeURIComponent(secM[1]) : null,
@@ -775,10 +785,10 @@
 
     const lecMatch = path.match(/^lectures\/(\d{2})-/);
     const lecId = lecMatch ? parseInt(lecMatch[1], 10) : null;
-    const quizBtn = (lecId && lecId >= 1 && lecId <= 17)
+    const quizBtn = (lecId && lecId !== 18 && C.lectureMeta(lecId))
       ? `<a class="btn primary" href="lecture.html?id=${lecId}">Guide and quiz</a>`
       : "";
-    const essayBtn = (lecId && lecId >= 1 && lecId <= 18)
+    const essayBtn = (lecId && C.lectureMeta(lecId))
       ? `<a class="btn" href="book.html#l-${lecId}">Essay</a>`
       : "";
 

@@ -1,31 +1,66 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 5,
-  "estMinutes": 20,
+  "estMinutes": 23,
   "topics": [
-    "roofline",
+    "GPUs and TPUs",
     "memory hierarchy",
-    "tensor cores",
+    "roofline",
+    "low precision",
     "tiling",
     "FlashAttention"
   ],
-  "overview": "LLM scaling tracks GPU throughput scaling, yet compute has outpaced memory bandwidth by orders of magnitude. This lecture maps the GPU <strong>execution model</strong> (SMs, 32-thread SIMT warps, thread blocks), the <strong>memory hierarchy</strong> (registers → SRAM → L2 → HBM), and the <strong>roofline model</strong> (arithmetic intensity vs. H100's ~295 FLOP/byte dense bf16 ridge), showing how fusion, recomputation, coalescing, tiling, and <strong>FlashAttention</strong> minimize HBM traffic.",
+  "overview": "The goal of this lecture is to make CUDA and GPUs less magic: to know why a GPU gets slow, and how a fast algorithm is put together. It covers the <strong>execution model</strong> (SMs, 32-thread warps, blocks), the <strong>memory hierarchy</strong>, and the matmul units of GPUs and <strong>TPUs</strong>. The <strong>roofline</strong> then says what limits a kernel, and six levers (divergence, low precision, fusion, recomputation, coalescing, tiling) say what to do about it. <strong>FlashAttention</strong> uses most of them at once.",
   "sections": [
     {
       "id": "why-gpus",
       "title": "Why GPUs run the show",
       "blocks": [
         {
-          "p": "Compute buys predictable capability gains (Kaplan et al. scaling laws), so the cheapest path to a better model is often more/better-utilized FLOPs. The catch: classic single-thread <em>Dennard scaling</em> (frequency × density at constant power) tapped out in the mid-2000s. What kept compute doubling is <strong>parallel</strong> scaling — single-chip inference throughput has grown &gt;1000× in ~10 years by Bill Dally's HotChips figure, part of it from lower-precision number formats. The course's blunt framing: <strong>no LLM scaling without GPU scaling</strong>."
+          "p": "Compute buys predictable gains. In the scaling-law fit of Kaplan et al., test loss falls as \\(L = 2.57\\,C^{-0.048}\\), so ten times the compute multiplies the loss by \\(10^{-0.048} \\approx 0.9\\). The question is where the compute comes from. Single-thread speed used to rise with every chip generation because smaller transistors ran faster at the same power density (<em>Dennard scaling</em>). That ended in the 2000s, and growth since then has come from doing more work <strong>in parallel</strong>."
         },
         {
-          "p": "The goal is to ground CUDA performance in hardware mechanics: diagnose <em>why</em> a kernel stalls and design algorithms that stay near peak hardware throughput. That rests on two architectural facts — massive SIMT thread parallelism and a steep memory hierarchy."
+          "p": "Bill Dally's HotChips chart shows how well that went: more than 1,000× in single-chip inference throughput over about ten years, from the K20X at 3.94 TOPS to the H100 at 4,000 INT8 TOPS. Most of the gain came from design choices, and only about 2.5× from smaller transistors:"
         },
         {
-          "h": "CPU vs GPU: latency vs throughput"
+          "table": {
+            "head": [
+              "Source of the gain",
+              "Factor",
+              "Example"
+            ],
+            "rows": [
+              [
+                "Number representation",
+                "~16×",
+                "FP32 → INT8"
+              ],
+              [
+                "Complex instructions",
+                "~12.5×",
+                "one instruction multiplies small matrices"
+              ],
+              [
+                "Process",
+                "~2.5×",
+                "28 nm → 5 nm"
+              ],
+              [
+                "Sparsity",
+                "~2×",
+                "skip half of the weights"
+              ]
+            ]
+          }
         },
         {
-          "p": "A CPU spends its transistor budget making a <em>few</em> threads finish fast: deep caches, branch predictors, out-of-order execution. A GPU spends the same budget on <em>many</em> tiny ALUs and almost no per-lane control, hiding latency not with caches but by having thousands of threads ready to swap in. CPUs optimize <strong>latency</strong>; GPUs optimize <strong>throughput</strong>."
+          "p": "The product is \\(16 \\times 12.5 \\times 2.5 \\times 2 = 1000\\). The first two rows come back in this lecture as low precision and tensor cores. The slides put it bluntly: <strong>there is no LLM scaling without GPU scaling</strong>."
+        },
+        {
+          "h": "CPU vs. GPU: latency vs. throughput"
+        },
+        {
+          "p": "A CPU spends its transistors on making a <em>few</em> threads finish fast: deep caches, branch prediction, out-of-order execution. A GPU spends them on <em>many</em> small arithmetic units with little control logic each. A single GPU thread is slow, and thousands of them together are fast."
         },
         {
           "table": {
@@ -36,43 +71,40 @@ registerLecture({
             ],
             "rows": [
               [
-                "Optimize for",
-                "latency — finish one thread fast",
-                "throughput — total work per second"
+                "Optimizes",
+                "latency: finish one thread soon",
+                "throughput: total work per second"
               ],
               [
                 "Cores",
-                "few, fat (OoO, big caches, branch pred.)",
-                "thousands of tiny ALUs (SPs) + tensor cores"
+                "few and large, much control logic",
+                "thousands of small ALUs, plus tensor cores"
               ],
               [
-                "Hides latency by",
-                "caches + speculation",
-                "swapping among many resident warps"
+                "Hides memory latency by",
+                "caches and speculation",
+                "switching to another group of threads"
               ],
               [
                 "Best at",
-                "branchy serial code",
-                "regular, data-parallel matmul"
+                "serial code with many branches",
+                "the same operation on a lot of data"
               ]
             ]
           }
         },
         {
-          "callout": "The whole lecture in one sentence: <strong>compute (especially matmul) has scaled far faster than memory bandwidth</strong>, so making GPUs fast is mostly about respecting the memory hierarchy and <em>minimizing data movement</em>.",
+          "callout": "The lecture in one sentence: <strong>compute, and matmul above all, has grown much faster than memory bandwidth</strong>, so making a GPU fast is mostly a matter of moving less data.",
           "kind": "key"
         }
       ]
     },
     {
       "id": "execution-model",
-      "title": "Execution model: SMs, warps, threads",
+      "title": "Execution model: SMs, blocks, warps, threads",
       "blocks": [
         {
-          "p": "A GPU is an array of <strong>Streaming Multiprocessors</strong> (SMs) — an H100 SXM has 132 — that execute independently. Each SM packs many CUDA cores / streaming processors (SPs), tensor cores, a large register file, and on-chip shared memory / L1. Programming is <strong>SIMT</strong> (single-instruction, multiple-thread): all threads in a group run the same instruction on different data."
-        },
-        {
-          "h": "The CUDA hierarchy"
+          "p": "A GPU is an array of <strong>streaming multiprocessors</strong> (SMs) that run independently: 108 on an A100, 132 on an H100 SXM, 148 on a B200. Each SM holds many <strong>streaming processors</strong> (SPs, NVIDIA's \"CUDA cores\") that execute threads in parallel, plus tensor cores, registers and its own fast memory. You scale the chip up by adding SMs. The software side has a matching hierarchy:"
         },
         {
           "table": {
@@ -83,41 +115,59 @@ registerLecture({
             ],
             "rows": [
               [
-                "thread",
-                "one lane / SP",
-                "private registers"
+                "Thread",
+                "one lane of an SP",
+                "its own registers"
               ],
               [
-                "warp (32 threads)",
-                "executes in lockstep on an SM",
-                "registers (+ warp shuffles)"
+                "Warp: 32 consecutive threads",
+                "issued as one instruction on an SM",
+                "registers, exchanged by warp shuffles"
               ],
               [
-                "block (group of warps)",
-                "pinned entirely to one SM",
-                "that SM's shared memory; can sync"
+                "Block: a group of warps",
+                "runs on one SM from start to finish",
+                "that SM's shared memory"
               ],
               [
-                "grid (all blocks)",
-                "spread across all SMs",
+                "Grid: all blocks",
+                "spread over all SMs",
                 "global memory (HBM)"
               ]
             ]
           }
         },
         {
-          "p": "Two facts drive everything downstream. (1) A <strong>warp</strong> is 32 consecutively-numbered threads that issue the <em>same</em> instruction together. (2) A <strong>block</strong> is scheduled as a unit onto one SM, so its threads share that SM's fast shared memory and can synchronize cheaply — but anything that must cross blocks has to round-trip through slow global memory."
+          "p": "In the slide's example a block has 256 threads, which makes 8 warps, and the SM has 4 warp schedulers, so each scheduler looks after 2 of them. Threads in a block can share data and synchronize cheaply. Anything that crosses from one block to another goes through slow global memory."
         },
         {
-          "callout": "<strong>Control divergence.</strong> Because a warp is SIMT, an <code>if/else</code> whose threads disagree doesn't branch — the warp executes <em>both</em> paths with inactive lanes masked off, serializing the work (up to #paths slowdown). Conditionals are legal but cost throughput; keep branches warp-aligned.",
+          "h": "Switching warps hides latency"
+        },
+        {
+          "p": "GPU threads are lightweight: they can be stopped and started again at almost no cost, because a resident warp keeps its registers on the chip. When one warp waits for data, its scheduler issues from another one in the next cycle. A CPU would try to avoid the wait with a cache; a GPU fills it with other work."
+        },
+        {
+          "anim": "warpswitch"
+        },
+        {
+          "p": "The price is register space. An H100 SM has 65,536 32-bit registers and room for 64 warps, or 2,048 threads. All 64 fit only if each thread uses at most 32 registers. At 256 registers per thread, 8 warps fit. <strong>Occupancy</strong> is the number of resident warps divided by that maximum."
+        },
+        {
+          "callout": "High occupancy is not a goal in itself. Kernels that hold large tiles in registers and shared memory, such as matmul and FlashAttention, are often fastest at <em>low</em> occupancy, because a value that is reused on the chip never has to be waited for.",
           "kind": "pitfall"
         },
         {
-          "p": "<strong>Occupancy</strong> = resident warps ÷ the SM's max warps, capped by registers/thread, shared-memory/block, and block size. More resident warps means more latency to hide behind (something to run while others wait on HBM). But occupancy is <em>not</em> a target to maximize: register- and shared-memory-hungry kernels (FlashAttention, CUTLASS GEMMs) often run faster at <em>low</em> occupancy because data reuse beats latency hiding."
+          "h": "Lever 1: avoid control divergence"
         },
         {
-          "callout": "TPUs and most accelerators share the GPU's shape — lightweight control, a big fast matmul unit, fast on-chip memory — but drop the warp abstraction (everything is block/tile granularity). The differences that matter at scale are mostly <em>networking</em> (the parallelism lecture), not the core compute model.",
-          "kind": "connection"
+          "p": "GPUs are programmed as <strong>SIMT</strong> (single instruction, multiple threads): you write code for one thread, and the 32 threads of a warp execute the same instruction on different data. An <code>if</code> that sends threads of one warp to different sides breaks this. The warp has to run <em>both</em> sides, one after the other, with the lanes that don't belong masked off."
+        },
+        {
+          "code": "// 8 threads for illustration; a real warp has 32\nif (thread < 4) { A; B; }   // threads 0-3 work, 4-7 are masked\nelse            { X; Y; }   // threads 4-7 work, 0-3 are masked\nZ;                          // everyone again, if the warp has rejoined",
+          "lang": "cpp"
+        },
+        {
+          "p": "Every thread has 3 instructions to run. The warp issues 5 (A, B, X, Y, Z), so 24 of \\(5 \\times 8 = 40\\) lane slots do useful work: 60%. Since the Volta generation each thread has its own program counter, so the hardware may interleave the two sides and even run Z once for each half. In the slide's timeline that makes 6 issues and 50%. Branches that split <em>between</em> warps cost nothing extra, so sort or pad the data to make each warp agree, or replace small branches by masked arithmetic."
         }
       ]
     },
@@ -126,125 +176,374 @@ registerLecture({
       "title": "The memory hierarchy: registers → SRAM → L2 → HBM",
       "blocks": [
         {
-          "p": "Closer to the SM means faster, smaller, and far more expensive per byte. Registers and L1/shared memory live <em>inside</em> the SM; the L2 cache is shared on-die across SMs; HBM/DRAM is the stack of memory chips next to the die. Representative H100-class numbers (orders of magnitude matter more than exact digits):"
+          "p": "The closer memory is to the SM, the faster, smaller and more expensive it is. Registers and shared memory (which doubles as L1 cache) sit <em>inside</em> each SM. The L2 cache is on the die and serves all SMs. Global memory is HBM: stacks of DRAM next to the die. For an H100:"
         },
         {
           "table": {
             "head": [
               "Level",
-              "Scope",
+              "Visible to",
               "Size",
-              "Bandwidth",
-              "Latency"
+              "Bandwidth, whole chip",
+              "Latency (slides)"
             ],
             "rows": [
               [
                 "Registers",
-                "per-thread",
-                "256 KB / SM",
-                "~100s TB/s (aggregate)",
+                "one thread",
+                "256 KB per SM",
+                "~400 TB/s",
                 "~1 cycle"
               ],
               [
-                "Shared mem / L1 (SRAM)",
-                "per-block",
-                "up to 228 KB / SM",
-                "~33 TB/s aggregate (2026 lecture estimate)",
-                "~20–30 cyc"
+                "Shared memory / L1 (SRAM)",
+                "one block",
+                "256 KB per SM",
+                "~33 TB/s",
+                "~20–33 cycles"
               ],
               [
-                "L2 cache",
-                "whole GPU",
-                "~50 MB",
-                "~12 TB/s (2026 lecture estimate)",
-                "~150–250 cyc"
+                "L2 cache (SRAM)",
+                "all blocks",
+                "50 MB",
+                "~5.5 TB/s measured",
+                "~200 cycles"
               ],
               [
-                "HBM / DRAM (global)",
-                "whole GPU",
+                "Global memory (HBM)",
+                "all blocks",
                 "80 GB",
                 "3.35 TB/s",
-                "~400–800 cyc"
+                "~290 cycles"
               ]
             ]
           }
         },
         {
-          "callout": "Think of it as <strong>warehouse : DRAM :: factory : SRAM</strong>. The warehouse (HBM) holds everything but is far and slow; the factory floor (SRAM) is blazing fast but tiny. The lecture's rule of thumb: SRAM is ~8× faster than DRAM and ~100× more expensive per byte. <em>Fast kernels minimize trips to the warehouse</em> — stage data into SRAM, do all the work there, write back once.",
+          "p": "NVIDIA doesn't publish the on-chip bandwidths. The first two are the rough estimates used in Lecture 6, and the L2 figure is a measurement quoted in the scaling book; other sources go up to about 12 TB/s. The ratios are what matters: each step outward costs roughly an order of magnitude somewhere. By the lecture's rule of thumb, SRAM is about 8× faster than DRAM and about 100× more expensive per byte, which is why it stays small."
+        },
+        {
+          "callout": "Horace He's picture: <strong>the chip is a factory and DRAM is the warehouse</strong>. The factory is fast, its floor is tiny, and the road to the warehouse is narrow. Fast kernels bring materials in once, do as much work as they can on the floor, and ship the result once.",
           "kind": "insight"
         },
         {
-          "p": "The memory <em>model</em> mirrors the hardware: a thread's registers are private, a block's shared memory is shared among its warps, and anything global lives in HBM. The art of a GPU kernel is choosing what to hoist into registers/SRAM and how long to keep it there."
+          "h": "Lever 5: coalesce memory accesses"
         },
         {
-          "h": "Coalescing and DRAM bursts"
+          "p": "DRAM isn't read one number at a time. The slow step copies a row of cells to the sense amplifiers; after that, neighboring bytes are nearly free. So every read returns a whole <strong>burst</strong>: 4 bytes in the lecture's toy example with 16 bytes of memory, at least 128 bytes in practice. That is room for 32 fp32 values, one for each thread of a warp."
         },
         {
-          "p": "DRAM is read in <strong>bursts</strong>: a whole row is copied to the sense amplifiers, so each access returns a fixed-size chunk (a 32-/128-byte transaction). A warp's 32 loads are <em>coalesced</em> if their addresses fall in the same burst → one transaction serves all 32. If threads stride apart (e.g. walking down columns of a row-major matrix), you pay up to 32 separate transactions. With 32-byte sectors and fp32 values, each fetch uses 4 of its 32 bytes, so about 8× the needed bandwidth is spent."
+          "p": "The accesses of a warp are <strong>coalesced</strong> if they all fall in the same burst. One transaction then serves 32 threads. For a row-major matrix of fp32 values with 4,096 columns:"
         },
         {
-          "callout": "Same FLOPs, wrong layout, very different speed. An uncoalesced access pattern can turn a compute-bound matmul into a memory-bound crawl. The fix — tiling — happens to also <em>coalesce</em> the loads, which is part of why it wins twice.",
+          "ul": [
+            "<strong>Thread \\(i\\) reads column \\(i\\) of the same row.</strong> The addresses are 4 bytes apart, so one 128-byte burst serves the warp.",
+            "<strong>Thread \\(i\\) reads row \\(i\\) of the same column.</strong> The addresses are 16 KB apart, so it takes 32 bursts, and 31 of 32 values in each are thrown away unless something else needs them soon."
+          ]
+        },
+        {
+          "p": "The slide says that threads \"moving along rows\" are not coalesced. That describes thread \\(i\\) walking along <em>its own</em> row \\(i\\): at any moment the 32 threads are in 32 different rows. If the threads walk down the matrix side by side instead, they read one stretch of a row together at every step. A rule that is hard to misread: <strong>consecutive threads should touch consecutive addresses</strong>."
+        }
+      ]
+    },
+    {
+      "id": "tensor-cores",
+      "title": "Matmul hardware: tensor cores and TPUs",
+      "blocks": [
+        {
+          "p": "The first people to use GPUs for linear algebra encoded matrices as textures and had the shader hardware multiply them (Larsen &amp; McAllister, 2001). Matmul is now what the chip is built around. Since the V100, NVIDIA GPUs have <strong>tensor cores</strong>, circuits that multiply small matrices in one instruction. On an H100 they reach about 990 TFLOP/s in bf16, while the ordinary cores reach 67 in fp32. That gap of more than 10× is why models are designed so that nearly all their FLOPs are matmuls."
+        },
+        {
+          "h": "TPUs: the same idea with fewer parts"
+        },
+        {
+          "p": "GPUs, TPUs and most other accelerators agree on the core: <strong>lightweight control, a big and fast matmul unit, and fast memory</strong> close by. The names differ, and one of them is a trap. NVIDIA's \"tensor core\" is a matmul circuit inside an SM. Google's \"TensorCore\" is the whole processor core."
+        },
+        {
+          "table": {
+            "head": [
+              "GPU",
+              "TPU",
+              "H100",
+              "TPU v5p"
+            ],
+            "rows": [
+              [
+                "SM",
+                "TensorCore",
+                "132",
+                "2"
+              ],
+              [
+                "Warp scheduler",
+                "VPU slot",
+                "528",
+                "8"
+              ],
+              [
+                "Tensor core",
+                "MXU (matrix unit)",
+                "528",
+                "8"
+              ],
+              [
+                "Shared memory",
+                "VMEM",
+                "32 MB",
+                "128 MB"
+              ],
+              [
+                "Registers",
+                "vector registers",
+                "32 MB",
+                "256 KB"
+              ],
+              [
+                "Peak bf16",
+                "",
+                "990 TFLOP/s",
+                "459 TFLOP/s"
+              ],
+              [
+                "HBM bandwidth",
+                "",
+                "3.35 TB/s",
+                "2.8 TB/s"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Divide peak by the number of matmul units: about 1.9 TFLOP/s for each H100 tensor core and 57 for each MXU, 30 times as much. A TPU is a few very large units, and a GPU is hundreds of small ones. A TPU also has <strong>no warps, only blocks</strong>. That saves the hardware for switching threads and the registers behind it. In exchange, the compiler has to plan data movement ahead of time, and the chip is less flexible on work that isn't matmul. The other big difference is the network between chips, which is a topic for Lecture 8."
+        },
+        {
+          "h": "Inside the MXU: a systolic array"
+        },
+        {
+          "p": "The MXU is a grid of multiply-add cells, 128×128 on most TPUs and 256×256 from v6e on. The weights sit still in the cells. Inputs move one cell to the right per tick, partial sums move one cell down, and no cell ever addresses memory."
+        },
+        {
+          "anim": "systolic"
+        },
+        {
+          "p": "The large grid has a cost: it only comes in one size. Matrices smaller than the array are padded up to it. A \\(128 \\times 130\\) weight matrix on a 128×128 array takes two loads, and the second one uses 2 of its 128 columns. The GPU version of this problem appears below under tiling."
+        },
+        {
+          "callout": "Peak FLOP/s has a fine print too. NVIDIA's headline of <strong>1,979 bf16 TFLOP/s</strong> for the H100 assumes 2:4 sparsity, where two of every four weights are zero and skipped. For the dense matmuls in this course the number is about 990.",
           "kind": "pitfall"
+        },
+        {
+          "h": "The memory wall"
+        },
+        {
+          "p": "Matmul units made compute grow faster than anything that feeds it. Over 20 years (Gholami et al.):"
+        },
+        {
+          "table": {
+            "head": [
+              "",
+              "Growth in 20 years",
+              "Every 2 years"
+            ],
+            "rows": [
+              [
+                "Peak server FLOP/s",
+                "60,000×",
+                "3.0×"
+              ],
+              [
+                "DRAM bandwidth",
+                "100×",
+                "1.6×"
+              ],
+              [
+                "Interconnect bandwidth",
+                "30×",
+                "1.4×"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Compute gained a factor of 600 on DRAM. The first question about a slow kernel is therefore rarely \"how many FLOPs?\" but \"can memory keep up?\" The next section makes that question precise."
         }
       ]
     },
     {
       "id": "roofline",
-      "title": "Compute-bound vs memory-bound: the roofline",
+      "title": "Compute-bound or memory-bound: the roofline",
       "blocks": [
         {
-          "p": "Every kernel is limited by either compute (peak FLOP/s) or memory (peak bytes/s) — never both at once. Which one is set by <strong>arithmetic intensity</strong> \\(I = \\text{FLOPs} / \\text{bytes moved}\\) (bytes to/from HBM). The roofline model makes this exact:"
+          "p": "Measure the throughput of square matmuls on an A100, from tiny up to 4,096 on a side, and you get a curve that climbs, bends, and then jumps up and down in a plateau near 250 TFLOP/s. The climb is explained by the <strong>roofline</strong>. The jumps are explained by tiles and waves, two sections further on."
         },
         {
-          "math": "\\text{attainable FLOP/s} \\;=\\; \\min\\!\\big(\\pi_{\\text{peak}},\\; I \\cdot \\beta\\big), \\qquad I_{\\text{ridge}} \\;=\\; \\frac{\\pi_{\\text{peak}}}{\\beta}"
+          "p": "The roofline compares two times. A kernel needs \\(\\text{FLOPs}/P_{\\max}\\) seconds of arithmetic and \\(\\text{bytes}/B\\) seconds of memory traffic. In the best case they overlap completely, and the larger one decides. With the <strong>arithmetic intensity</strong> \\(I = \\text{FLOPs}/\\text{bytes moved}\\), that reads:"
         },
         {
-          "p": "Below the <strong>ridge point</strong> \\(I_{\\text{ridge}}\\) you are memory-bound (the \\(I\\cdot\\beta\\) slope); above it, compute-bound (the flat \\(\\pi_{\\text{peak}}\\) roof). Plug in an H100: \\(\\pi_{\\text{peak}} \\approx 990\\,\\text{TFLOP/s}\\) (dense bf16), \\(\\beta = 3.35\\,\\text{TB/s}\\), so \\(I_{\\text{ridge}} \\approx 295\\) FLOP/byte. (A100 bf16: \\(312/2.0 \\approx 156\\).)"
+          "math": "\\text{attainable FLOP/s} \\;=\\; \\min\\!\\big(P_{\\max},\\; B \\cdot I\\big), \\qquad I_{\\text{ridge}} \\;=\\; \\frac{P_{\\max}}{B}"
         },
         {
-          "callout": "On an H100 you must do <strong>~300 bf16 FLOPs for every byte you pull from HBM</strong> just to keep the tensor cores busy. Anything less and the matmul units idle, waiting on memory. That single ratio — compute ÷ bandwidth — is the design constraint behind fusion, tiling, and FlashAttention.",
+          "p": "Below the <strong>ridge point</strong> a kernel is memory-bound, on the slope \\(B \\cdot I\\). Above it, it is compute-bound, under the flat roof \\(P_{\\max}\\). For bf16:"
+        },
+        {
+          "table": {
+            "head": [
+              "Chip",
+              "Peak bf16",
+              "HBM bandwidth",
+              "Ridge (FLOP/byte)"
+            ],
+            "rows": [
+              [
+                "A100",
+                "312 TFLOP/s",
+                "2.0 TB/s",
+                "~156"
+              ],
+              [
+                "TPU v5p",
+                "459 TFLOP/s",
+                "2.8 TB/s",
+                "~164"
+              ],
+              [
+                "TPU v5e",
+                "197 TFLOP/s",
+                "0.82 TB/s",
+                "~240"
+              ],
+              [
+                "H100 SXM",
+                "990 TFLOP/s",
+                "3.35 TB/s",
+                "~295"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "An H100 has to do <strong>about 300 bf16 FLOPs for every byte it pulls from HBM</strong>, or its tensor cores wait. Each memory level has a roof of its own: a kernel that works from shared memory meets a much higher bandwidth line and needs far less reuse.",
           "kind": "insight"
         },
         {
           "h": "Do the arithmetic"
         },
         {
-          "p": "<strong>Elementwise ReLU</strong> (read \\(x\\), write \\(x\\), 1 FLOP): in fp32 you move 8 bytes/element → \\(I = 1/8 = 0.125\\); in fp16, 4 bytes → \\(I = 0.25\\) FLOP/byte. Those are about 2,400× and 1,200× below the ridge → hopelessly <em>memory-bound</em>. Runtime is set by bytes moved, so halving precision ~halves the time. Normalization, softmax, and activations all live here."
+          "p": "<strong>Elementwise ReLU</strong> reads \\(x\\), does one operation and writes the result. In fp32 that is 8 bytes per FLOP, so \\(I = 0.125\\) FLOP/byte; in fp16 it is 4 bytes and \\(I = 0.25\\). (The slides count bytes per FLOP, the inverse.) That is more than 1,000 times below the ridge. The run time is the time to move the bytes, so fp16 halves it. Normalization, softmax and additions are in the same region."
         },
         {
-          "math": "I_{\\text{matmul}}(n) \\;=\\; \\frac{2n^3}{2\\,(3n^2)} \\;=\\; \\frac{n}{3}\\ \\text{FLOP/byte} \\quad(\\text{square } n\\times n,\\ \\text{fp16, each element crosses HBM once})"
+          "math": "I_{\\text{matmul}}(n) \\;=\\; \\frac{2n^3}{2\\,(3n^2)} \\;=\\; \\frac{n}{3}\\ \\text{FLOP/byte} \\quad(n\\times n,\\ \\text{bf16, each element crosses HBM once})"
         },
         {
-          "p": "<strong>Matmul</strong> is the opposite: it touches \\(3n^2\\) elements but does \\(2n^3\\) FLOPs, so intensity <em>can</em> grow with \\(n\\). The \\(n/3\\) figure is the best case, where on-chip memory reuses every element perfectly; it clears the H100 ridge once \\(n \\gtrsim 900\\). With no reuse, both operands are fetched for every multiply-add and \\(I \\approx 0.5\\) FLOP/byte at any size. Tiles of side \\(T\\) land in between, near \\(T/2\\) for large \\(n\\), which is why tiling matters. A GEMV (batch-1 decode) has nothing to reuse in the matrix: \\(I \\approx 1\\), badly memory-bound. Same op, different regime, decided by shape."
+          "p": "<strong>Matmul</strong> does \\(2n^3\\) FLOPs on only \\(3n^2\\) numbers, so its intensity can grow with size. With perfect reuse on the chip it passes the H100 ridge at \\(n \\approx 900\\). Without reuse, every multiply-add fetches two operands, and \\(I = 0.5\\) at any size."
+        },
+        {
+          "p": "<strong>A batch of \\(b\\) tokens times a large weight matrix</strong> moves mostly weights: \\(2bDF\\) FLOPs for \\(2DF\\) bytes, so \\(I \\approx b\\). An H100 needs about 300 tokens at a time to keep busy, and a TPU v5e needs about 240. With \\(b = 1\\), one decoding step for one user, \\(I \\approx 1\\) and the chip runs at 0.3% of its peak. This is the starting point of Lecture 10 on inference."
         },
         {
           "chart": "roofline"
         },
         {
-          "callout": "Compute has outrun bandwidth for decades — the <em>AI memory wall</em> (Gholami et al.). Over 20 years, peak server FLOP/s grew ~3.0× every two years, DRAM bandwidth ~1.6× and interconnect ~1.4×. From A100 to H100 the bf16 ridge rose from 156 to 295 FLOP/byte, so more workloads slid onto the memory-bound side.",
-          "kind": "connection"
+          "h": "Six levers"
+        },
+        {
+          "p": "The lecture organizes performance work into six levers. Four of them change the bytes: <strong>low precision</strong>, <strong>fusion</strong>, <strong>recomputation</strong> and <strong>tiling</strong> all raise the intensity. <strong>Coalescing</strong> gets the full bandwidth \\(B\\) out of the memory. Avoiding <strong>control divergence</strong> is the only one that has nothing to do with memory. Divergence and coalescing are covered above; the other four follow."
         }
       ]
     },
     {
-      "id": "tensor-cores",
-      "title": "Tensor cores, precision, and throughput",
+      "id": "precision",
+      "title": "Low precision: fewer bits to move",
       "blocks": [
         {
-          "p": "Since Volta, GPUs have <strong>tensor cores</strong> — dedicated matrix-multiply-accumulate units that do a small tile MMA (e.g. a 16×16 block) per instruction. They make matmul <strong>&gt;10× faster</strong> than generic floating-point ops on the same chip, which is why the single most important move in GPU programming is casting your computation as matmul."
+          "p": "Halving the bits wins twice. There are half as many bytes to move, and tensor cores do about twice as many operations per second."
         },
         {
           "chart": "dtypes"
         },
         {
-          "p": "Low precision wins twice. (1) Tensor-core throughput roughly <em>doubles</em> each time you halve the bits (bf16 → fp8: about 1e15 → 2e15 FLOP/s). (2) Fewer bits = fewer bytes to move = higher arithmetic intensity and less memory pressure. Mixed precision keeps a higher-precision accumulator (fp32) so the matmul stays numerically stable while inputs ride in bf16/fp8."
+          "p": "The trick is to use few bits only where they don't hurt. A tensor core takes 16-bit inputs, keeps the full-precision product, and adds it to an <strong>fp32 accumulator</strong>. A sum over thousands of terms would otherwise lose the small ones. The same reasoning sorts the other operations:"
         },
         {
-          "callout": "Watch the asterisk. NVIDIA's headline <strong>1,979 bf16 TFLOP/s</strong> for the H100 is <em>with 2:4 structured sparsity</em>; the <strong>dense</strong> figure is ~990 TFLOP/s ≈ 1e15 FLOP/s. Always check dense-vs-sparse and the accumulation dtype before quoting a peak.",
-          "kind": "key"
+          "table": {
+            "head": [
+              "Operations",
+              "Format",
+              "Why"
+            ],
+            "rows": [
+              [
+                "Matmul; most pointwise ops (relu, tanh, add, multiply)",
+                "16 bits are fine",
+                "errors stay small, relative to the value"
+              ],
+              [
+                "Sums, softmax, normalization; adding small updates to large weights",
+                "FP32 for the running value",
+                "needs <strong>precision</strong>: small terms vanish next to large ones"
+              ],
+              [
+                "exp, log, pow, loss functions",
+                "FP32 or BF16",
+                "needs <strong>range</strong>: FP16 overflows above 65,504"
+              ]
+            ]
+          }
         },
         {
-          "p": "Occupancy interacts here: low-precision tiles use fewer registers and less shared memory, so you can fit larger tiles. But tensor cores are so fast that matmul kernels are usually bound by <em>feeding</em> them (shared-memory bandwidth, async copies), not by occupancy. The job is keeping the matmul unit fed, not maximizing resident warps."
+          "h": "FP8 comes in two flavors"
+        },
+        {
+          "p": "With 8 bits, every exponent bit is taken from the mantissa. <strong>E4M3</strong> has 4 exponent and 3 mantissa bits: finer steps, but a largest value of 448. <strong>E5M2</strong> reaches 57,344 with coarser steps. The number that the slides store as 0.395 in FP16 becomes 0.40625 in E4M3 and 0.375 in E5M2. Early FP8 recipes used E4M3 for weights and activations and E5M2 for gradients, which vary more in size."
+        },
+        {
+          "h": "Microscaling: a scale for every small block"
+        },
+        {
+          "p": "One scale factor for a whole tensor lets a single outlier push everything else toward zero. The newer formats give each short run of values its own scale. NVIDIA's Blackwell chips support them in the tensor cores:"
+        },
+        {
+          "table": {
+            "head": [
+              "Format",
+              "Element",
+              "Scale",
+              "Bits per value"
+            ],
+            "rows": [
+              [
+                "MXFP8",
+                "E4M3",
+                "one power of two (E8M0) per 32 values",
+                "8.25"
+              ],
+              [
+                "MXFP4",
+                "E2M1",
+                "one power of two (E8M0) per 32 values",
+                "4.25"
+              ],
+              [
+                "NVFP4",
+                "E2M1",
+                "one E4M3 number per 16 values",
+                "4.5"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Four bits leave 16 codes: \\(\\pm\\{0, 0.5, 1, 1.5, 2, 3, 4, 6\\}\\). The scale does most of the work, so it gets finer and more frequent. (The slide titled MXFP4 describes one E4M3 scale per 16 values, which is what NVIDIA calls NVFP4.)"
+        },
+        {
+          "p": "Block scales make a <strong>transpose</strong> awkward. The scales belong to groups of 32 neighbors along one axis, and after a transpose those neighbors are no longer together. Training needs both directions, since the backward pass multiplies by the transposed weights and activations. The MXFP8 recipe from NVIDIA therefore quantizes each tensor twice from the BF16 original, once along the rows and once along the columns."
+        },
+        {
+          "callout": "FP8 doesn't make training twice as fast. In the MXFP8 recipe only the large matmuls (the Q/K/V and output projections and the MLP) run in 8 bits; attention's own matmuls, softmax, norms, activations and additions stay in BF16. If those matmuls take half of a step and run twice as fast, the step gets 25% shorter. The lecture puts the saving at roughly 20–30%.",
+          "kind": "pitfall"
+        },
+        {
+          "p": "The quality holds up so far. The MXFP8 paper trained an 8B model on 15T tokens and ended within 0.5% of BF16 in validation perplexity. The NVFP4 paper trained a 12B model on 10T tokens with accuracy close to FP8, keeping the first 2 and the last 8 blocks in BF16."
         }
       ]
     },
@@ -253,42 +552,86 @@ registerLecture({
       "title": "Making kernels fast: fusion, recomputation, tiling",
       "blocks": [
         {
-          "p": "Given the roofline, the playbook is mechanical: <strong>cut bytes moved</strong> and <strong>reuse data in SRAM</strong>. The lecture lists six levers (control divergence, low precision, fusion, recomputation, coalescing, tiling); the three that dominate ML kernels are fusion, recomputation, and tiling."
+          "h": "Fusion: stop shipping to the warehouse"
         },
         {
-          "h": "Fusion — stop shipping to the warehouse"
+          "p": "In eager PyTorch every operation is its own kernel: it reads its inputs from HBM and writes its output back, even if the next kernel needs that output right away. Computing \\(\\sin^2 x + \\cos^2 x\\) launches <strong>5 kernels</strong> (sin, square, cos, square, add). Between them they move the full array 11 times: 2 transfers for each of the four unary kernels and 3 for the add. Fused into <strong>one kernel</strong>, the same math reads \\(x\\) once and writes once."
         },
         {
-          "p": "Treat the GPU as a factory and HBM as a warehouse. Each unfused op ships its inputs in from the warehouse and writes results back out — pure overhead if the next op needs them immediately. Computing \\(\\sin^2 x + \\cos^2 x\\) naively launches <strong>5 kernels</strong> (5 HBM round-trips); fused, it is <strong>one</strong> kernel that reads \\(x\\) once and writes the result once. <code>torch.compile</code> finds these pointwise fusions automatically."
-        },
-        {
-          "code": "import torch\n\ndef f(x):\n    return torch.sin(x) ** 2 + torch.cos(x) ** 2\n\ny = f(x)                 # eager: ~5 pointwise kernels, 5 HBM round-trips\n\nfast = torch.compile(f)  # fused: ONE kernel, read x once, write y once\ny = fast(x)",
+          "code": "import torch\n\ndef f(x):\n    return torch.sin(x) ** 2 + torch.cos(x) ** 2\n\ny = f(x)                 # eager: 5 kernels, 11 array transfers\n\nfast = torch.compile(f)  # fused: 1 kernel, 2 array transfers\ny = fast(x)",
           "lang": "python"
         },
         {
-          "h": "Recomputation — trade FLOPs for bytes"
+          "p": "Simple fusions like this are found by a compiler, so <code>torch.compile</code> is close to free speed. Fusing across a softmax or a matmul takes a person who knows the math, as FlashAttention shows."
         },
         {
-          "p": "Backprop must keep activations around for the backward Jacobians. Stacking three sigmoids and saving every activation costs ~8 HBM read/writes at terrible intensity. <strong>Throw the activations away and recompute</strong> them in the backward pass: ~5/8 of the memory traffic, spending cheap FLOPs to save scarce bandwidth — a clear win on memory-bound ops. This is activation checkpointing (min-cut recomputation), and it is exactly what FlashAttention does in its backward pass."
+          "h": "Recomputation: spend FLOPs, save bytes"
         },
         {
-          "h": "Tiling — the big one"
+          "p": "Backprop stores activations in the forward pass and reads them again in the backward pass. If the kernel is memory-bound, it can be faster to throw them away and compute them a second time. Take three sigmoids in a row, each fused as well as possible:"
         },
         {
-          "p": "Split the matmul into tiles: load an \\(A\\)-tile and \\(B\\)-tile into shared memory, compute every partial product that uses them, then advance. Each input is read from HBM \\(N/T\\) times instead of \\(N\\) times (and \\(T\\) times from fast SRAM) — a factor-\\(T\\) cut in global reads, and the tile loads come out coalesced."
+          "table": {
+            "head": [
+              "Array transfers",
+              "Store activations",
+              "Recompute them"
+            ],
+            "rows": [
+              [
+                "Forward",
+                "1 read, 3 writes",
+                "1 read, 1 write"
+              ],
+              [
+                "Backward",
+                "3 reads, 1 write",
+                "2 reads, 1 write"
+              ],
+              [
+                "Total",
+                "8",
+                "5"
+              ]
+            ]
+          }
         },
         {
-          "math": "\\text{global reads per element:}\\quad N \\;\\longrightarrow\\; N/T \\qquad(\\text{a } T\\times \\text{ reduction})"
+          "p": "The recomputed version does more arithmetic and moves 5/8 of the bytes. On an operation 1,000 times below the ridge, the extra arithmetic costs next to nothing. Lecture 2 used the same idea, under the name activation checkpointing, to save memory <em>capacity</em>. Here it saves memory <em>bandwidth</em>."
         },
         {
-          "callout": "Tiling has two quantization cliffs. <strong>Tile quantization:</strong> if a matrix dim isn't a multiple of the tile, edge tiles are padded → wasted compute. <strong>Wave quantization:</strong> a 256×128 tile on a 1792² matmul makes \\(7\\times14 = 98\\) tiles, which fit an A100's 108 SMs → one clean wave; bump to 1793² and it's \\(8\\times15 = 120\\) tiles &gt; 108, so a <em>second</em> wave runs just 12 tiles while 96 SMs sit idle. A 0.06% bigger side can cost up to ~2× the time. \"Bigger is faster\" is really \"aligned to the hardware is faster.\"",
-          "kind": "pitfall"
+          "h": "Tiling: the big one"
+        },
+        {
+          "p": "A naive \\(N \\times N\\) matmul reads every input element from HBM \\(N\\) times. Tiling cuts the matrices into blocks that fit in shared memory. To compute one output tile, load a tile of \\(A\\) and a tile of \\(B\\), multiply them and add to the partial result, then load the next pair:"
+        },
+        {
+          "math": "C_{00} \\;=\\; A_{00}B_{00} + A_{01}B_{10} + A_{02}B_{20} + \\dots"
+        },
+        {
+          "p": "With tiles \\(T\\) wide, each element comes from HBM \\(N/T\\) times and is then used \\(T\\) times from shared memory: <strong>\\(T\\) times less global traffic</strong>. With \\(N = 4096\\) and \\(T = 256\\) that is 16 reads instead of 4,096. In roofline terms the intensity rises from 0.5 to about \\(T/2 = 128\\) FLOP/byte. A tile also loads as contiguous stretches of rows, so the reads are coalesced."
+        },
+        {
+          "h": "Why the throughput curve is jagged"
+        },
+        {
+          "p": "Tile size is a compromise between shared memory (tiles must fit), coalescing (loads should be whole bursts) and divisibility (tiles should fill the matrix). When the last one fails, throughput drops sharply:"
+        },
+        {
+          "ul": [
+            "<strong>Partial tiles.</strong> With 128-wide tiles, a \\(256 \\times 256\\) output takes 4 tiles. Add one row, and it takes 6, two of which do almost nothing but cost nearly as much.",
+            "<strong>Misaligned bursts.</strong> If the row length isn't a multiple of the burst, tiles start in the middle of one, and a row of a tile that fit in one burst now needs two. Padding the matrix fixes it.",
+            "<strong>Extra waves.</strong> The GPU hands tiles to SMs in rounds. On an A100 with 108 SMs and \\(256 \\times 128\\) tiles, \\(N = 1792\\) gives \\(7 \\times 14 = 98\\) tiles, which fit in one wave. \\(N = 1793\\) gives \\(8 \\times 15 = 120\\): a second wave runs 12 tiles while 96 SMs sit idle."
+          ]
         },
         {
           "chart": "waves"
         },
         {
-          "callout": "All three tricks are the same idea read through the roofline: the ~300 FLOP/byte compute:bandwidth ratio is the enemy. Fusion and recomputation <em>cut the bytes</em>; tiling <em>raises reuse</em> so each HBM byte feeds ~\\(T\\times\\) more FLOPs. Kernel design is bandwidth accounting.",
+          "p": "Real matmuls are a little more forgiving than this model. In Horace He's measurements the same step takes an A100 from above 60 TFLOP/s at \\(N = 1791\\) to 43 at \\(N = 1793\\)."
+        },
+        {
+          "callout": "Andrej Karpathy's \"most dramatic optimization\" for nanoGPT was raising the vocabulary size from 50,257 to 50,304, the next multiple of 64. The matrix got larger, the added rows were useless, and training ran about <strong>25% faster</strong>, because the aligned shape goes down a better kernel path. Make dimensions multiples of 64 or 128 unless you have a reason not to.",
           "kind": "insight"
         }
       ]
@@ -298,68 +641,126 @@ registerLecture({
       "title": "Putting it together: FlashAttention",
       "blocks": [
         {
-          "p": "Attention is \\(\\text{softmax}(QK^\\top/\\sqrt{d})\\,V\\) — two matmuls, \\(QK^\\top\\) and then \\(PV\\) with \\(P\\) the softmax output. The naive implementation materializes \\(N\\times N\\) matrices in HBM: write the scores \\(S\\), read them back for the softmax, write \\(P\\), read it again for the \\(V\\) matmul. That is \\(O(N^2)\\) memory and \\(O(Nd + N^2)\\) HBM traffic — memory-bound, and a big part of why long context is expensive."
+          "p": "Given \\(Q\\), \\(K\\) and \\(V\\), attention is two matmuls with a softmax between them: \\(S = QK^\\top/\\sqrt{d}\\), \\(P = \\text{softmax}(S)\\), \\(O = PV\\). Done as separate kernels, it writes the \\(N \\times N\\) matrix \\(S\\) to HBM, reads it for the softmax, writes \\(P\\), and reads that for the last matmul. For \\(N = 1024\\) tokens and \\(d = 64\\) per head, \\(S\\) has 16 times as many entries as \\(Q\\). Most of the traffic is intermediate results that nobody wants to keep."
         },
         {
-          "p": "<strong>FlashAttention</strong> (Dao et al. 2022) is this entire lecture applied to attention: <em>tile</em> the \\(Q/K/V\\) matmuls so blocks of \\(S\\) live only in SRAM, <em>fuse</em> the exponential/softmax into the same kernel, and never write the full \\(S\\) to HBM. The result is \\(O(N)\\) extra memory and \\(O(N^2 d^2 / M)\\) HBM accesses for an SRAM of size \\(M\\). Traffic is still quadratic in \\(N\\); it shrinks by a factor of about \\(M/d^2\\), which is large for typical head dimensions. The result is <strong>exact</strong>, not an approximation."
+          "p": "<strong>FlashAttention</strong> (Dao et al. 2022) keeps them on the chip. It <em>tiles</em> \\(Q\\), \\(K\\) and \\(V\\), <em>fuses</em> the matmuls and the softmax into one kernel, and in the backward pass <em>recomputes</em> \\(S\\) and \\(P\\) tile by tile. The result is exact, and on GPT-2 medium on an A100 the paper measured:"
         },
         {
-          "h": "The one hard part — online softmax"
+          "table": {
+            "head": [
+              "",
+              "Standard",
+              "FlashAttention",
+              "Change"
+            ],
+            "rows": [
+              [
+                "GFLOPs",
+                "66.6",
+                "75.2",
+                "13% more"
+              ],
+              [
+                "HBM reads and writes",
+                "40.3 GB",
+                "4.4 GB",
+                "9× less"
+              ],
+              [
+                "Run time",
+                "41.7 ms",
+                "7.3 ms",
+                "5.7× less"
+              ]
+            ]
+          }
         },
         {
-          "p": "Softmax needs a row max and a row sum, but tiling only ever sees one block of the row at a time. <strong>Online softmax</strong> (Milakov &amp; Gimelshein 2018) keeps a running max \\(m\\) and running denominator \\(\\ell\\), and on each new tile rescales the accumulator by \\(e^{\\,m_{\\text{old}} - m_{\\text{new}}}\\) — a telescoping update that produces the <em>exact</em> softmax tile-by-tile, never needing the whole row in memory."
+          "p": "It does <em>more</em> arithmetic and takes a sixth of the time. The run time follows the bytes, as the roofline says it should for a memory-bound kernel."
         },
         {
-          "math": "m_i = \\max\\!\\big(m_{i-1},\\, \\tilde m_i\\big), \\qquad \\ell_i = e^{\\,m_{i-1}-m_i}\\,\\ell_{i-1} \\;+\\; \\textstyle\\sum_j e^{\\,x_{ij}-m_i}"
+          "h": "The hard part: online softmax"
         },
         {
-          "code": "m, l, acc = -inf, 0.0, 0.0          # running max, denom, output accumulator\nfor S_blk, V_blk in tiles_of_the_row:   # one K/V tile at a time, kept in SRAM\n    m_new = max(m, S_blk.max())\n    scale = exp(m - m_new)              # rescale the old partial results\n    p     = exp(S_blk - m_new)\n    l     = l * scale + p.sum()\n    acc   = acc * scale + p @ V_blk\n    m     = m_new\nout = acc / l                           # == exact softmax(S) @ V",
+          "p": "The matmuls tile as before. Softmax is the obstacle, since dividing by the row sum seems to need the whole row, and a tile holds only a piece of it. A numerically safe softmax also subtracts the row maximum first, so it needs that too. <strong>Online softmax</strong> (Milakov &amp; Gimelshein 2018) keeps a running maximum \\(m\\) and a running sum \\(\\ell\\), stored relative to \\(m\\). When a new tile raises the maximum, the old sum is rescaled:"
+        },
+        {
+          "math": "m_{\\text{new}} = \\max\\!\\big(m,\\; \\textstyle\\max_j x_j\\big), \\qquad \\ell_{\\text{new}} = e^{\\,m-m_{\\text{new}}}\\,\\ell \\;+\\; \\textstyle\\sum_j e^{\\,x_j-m_{\\text{new}}}"
+        },
+        {
+          "p": "Check it on the scores \\((0, 1 \\mid 3, 2)\\) in two tiles. The first gives \\(m = 1\\) and \\(\\ell = e^{-1} + 1 = 1.368\\). The second raises the maximum to 3, so \\(\\ell = 1.368\\,e^{-2} + 1 + e^{-1} = 1.553\\). The whole row at once gives \\(e^{-3} + e^{-2} + 1 + e^{-1} = 1.553\\), the same. The output is accumulated and rescaled the same way:"
+        },
+        {
+          "code": "m, l, acc = -inf, 0.0, 0.0          # running max, sum, output\nfor S_blk, V_blk in tiles_of_the_row:   # one K/V tile at a time, in SRAM\n    m_new = max(m, S_blk.max())\n    scale = exp(m - m_new)              # correct the old partial results\n    p     = exp(S_blk - m_new)\n    l     = l * scale + p.sum()\n    acc   = acc * scale + p @ V_blk\n    m     = m_new\nout = acc / l                           # equals softmax(S) @ V",
           "lang": "python"
         },
         {
-          "callout": "FlashAttention is the canonical proof that <strong>GPU performance = matmul + data movement</strong>: tiling, fusion, online recurrence, and backward recomputation, all aimed at the memory hierarchy. Lecture 6 generalizes this to writing your own CUDA/Triton kernels — the same four tricks reappear there.",
-          "kind": "connection"
+          "h": "What it saves, and what it doesn't"
         },
         {
-          "callout": "<strong>Spring 2026 evolution:</strong> Retitled <em>GPUs, TPUs</em> — adding <strong>TPU systolic-array MXUs</strong> vs. GPU Tensor Cores, explicit roofline equations, and low-precision <strong>FP8</strong> (E4M3/E5M2) plus microscaling formats: <strong>MXFP8</strong> (one power-of-two scale per 32 elements, so transposing changes the scale groups) and what the slide calls <strong>MXFP4</strong> with one E4M3 scale per 16 values. The latter matches NVIDIA's NVFP4; the OCP MXFP4 format uses 32-element blocks with a power-of-two scale. The lecture estimates ~20–30% training savings from FP8, not the full 2×.",
-          "kind": "note",
-          "title": "Spring 2026 update"
+          "p": "Extra memory drops from \\(O(N^2)\\) to \\(O(N)\\), because \\(S\\) and \\(P\\) are never stored. HBM traffic drops from \\(\\Theta(Nd + N^2)\\) to \\(\\Theta(N^2d^2/M)\\) for an on-chip memory of size \\(M\\). That is smaller by about \\(M/d^2\\), and still quadratic in \\(N\\): doubling the context still quadruples the traffic. Larger tiles mean fewer HBM accesses, until the tiles no longer fit in SRAM."
+        },
+        {
+          "callout": "FlashAttention shows the lecture's summary at work: <strong>GPU performance is matmul plus data movement</strong>. Access less (coalescing, fusion), work from shared memory (tiling), and trade arithmetic or accuracy for bytes (recomputation, quantization). Lecture 6 writes such kernels in Triton.",
+          "kind": "connection"
         }
       ]
     }
   ],
   "takeaways": [
-    "GPUs optimize throughput over latency: thousands of ALUs across SMs execute 32-wide SIMT warps, with thread blocks pinned to one SM sharing fast on-chip SRAM.",
-    "The memory hierarchy (registers → SRAM → L2 → HBM) spans orders of magnitude in capacity, bandwidth, and latency; fast kernels stage working sets in SRAM to minimize HBM trips.",
-    "Arithmetic intensity (FLOP/byte) against the hardware ridge (~295 on H100 dense bf16, ~156 on A100) separates memory-bound ops (elementwise, softmax, norm, GEMV) from compute-bound ops (large well-tiled matmuls).",
-    "Tensor cores accelerate matmul by &gt;10× and reward lower precision (H100 dense bf16 ~990 TFLOP/s, fp8 ~1,979 TFLOP/s); always verify dense vs. 2:4 sparse specs and accumulator dtype.",
-    "Fusion and recomputation reduce HBM transfers; tiling with tile width \\(T\\) raises SRAM reuse for a \\(T\\times\\) cut in global reads, subject to tile-alignment and SM wave-quantization cliffs.",
-    "FlashAttention combines tiling, online softmax, fusion, and backward recomputation to compute exact attention in \\(O(N)\\) extra memory and \\(\\Theta(N^2 d^2 / M)\\) HBM accesses."
+    "A GPU trades latency for throughput: 100+ SMs run blocks of 32-thread warps, and a scheduler hides slow loads by switching to another resident warp. Threads of one warp that branch differently run both sides in turn.",
+    "Registers, shared memory, L2 and HBM differ by orders of magnitude in size and speed. HBM is read in bursts of at least 128 bytes, so consecutive threads should read consecutive addresses.",
+    "GPUs and TPUs share a design: light control, a big matmul unit, fast memory. A TPU has a few large systolic arrays (MXUs) and no warps; an H100 has 528 small tensor cores.",
+    "Attainable FLOP/s is \\(\\min(P_{\\max}, B \\cdot I)\\). The bf16 ridge is ~295 FLOP/byte on an H100, ~156 on an A100 and ~164 on a TPU v5p. Elementwise ops sit far below it; large matmuls with enough reuse sit above.",
+    "Fewer bits mean fewer bytes and faster tensor cores. MXFP8 and NVFP4 add a scale per 32 or 16 values, which makes transposes awkward; since only the matmuls run in FP8, it saves about 20–30% of training time.",
+    "Fusion and recomputation cut HBM transfers, and tiles of width \\(T\\) cut global reads by \\(T\\). Partial tiles, misaligned bursts and extra waves explain why one more row can cost a large part of the throughput.",
+    "FlashAttention combines tiling, fusion, online softmax and recomputation: exact attention with 13% more FLOPs, 9× less HBM traffic and 5.7× less time on GPT-2 medium."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 5 slides — GPUs (Tatsu Hashimoto)",
-      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%205%20-%20GPUs.pdf"
+      "label": "CS336 Lecture 5 slides: GPUs, TPUs (Tatsu Hashimoto)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_05.pdf"
     },
     {
-      "label": "Dao et al. 2022 — FlashAttention",
-      "url": "https://arxiv.org/abs/2205.14135"
+      "label": "How to Scale Your Model: TPUs",
+      "url": "https://jax-ml.github.io/scaling-book/tpus/"
     },
     {
-      "label": "Milakov & Gimelshein 2018 — Online softmax",
-      "url": "https://arxiv.org/abs/1805.02867"
+      "label": "How to Scale Your Model: GPUs",
+      "url": "https://jax-ml.github.io/scaling-book/gpus/"
     },
     {
-      "label": "Horace He — Making Deep Learning Go Brrrr",
+      "label": "Horace He: Making Deep Learning Go Brrrr",
       "url": "https://horace.io/brrr_intro.html"
     },
     {
-      "label": "Horace He — What Shapes Do Matrix Multiplications Like?",
+      "label": "Horace He: What Shapes Do Matrix Multiplications Like?",
       "url": "https://www.thonking.ai/p/what-shapes-do-matrix-multiplications"
     },
     {
-      "label": "Gholami et al. 2024 — AI and Memory Wall",
+      "label": "NVIDIA: Matrix multiplication performance (tiles and waves)",
+      "url": "https://docs.nvidia.com/deeplearning/performance/dl-performance-matrix-multiplication/index.html"
+    },
+    {
+      "label": "Gholami et al. 2024: AI and Memory Wall",
       "url": "https://arxiv.org/abs/2403.14123"
+    },
+    {
+      "label": "Mishra et al. 2025: Recipes for Pre-training LLMs with MXFP8",
+      "url": "https://arxiv.org/abs/2506.08027"
+    },
+    {
+      "label": "NVIDIA 2025: Pretraining LLMs with NVFP4",
+      "url": "https://arxiv.org/abs/2509.25149"
+    },
+    {
+      "label": "Dao et al. 2022: FlashAttention",
+      "url": "https://arxiv.org/abs/2205.14135"
+    },
+    {
+      "label": "Milakov & Gimelshein 2018: Online softmax",
+      "url": "https://arxiv.org/abs/1805.02867"
     },
     {
       "label": "NVIDIA H100 Tensor Core GPU datasheet",
@@ -370,57 +771,31 @@ registerLecture({
     {
       "id": 1,
       "section": "Execution model",
-      "q": "In a 32-thread warp, half the threads take the <code>if</code> branch and half take the <code>else</code>. Each path alone costs \\(c\\) cycles. How long does the warp take?",
+      "q": "In a 32-thread warp, 8 threads run <code>A; B; C;</code> and the other 24 run <code>X;</code>. Every instruction takes one issue slot. What share of the lane slots does useful work?",
       "options": [
-        "About \\(c\\): the two paths run side by side on different lanes",
-        "About \\(2c\\): the two paths run in turn, with idle lanes masked",
-        "About \\(c\\): the scheduler regroups threads into uniform warps",
-        "About \\(c/2\\): each path needs only half of the warp's threads"
+        "100%",
+        "37.5%",
+        "50%",
+        "25%"
       ],
       "answer": 1,
-      "explain": "A warp issues one instruction at a time, so divergent paths are serialized. Threads are not re-sorted into new warps, which is why branches should be warp-aligned."
+      "explain": "The warp issues A, B, C and X in turn, which is \\(4 \\times 32 = 128\\) lane slots. Useful are \\(8 \\times 3 + 24 \\times 1 = 48\\), or 37.5%. The two sides don't run side by side, because a warp issues one instruction at a time."
     },
     {
       "id": 2,
       "section": "Execution model",
-      "q": "A thread needs a value computed by a thread in a different block, on another SM. Which path does the CUDA model in the lecture provide?",
+      "q": "Every warp of a kernel repeats 5 cycles of work and then a 45-cycle wait for memory. How many resident warps does one scheduler need to be busy in every cycle?",
       "options": [
-        "Writing it to shared memory and reading it back",
-        "Passing it through registers with a warp shuffle",
-        "Reading it from the other SM's coherent L1 cache",
-        "Writing it to global memory and reading it back"
+        "9",
+        "5",
+        "45",
+        "10"
       ],
       "answer": 3,
-      "explain": "Shared memory belongs to one block and shuffles work inside one warp, so anything that crosses blocks goes through global memory."
+      "explain": "One warp has a period of 50 cycles and fills 5 of them, so \\(50/5 = 10\\) warps fill them all. Nine cover the wait but leave out the first warp's own work, and one slot in ten stays empty."
     },
     {
       "id": 3,
-      "section": "Memory hierarchy",
-      "q": "On an H100, all the threads of a block reuse the same 128 KB tile many times. Which is the fastest level that can hold it for them?",
-      "options": [
-        "Shared memory of one SM",
-        "Registers of one thread",
-        "The L2 cache of the chip",
-        "The HBM next to the die"
-      ],
-      "answer": 0,
-      "explain": "An SM offers up to 228 KB of shared memory that every thread in the block can read. One thread's registers hold only about 1 KB and are private; L2 and HBM fit the tile but are slower."
-    },
-    {
-      "id": 4,
-      "section": "Memory hierarchy",
-      "q": "SRAM is much faster than DRAM. By the lecture's account, why isn't all of a GPU's memory SRAM?",
-      "options": [
-        "It draws roughly 100× more power per read",
-        "It delivers less bandwidth as it gets larger",
-        "It costs roughly 100× more per byte",
-        "It can be written by only one SM at a time"
-      ],
-      "answer": 2,
-      "explain": "The lecture puts SRAM at about 8× faster but about 100× more expensive than DRAM, so it is kept small and close to the compute."
-    },
-    {
-      "id": 5,
       "section": "Memory hierarchy",
       "q": "A matrix is stored row-major with 4,096 fp32 columns. Each of a warp's 32 threads loads one element. Which pattern is coalesced?",
       "options": [
@@ -430,12 +805,38 @@ registerLecture({
         "Thread \\(i\\) reads column \\(32i\\) of one shared row"
       ],
       "answer": 2,
-      "explain": "Neighbouring columns of a row are adjacent in memory, so 32 fp32 loads fit in one 128-byte burst. Going down a column strides by 16 KB per thread, and a stride of 32 columns is already 128 bytes."
+      "explain": "Neighboring columns of a row are adjacent in memory, so 32 fp32 loads fit in one 128-byte burst. Going down a column strides by 16 KB per thread, and a stride of 32 columns is already 128 bytes."
+    },
+    {
+      "id": 4,
+      "section": "TPUs",
+      "q": "A weight-stationary systolic array holds a \\(64 \\times 64\\) weight matrix and processes 100 input rows of length 64. How many multiplies does it do per number read from memory, counting weights and inputs once each?",
+      "options": [
+        "About 39",
+        "About 64",
+        "About 100",
+        "About 0.5"
+      ],
+      "answer": 0,
+      "explain": "There are \\(100 \\times 64 \\times 64 = 409{,}600\\) multiplies and \\(64 \\times 64 + 100 \\times 64 = 10{,}496\\) reads, so about 39. Each input is used 64 times and each weight 100 times. Fetching both operands every time would give 0.5."
+    },
+    {
+      "id": 5,
+      "section": "TPUs",
+      "q": "A TPU core and a GPU's SM both pair light control with a fast matmul unit. What does the TPU do without, and what does that shift elsewhere?",
+      "options": [
+        "On-chip SRAM; every operand streams in from HBM",
+        "Warps; the compiler must plan around memory latency",
+        "A vector unit; softmax and norms run on the host",
+        "Large tiles; a matmul is split over many small units"
+      ],
+      "answer": 1,
+      "explain": "TPUs have blocks but no warps, so there is no hardware that switches to other threads during a load. The compiler has to schedule data movement ahead of time. They do have large on-chip memory and a vector unit, and their matmul units are larger than a GPU's."
     },
     {
       "id": 6,
       "section": "Roofline",
-      "q": "A kernel does \\(10^{12}\\) FLOPs and moves \\(10^{11}\\) bytes to and from HBM. The GPU peaks at \\(10^{15}\\) FLOP/s and \\(2\\times10^{12}\\) bytes/s. What is the best possible runtime under the roofline model?",
+      "q": "A kernel does \\(10^{12}\\) FLOPs and moves \\(10^{11}\\) bytes to and from HBM. The GPU peaks at \\(10^{15}\\) FLOP/s and \\(2\\times10^{12}\\) bytes/s. What is the best possible run time under the roofline model?",
       "options": [
         "50 ms",
         "1 ms",
@@ -448,106 +849,106 @@ registerLecture({
     {
       "id": 7,
       "section": "Roofline",
-      "q": "An H100 has a bf16 ridge point near 295 FLOP/byte. Suppose HBM bandwidth doubled and peak FLOP/s stayed the same. Where would the ridge move?",
+      "q": "A serving system multiplies a batch of 32 token vectors by large bf16 weight matrices that are read from HBM each time. The chip's ridge point is 256 FLOP/byte. What share of peak FLOP/s can it reach?",
       "options": [
-        "To about 590 FLOP/byte",
-        "To about 150 FLOP/byte",
-        "To about 210 FLOP/byte",
-        "To about 75 FLOP/byte"
+        "100%",
+        "4%",
+        "33%",
+        "12.5%"
       ],
-      "answer": 1,
-      "explain": "The ridge is peak FLOP/s divided by bandwidth, so doubling bandwidth halves it. More kernels then count as compute-bound."
+      "answer": 3,
+      "explain": "The weights dominate the traffic: \\(2bDF\\) FLOPs for \\(2DF\\) bytes, so the intensity is about \\(b = 32\\) FLOP/byte. That is \\(32/256\\) of the ridge. The size of the weight matrix cancels out."
     },
     {
       "id": 8,
       "section": "Roofline",
-      "q": "You convert an elementwise ReLU over a large tensor from fp32 to fp16 on an H100. What should happen to its runtime?",
+      "q": "You convert an elementwise ReLU over a large tensor from fp32 to fp16 on an H100. What should happen to its run time?",
       "options": [
         "It drops about 4×, since bytes halve and FLOP/s doubles",
         "It drops about 15×, since tensor cores now do the work",
         "It stays the same, since the FLOP count has not changed",
-        "It drops about 2×, since half as many bytes move"
+        "It drops about 2×, since only half as many bytes move"
       ],
       "answer": 3,
-      "explain": "At 0.125–0.25 FLOP/byte, ReLU sits more than 1,000× below the ridge, so runtime follows bytes moved. Faster arithmetic is irrelevant, and tensor cores do matmuls anyway."
+      "explain": "At 0.125–0.25 FLOP/byte, ReLU sits more than 1,000× below the ridge, so run time follows the bytes moved. Faster arithmetic is irrelevant, and tensor cores do matmuls anyway."
     },
     {
       "id": 9,
-      "section": "Roofline",
-      "q": "With perfect on-chip reuse, a square fp16 matmul has intensity \\(n/3\\) FLOP/byte. An A100 has a ridge near 156. From about what \\(n\\) is the matmul compute-bound?",
+      "section": "Low precision",
+      "q": "Why does the MXFP8 training recipe keep two separately quantized copies of a weight matrix, one for the forward and one for the backward pass?",
       "options": [
-        "52",
-        "470",
-        "156",
-        "940"
+        "The backward pass needs E5M2 elements, with a wider range",
+        "The copies average out the rounding errors of 8-bit storage",
+        "Its scales cover runs along one axis, which a transpose breaks up",
+        "The optimizer updates one copy while the other one is being read"
       ],
-      "answer": 1,
-      "explain": "Solve \\(n/3 \\ge 156\\), giving \\(n \\approx 468\\). Dividing by 3 instead of multiplying gives 52. The same calculation on an H100 gives about 890."
+      "answer": 2,
+      "explain": "MXFP8 stores one scale per 32 neighbors along an axis. The backward pass uses the transposed matrix, where those values are no longer neighbors, so the BF16 original is quantized again along the other axis. The recipe uses E4M3 for gradients too."
     },
     {
       "id": 10,
-      "section": "Tensor cores",
-      "q": "NVIDIA lists 1,979 bf16 TFLOP/s for the H100, yet dense training kernels top out at half of that. Why?",
+      "section": "Low precision",
+      "q": "Matmuls that can run in FP8 take 60% of a BF16 training step. FP8 doubles their speed, and everything else stays in BF16. How much shorter does the step get?",
       "options": [
-        "The figure assumes 2:4 structured sparsity",
-        "The figure assumes fp8 rather than bf16 inputs",
-        "The figure counts each multiply-add as 4 FLOPs",
-        "The figure assumes operands already in registers"
+        "50%",
+        "30%",
+        "60%",
+        "20%"
       ],
-      "answer": 0,
-      "explain": "With 2:4 sparsity, two of every four weights are zero and are skipped, which doubles the nominal rate. The dense bf16 peak is about 990 TFLOP/s; 1,979 is also the dense fp8 peak, which is why the two get confused."
+      "answer": 1,
+      "explain": "The 60% shrinks to 30% and the other 40% stays, so the new step takes 70% of the old time. The part that isn't converted is the reason FP8 training is far from twice as fast."
     },
     {
       "id": 11,
-      "section": "Kernel tricks",
-      "q": "PyTorch computes <code>sin(x)**2 + cos(x)**2</code> on the GPU. Count full-array HBM transfers, reads plus writes. How many are there in eager mode, and how many after fusion into one kernel?",
+      "section": "Fusion",
+      "q": "PyTorch computes <code>relu(x * 2 + 1)</code> in eager mode, one kernel per operation. Count full-array HBM transfers, reads plus writes. How many are there now, and how many after fusion into one kernel?",
       "options": [
-        "10 eager, 2 fused",
-        "5 eager, 1 fused",
-        "11 eager, 5 fused",
-        "11 eager, 2 fused"
+        "3 eager, 1 fused",
+        "6 eager, 1 fused",
+        "6 eager, 2 fused",
+        "4 eager, 2 fused"
       ],
-      "answer": 3,
-      "explain": "Four unary kernels do one read and one write each, and the add does two reads and one write: \\(4\\times2+3=11\\). Fused, the kernel reads \\(x\\) once and writes the result once. Five and one are the kernel counts."
+      "answer": 2,
+      "explain": "Multiply, add and relu each read one array and write one, which makes 6 transfers. The fused kernel still has to read \\(x\\) and write the result: 2. Three and one are the kernel counts."
     },
     {
       "id": 12,
-      "section": "Kernel tricks",
-      "q": "Backprop through three stacked sigmoids takes 8 HBM transfers if activations are stored and 5 if they are recomputed. Why is the extra arithmetic worth it?",
+      "section": "Recomputation",
+      "q": "Backprop through three stacked sigmoids takes 8 array transfers if activations are stored and 5 if they are recomputed. Why is the extra arithmetic worth it?",
       "options": [
         "The kernels are compute-bound, so fewer transfers free up ALUs",
         "The recomputed values are exact, so training needs fewer steps",
-        "The kernels are memory-bound, so extra FLOPs cost little time",
-        "The backward pass skips the Jacobians, so total FLOPs go down"
+        "The backward pass skips the Jacobians, so total FLOPs go down",
+        "The kernels are memory-bound, so extra FLOPs cost little time"
       ],
-      "answer": 2,
-      "explain": "For elementwise ops the ALUs mostly wait on HBM, so trading FLOPs for bytes is a good deal. Total FLOPs go up, not down."
+      "answer": 3,
+      "explain": "For elementwise ops the ALUs mostly wait for HBM, so trading FLOPs for bytes is a good deal. Total FLOPs go up, not down."
     },
     {
       "id": 13,
       "section": "Tiling",
       "q": "A \\(4096\\times4096\\) matmul uses \\(128\\times128\\) tiles held in shared memory. How many times is each input element read from HBM?",
       "options": [
-        "128",
+        "32",
         "4,096",
         "1",
-        "32"
+        "128"
       ],
-      "answer": 3,
-      "explain": "Untiled, each element is read \\(N = 4096\\) times. A loaded tile is reused 128 times, which leaves \\(4096/128 = 32\\) HBM reads. A single read would need the whole operand to fit on-chip."
+      "answer": 0,
+      "explain": "Untiled, each element is read \\(N = 4096\\) times. A loaded tile is reused 128 times, which leaves \\(4096/128 = 32\\) HBM reads. A single read would need the whole operand to fit on the chip."
     },
     {
       "id": 14,
       "section": "Tiling",
-      "q": "A matmul kernel runs at most one tile per SM at a time on a 108-SM A100. Growing the matrix slightly raises the tile count from 108 to 109. What happens to its runtime?",
+      "q": "A matmul kernel makes \\(256\\times128\\) output tiles, and each of 108 SMs runs one tile at a time. The output grows from \\(2304\\times1536\\) to \\(2304\\times1537\\). What does the wave model predict for the run time?",
       "options": [
-        "It about doubles, since a second wave runs one tile",
-        "It rises about 1%, since SMs share the one extra tile",
-        "It rises about 50%, since half the SMs idle on average",
-        "It stays the same, since one SM runs two tiles at once"
+        "It about doubles, since 9 extra tiles need a second wave",
+        "It rises about 8%, since 9 tiles are added to the first 108",
+        "It rises about 0.1%, in line with the added output elements",
+        "It stays the same, since the last tiles are nearly empty"
       ],
       "answer": 0,
-      "explain": "Tiles are scheduled in waves of up to 108. The 109th tile needs its own wave of similar length while 107 SMs sit idle."
+      "explain": "\\(9 \\times 12 = 108\\) tiles fill exactly one wave. One more column gives \\(9 \\times 13 = 117\\), and the 9 extra tiles need a wave of their own while 99 SMs idle. Partial tiles take about as long as full ones."
     },
     {
       "id": 15,

@@ -302,19 +302,7 @@
     note.innerHTML = def.note;
 
     def.controls.forEach(c => {
-      if (c.choice) {
-        const group = html("fieldset", "chart-choice");
-        const name = `chart-choice-${++uid}`;
-        group.append(html("legend", "", c.label));
-        c.values.forEach(v => {
-          const label = html("label"), input = html("input");
-          Object.assign(input, { type: "radio", name, checked: v === c.init });
-          input.addEventListener("change", () => { state[c.key] = v; render(); });
-          label.append(input, html("span", "", c.fmt ? c.fmt(v) : v));
-          group.append(label);
-        });
-        return controls.append(group);
-      }
+      if (c.choice) return controls.append(C.choiceGroup(c, v => { state[c.key] = v; render(); }));
       const label = html("label"), out = html("output"), input = html("input");
       Object.assign(input, { type: "range", min: 0, max: c.values.length - 1, step: 1 });
       input.value = c.values.indexOf(c.init);

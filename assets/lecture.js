@@ -6,9 +6,9 @@
   function qp(name) { return new URLSearchParams(location.search).get(name); }
 
   function navLink(id, dir) {
+    if (!id) return `<span></span>`;
     const c = C.catalogEntry(id);
-    if (!c || c.type === "guest" || !C.hasContent(id)) return `<span></span>`;
-    return `<a class="${dir}" href="lecture.html?id=${id}"><div class="dir">${dir === "prev" ? "Previous" : "Next"}</div><div class="ttl">L${String(id).padStart(2, "0")} \u00b7 ${C.esc(c.title)}</div></a>`;
+    return `<a class="${dir}" href="lecture.html?id=${id}"><div class="dir">${dir === "prev" ? "Previous" : "Next"}</div><div class="ttl">${C.lecCode(id)} \u00b7 ${C.esc(c.title)}</div></a>`;
   }
 
   function render() {
@@ -21,14 +21,19 @@
       root.innerHTML = `<div class="notfound"><h1>Lecture not found</h1><p>This lecture isn't available yet. <a href="index.html">Back to all lectures</a></p></div>`;
       return;
     }
-    document.title = `Lecture ${id}: ${cat.title} · CS336 Companion`;
+    document.title = `${C.lecName(id)}: ${cat.title} · CS336 Companion`;
 
     const sections = L.sections || [];
+    const comic = (C.COMICS || []).find(b => b.id === id);
+    const comicLinks = sec => {
+      const ps = comic ? comic.pages.filter(p => p.section === sec) : [];
+      return ps.length ? `<p class="sec-comic">Cartoon: ${ps.map(p => `<a href="comics.html?book=${id}#${p.name}">${C.esc(p.title)}</a>`).join(", ")}</p>` : "";
+    };
     const tocItems = sections.map(s => `<a href="#${s.id}" data-sec="${s.id}">${C.esc(s.title)}</a>`).join("")
       + `<a href="#quiz" data-sec="quiz">Check yourself</a>`;
 
     const sectionsHtml = sections.map(s =>
-      `<section class="section" id="${s.id}"><h2><a class="hanchor" href="#${s.id}" data-anchor="${s.id}" aria-label="Copy link to this section">#</a>${C.esc(s.title)}</h2>${C.renderBlocks(s.blocks)}</section>`
+      `<section class="section" id="${s.id}"><h2><a class="hanchor" href="#${s.id}" data-anchor="${s.id}" aria-label="Copy link to this section">#</a>${C.esc(s.title)}</h2>${C.renderBlocks(s.blocks)}${comicLinks(s.id)}</section>`
     ).join("");
 
     const takeaways = (L.takeaways && L.takeaways.length)
@@ -39,7 +44,7 @@
     const switcher = `<select class="lec-switch" id="lecSwitch" aria-label="Jump to another lecture">`
       + C.UNITS.filter(u => u !== "Guest").map(u => {
           const opts = C.CATALOG.filter(c => c.unit === u && c.type !== "guest")
-            .map(c => `<option value="${c.id}"${c.id === id ? " selected" : ""}>Lecture ${c.id} \u2014 ${C.esc(c.title)}</option>`).join("");
+            .map(c => `<option value="${c.id}"${c.id === id ? " selected" : ""}>${C.lecName(c.id)} \u2014 ${C.esc(c.title)}</option>`).join("");
           return opts ? `<optgroup label="${C.esc(u)}">${opts}</optgroup>` : "";
         }).join("")
       + `</select>`;
@@ -48,17 +53,18 @@
     const resPills = [];
     if (meta && meta.kb) resPills.push(`<a href="kb.html#doc=${encodeURIComponent(meta.kb)}">Knowledge Base notes</a>`);
     resPills.push(`<a href="book.html#l-${id}">Essay</a>`);
-    if (meta && meta.v25) resPills.push(`<a href="${meta.v25}" target="_blank" rel="noopener">2025 video</a>`);
-    if (meta && meta.v26) resPills.push(`<a href="${meta.v26}" target="_blank" rel="noopener">2026 video</a>`);
+    if (comic) resPills.push(`<a href="comics.html?book=${id}">Cartoon book</a>`);
+    if (meta && meta.v26) resPills.push(`<a href="${meta.v26}" target="_blank" rel="noopener">Video</a>`);
+    else if (meta && meta.v25) resPills.push(`<a href="${meta.v25}" target="_blank" rel="noopener">2025 video</a>`);
     if (meta && meta.src) resPills.push(`<a href="${meta.src}" target="_blank" rel="noopener">${cat.type === "exec" ? "Source code" : "Slides (PDF)"}</a>`);
     if (meta && meta.asnUrl) resPills.push(`<a href="${meta.asnUrl}" target="_blank" rel="noopener">${C.esc(meta.asn.split(":")[0])}</a>`);
     const resourcesBar = resPills.length ? `<div class="res-bar" aria-label="Quick resources">${resPills.join("")}</div>` : "";
 
     const connChip = (n, kind) => {
       const cls = kind === "prereq" ? "kb-pill prereq" : "kb-pill next";
-      if (n === 18) return `<a class="${cls}" href="kb.html#doc=lectures%2F18-guest-dan-fu-inference-2026.md">S2026 L18 \u00b7 Dan Fu</a>`;
+      if (n === 18) return `<a class="${cls}" href="kb.html#doc=lectures%2F18-guest-dan-fu-inference-2026.md">L18 \u00b7 Dan Fu</a>`;
       const cc = C.catalogEntry(n);
-      return cc ? `<a class="${cls}" href="lecture.html?id=${n}">L${String(n).padStart(2, "0")} \u00b7 ${C.esc(cc.title)}</a>` : "";
+      return cc ? `<a class="${cls}" href="lecture.html?id=${n}">${C.lecCode(n)} \u00b7 ${C.esc(cc.title)}</a>` : "";
     };
     const connBox = meta ? `
       <div class="kb-graph-box lec-conn">
@@ -94,7 +100,7 @@
           <h1>${C.esc(cat.title)}</h1>
           <div class="submeta">
             <span>${C.esc(cat.by)}</span>
-            <span>${cat.type === "exec" ? "Code lecture" : "Slides"}</span>
+            <span>${cat.extra ? "Extra, from Spring 2025" : cat.type === "exec" ? "Code lecture" : "Slides"}</span>
             ${L.estMinutes ? `<span>${L.estMinutes} min read</span>` : ""}
             ${C.quizTotal(id) ? `<span>${C.quizTotal(id)}-question quiz</span>` : ""}
           </div>
@@ -107,13 +113,14 @@
         ${refs}
         <div class="quizblock" id="quiz"><div id="quizmount"></div></div>
         <div class="lecnav-wrap">
-          <div class="lecnav">${navLink(id - 1, "prev")}${navLink(id + 1, "next")}</div>
+          <div class="lecnav">${navLink(C.lecStep(id, -1), "prev")}${navLink(C.lecStep(id, 1), "next")}</div>
           <div class="navhint"><kbd>[</kbd> and <kbd>]</kbd> move between lectures. Hover a heading to copy its link.</div>
         </div>
       </article>`;
 
     C.renderMath(root);
     C.mountCharts(root);
+    C.mountAnims(root);
     if (C.enhanceCode) C.enhanceCode(root);
     setupNav(id);
 
@@ -185,8 +192,8 @@
         if (tag === "input" || tag === "select" || tag === "textarea" || e.target.isContentEditable) return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
         const cur = parseInt(new URLSearchParams(location.search).get("id"), 10);
-        if (e.key === "[") { goLec(cur - 1); e.preventDefault(); }
-        else if (e.key === "]") { goLec(cur + 1); e.preventDefault(); }
+        if (e.key === "[") { goLec(C.lecStep(cur, -1)); e.preventDefault(); }
+        else if (e.key === "]") { goLec(C.lecStep(cur, 1)); e.preventDefault(); }
       });
     }
   }

@@ -1,26 +1,29 @@
-/* "The Why" essay — 简体中文 (Lecture 8). 信达雅: technical terms kept in English;
+/* "The Why" essay — 简体中文 (Lecture 8, parallelism at scale). 信达雅: technical terms kept in English;
    math \(..\), <code>/<strong>/<em>, numbers and $amounts preserved verbatim. Pure ES5 data. */
 registerEssayZh(8, {
   "read": 3,
   "blocks": [
     {
-      "p": "理论给并行标出价格，代码则让你看清底层机制其实有多精简。斯坦福在 <strong>Spring 2026 把第 7 讲和第 8 讲对调</strong>，先讲这节可执行的代码课，<em>再</em>讲 3D 并行的幻灯片。等你亲手拉起几个 rank，撞上一次真实的 collective 死锁，再用十行 PyTorch 验证 <code>all_reduce = reduce_scatter + all_gather</code>，那些成本示意图就都变成了具体的字节数。去掉框架，分布式训练只剩三个 NCCL collective（<code>all_reduce</code>、<code>all_gather</code>、<code>reduce_scatter</code>，另有 MoE 用的 <code>all_to_all</code>，以及 pipeline 用的点对点 <code>send</code>/<code>recv</code>）和一条铁律：同一个 group 里的每个 rank 必须以相同顺序调用相同的 collective，否则作业会一直卡住，直到超时终止。"
+      "p": "用混合精度 Adam 训练 70B 模型，<strong>每个参数需要 16 bytes</strong>：还没算任何 activation，静态状态就已经超过 1.1&nbsp;TB，而一块 H100 只有 80&nbsp;GB。计算的基本单位从此变成整个<strong>数据中心</strong>，所有并行方案说的都是同一套 collective 语言，根基是一条恒等式：<strong><code>all_reduce = reduce_scatter + all_gather</code></strong>。在 \\(N\\) 卡环形拓扑上，做一次 \\(P\\) bytes 的 all-reduce 耗时 \\(2(N-1)\\alpha + \\frac{2(N-1)}{N}P/\\beta\\)：无论卡数多大，通信量都逼近 \\(2P\\)，但延迟项随 \\(N\\) 线性增长，主宰小消息。底层连线决定了哪些通信模式能跑满带宽：TPU 的环面网格（torus）跑环形通信很划算；GPU 的交换网络（switched fabric）多花光模块和功耗，换来任意两卡直达，正好承接 MoE 所需的 <code>all_to_all</code> 路由（这也促使 TPU 8i/8t 转向交换域，而 GB200 NVL72 则把 NVLink 的边界从 8 卡推到了 72 卡）。"
     },
     {
-      "p": "给这些 collective 测一次速，马上就会撞上<strong>带宽墙</strong>。在 H100 节点上，HBM 约 3.35&nbsp;TB/s；节点内的 <strong>NVLink 4.0</strong> 降到约 900&nbsp;GB/s，这还是双向相加的数（单向 450）；PCIe 5.0 插槽单向约 64&nbsp;GB/s；跨节点的 400&nbsp;Gb/s InfiniBand 端口约 50&nbsp;GB/s。NCCL 实际只能跑到 NVLink 标称值的一部分：课上 4 卡 <code>all_reduce</code> 在 2025 年测得约 275&nbsp;GB/s（2026 年重跑测得 <code>all_reduce</code> 为 366–426&nbsp;GB/s、<code>reduce_scatter</code> 为 450–490&nbsp;GB/s，日志未写明 GPU 型号）。测带宽本身也有坑，因为你面对的是<strong>两层异步</strong>：GPU stream（<code>torch.cuda.synchronize()</code>）和各自独立的 rank 进程（<code>dist.barrier()</code>）。漏掉前者，测到的是 Python 派发的时间；漏掉后者，测到的是 rank 之间互相等待的时间，都不是链路速度。设有 \\(p\\) 个 rank，实际耗时为 \\(T\\)，all-reduce 的数据为 \\(S\\) bytes，reduce-scatter 每个 rank 的输入为 \\(D\\) bytes，则："
+      "p": "先看<strong>数据并行（DDP）</strong>和 <strong>ZeRO</strong>。DDP 切分 batch，每步对梯度做一次 <code>all_reduce</code>（\\(2\\times\\) #params）：在到达 critical batch size 之前算力线性扩展，显存却<em>一点没省</em>。把 <code>all_reduce</code> 拆成 <code>reduce_scatter</code> 加 <code>all_gather</code> 之后，<strong>ZeRO-1</strong> 把优化器状态分片到 \\(N\\) 个 rank（\\(4 + K/N\\) B/param，其中 4 是 BF16 权重加梯度，\\(K = 12\\) 是 FP32 主权重加 Adam 一、二阶矩），<strong>ZeRO-2</strong> 再把梯度分片（\\(2 + (2+K)/N\\)），通信量<em>完全不变</em>，仍是 \\(2\\times\\) #params。<strong>ZeRO-3 / FSDP</strong> 连权重也分片（\\((4+K)/N\\)），通信量升到 \\(3\\times\\) #params（两次 all-gather 加一次 reduce-scatter），边算当前层 matmul 边预取下一层权重。不过，ZeRO 1–3 都动不了 <strong>activation 显存</strong>，也照样消耗 batch size。"
     },
     {
-      "math": "B_{\\text{eff}}^{\\text{all-reduce}} = \\frac{2(p-1)}{p}\\frac{S}{T}, \\qquad B_{\\text{eff}}^{\\text{reduce-scatter}} = \\frac{p-1}{p}\\frac{D}{T}"
+      "p": "想压低 activation 显存，或者跨过节点内 NVLink（H100 单向 450&nbsp;GB/s）与节点间 InfiniBand（400&nbsp;Gb/s 端口单向 50&nbsp;GB/s）之间的带宽悬崖，就得切模型本身。<strong>Tensor Parallelism（TP）</strong>沿宽度切开每层：没有 bubble，也不依赖大 batch，但前向、反向各两次阻塞式 all-reduce（每层每卡传 \\(8\\,b\\,s\\,h\\frac{t-1}{t}\\) 个值）把它牢牢钉在高速域内（8 卡机上通常 \\(\\text{TP} \\le 8\\)）。<strong>Pipeline Parallelism（PP）</strong>按层跨节点切分，只需点对点传 \\(bsh\\) 大小的 activation，代价是 \\(p\\) 个 stage、\\(m\\) 个 micro-batch 时产生占有效计算 <strong>\\((p-1)/m\\) 的 bubble</strong>（1F1B 把 activation 缓存压到 \\(O(p)\\)，zero-bubble 调度则把权重梯度计算填进空闲缝隙）。"
     },
     {
-      "p": "原语验证无误之后，最简版 <strong>DDP</strong> 真的只比单卡训练多一行：在 <code>optimizer.step()</code> 之前加上 <code>dist.all_reduce(param.grad, op=ReduceOp.AVG)</code>。用 <code>AVG</code> 而不是 <code>SUM</code>，因为每个 rank 只对自己那 \\(1/p\\) 的 batch 求了平均（在 SGD 下，误用 <code>SUM</code> 等于悄悄把学习率乘以 \\(p\\)；AdamW 的归一化会抵消掉大部分，但 gradient clipping 看到的范数仍然大了 \\(p\\) 倍）。最简版 TP 按宽度切分权重，再做 all-gather；最简版 PP 用 <code>send</code>/<code>recv</code> 传递 micro-batch。每个 rank 在一次 <code>all_reduce</code> 里搬运 \\(\\frac{2(p-1)}{p}S \\approx 2S\\) bytes，同样大小的输入做 <code>reduce_scatter</code> 只需一半，所以整个成本模型数一数字节就能得出来。"
+      "p": "只用 TP 时，每层仍有 \\(10\\,sbh\\) bytes 的逐点 activation（norm、dropout mask、block 输入）在每个 rank 上各存一份。搭配 <strong>Sequence Parallelism（SP）</strong>沿序列维切分这些逐点操作，把原来的 all-reduce 拆成 all-gather 和 reduce-scatter，通信量零增加；再结合 FlashAttention 或对平方级 attention 项做选择性重算，每层 activation 显存终于按 \\(1/t\\) 线性下降到 <strong>\\(34\\,sbh/t\\) bytes</strong>。前沿训练还多了两条新轴：<strong>Expert Parallelism（EP）</strong>把完整 expert 放到不同卡上，用 <code>all_to_all</code> 路由 token，保住大矩阵乘法效率（并通过 grid folding 把 attention 和 MoE 的并行网格解耦）；<strong>Context Parallelism（CP / Ring Attention）</strong>让 KV block 绕环流转，使百万级长序列装得下，且平方级 attention 计算正好盖住线性传输开销。"
     },
     {
-      "p": "但正确不等于快。最朴素的写法是等 backward 全部跑完，再逐个参数同步做 all-reduce：计算时网络闲着，通信时 tensor core 闲着。生产级 DDP 会把梯度<strong>分桶</strong>（每桶约 25&nbsp;MB），哪个桶的梯度算完了，backward hook 就立刻对它发起 <code>async_op=True</code> 的 all-reduce。靠后的层梯度最先算好，它们的通信就和靠前各层的 backward matmul 重叠进行。数学上什么都没变，实际耗时却大幅下降。重叠是调度问题，不是换一种 collective。"
+      "math": "\\mathrm{AllReduce} = \\mathrm{AllGather}\\!\\circ\\!\\mathrm{ReduceScatter}, \\qquad \\frac{T_{\\text{bubble}}}{T_{\\text{useful}}} = \\frac{p-1}{m}, \\qquad \\text{Act}_{\\text{TP+SP}} = \\frac{34\\,sbh}{t}\\;\\text{bytes}"
     },
     {
-      "callout": "这份代码没有讲到 <strong>FSDP</strong>，但用的是同一批原语，外加一条纪律：<strong>全部分片，用到时才 gather。</strong>某一层做 matmul 之前才把它的参数 all-gather 进来，用完立刻释放；backward 时再来一遍，然后对梯度做 reduce-scatter（2 次 all-gather + 1 次 reduce-scatter = \\(3\\times\\) #params）。同时，趁当前层还在计算，异步预取下一层的参数。<code>FullyShardedDataParallel</code> 把这些全藏了起来；亲手用 NCCL 原语搭一遍，才算真正明白那一行封装背后的真实开销。",
-      "kind": "key"
+      "p": "<strong>3D 与 4D 并行</strong>遵循一套由「单卡全局 batch（global batch per chip）」主导的清晰配法：先在高速域内用 TP+SP 或 EP，放不下再跨节点加 PP，剩余卡全部交给 DP，到了长上下文阶段再把部分 DP 换成 CP。从 32 卡到数万卡，从 Llama 3 405B 到 DeepSeek-V3 和 Qwen3，这套层级让单卡利用率始终大致持平。"
+    },
+    {
+      "callout": "整套并行方案其实只用两种货币计价：数据并行一族按 <strong>#params</strong> 算（DDP / ZeRO-1 / 2 是 \\(2\\times\\)，FSDP 是 \\(3\\times\\)），模型、expert 和 context 并行按 <strong>activation</strong>（\\(bsh\\)）算，一切都受同一道带宽悬崖支配。选并行布局，归根结底是在显存、带宽和 batch size 这三样稀缺资源里，挑你最花得起的那一项。",
+      "kind": "insight"
     }
   ]
 });

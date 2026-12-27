@@ -1,53 +1,41 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 12,
-  "estMinutes": 20,
+  "estMinutes": 21,
   "topics": [
     "perplexity",
-    "MMLU",
-    "LM-as-judge",
-    "Chatbot Arena",
-    "contamination"
+    "exam benchmarks",
+    "Arena AI",
+    "agent benchmarks",
+    "ARC-AGI",
+    "validity"
   ],
-  "overview": "Given a <em>fixed</em> model, there is <strong>no one true evaluation</strong>: the core problem is mapping an abstract construct (capability, helpfulness, safety) to a concrete metric that survives optimization pressure. Lecture 12 dissects perplexity vs tokenizer-invariant bits-per-byte, multiple-choice harness sensitivity, verifiable and LM-judged open-ended evals, Bradley–Terry Elo with bootstrap CIs, contamination detection, and test-time compute accounting (pass@k, majority voting).",
+  "overview": "Before deciding what data to train on, you have to define what behavior you want. Given a fixed model, there is <strong>no one true evaluation</strong>: the core challenge is turning an abstract construct (capability, helpfulness, reasoning, safety) into a concrete metric that holds up under optimization pressure. Lecture 12 walks through perplexity and bits-per-byte, exam benchmarks (MMLU to HLE), open-ended chat and Arena AI, agentic benchmarks and scaffolds, ARC-AGI, safety, ecological validity, and contamination.",
   "sections": [
     {
       "id": "framing",
-      "title": "How to think about evaluation",
+      "title": "What makes a model good?",
       "blocks": [
         {
-          "p": "Evaluation is not mechanical bookkeeping — it is the control signal steering model development: every benchmark optimized becomes a target, and every target distorts. Percy Liang's thesis is that there is no one true evaluation; the right metric follows directly from the decision you need to make."
+          "p": "Previous lectures covered how to train and serve a language model. The missing piece is training data, and data determines behavior: code-heavy corpora produce coding skill, multilingual corpora broaden language coverage, and DNA sequences do not yield an English assistant. Before picking data, you have to state what good behavior looks like."
         },
         {
-          "p": "Four distinct goals, each demanding a different concrete eval:"
+          "p": "Evaluation looks mechanical on the surface: pick prompts, collect model responses, compute accuracy. In practice, it is the control signal steering the whole field. The core problem is translating an <strong>abstract construct</strong> (intelligence, helpfulness, reasoning, safety) into a <strong>concrete metric</strong>."
+        },
+        {
+          "p": "Different definitions of \"good\" produce different rankings, even on the same models:"
         },
         {
           "list": [
-            "<strong>Purchase decision</strong> — pick model A vs B for a specific use case (e.g., a support chatbot).",
-            "<strong>Raw capability</strong> — measure intelligence/skill for research.",
-            "<strong>Benefits + harms</strong> — inform business and policy.",
-            "<strong>Developer feedback</strong> — signal to improve the next checkpoint."
+            "<strong>Aggregate benchmarks</strong>: composite capability scores across standardized tests (Artificial Analysis Intelligence Index).",
+            "<strong>Capability per dollar</strong>: benchmark score plotted against inference cost (Artificial Analysis price-performance frontier).",
+            "<strong>Human preference</strong>: which response people pick in blind head-to-head comparisons (Arena AI, formerly Chatbot Arena).",
+            "<strong>Revealed usage</strong>: which models developers actually route traffic to and pay for (OpenRouter rankings)."
           ]
         },
         {
-          "h": "A four-part framework"
-        },
-        {
-          "list": [
-            "<strong>Inputs</strong> — which use cases are covered? Is the difficult tail represented? Are inputs adapted to the model (multi-turn)?",
-            "<strong>How you call the LM</strong> — prompt format, chain-of-thought, tools, RAG. Are you testing the model or an agentic <em>system</em>?",
-            "<strong>How you score outputs</strong> — reference quality, the metric (pass@k), cost, asymmetric errors (medical hallucination), open-ended generation with no ground truth.",
-            "<strong>How you interpret</strong> — is 91% deployable? How do you assess generalization under train-test overlap? Are you crediting the model or the method?"
-          ],
-          "ordered": true
-        },
-        {
-          "callout": "A recurring fork: are you evaluating the <em>language model</em> or the <em>system</em> (model + scaffolding)? A model developer wants the former; a user wants the latter. SWE-bench, RAG pipelines, and agents all score the system — swap the scaffold and the number moves.",
-          "kind": "connection"
-        },
-        {
-          "callout": "Pre-foundation-model evals scored <em>methods</em> on fixed train/test splits (ImageNet, SQuAD): anyone could enter and the data was shared. Today we score <em>models/systems</em> where “anything goes” on the training side. The rare surviving method-evals — nanoGPT speedrun (fixed data, minimize the time to a target validation loss) and DataComp-LM (fixed training pipeline, optimize the data) — exist precisely to re-enable apples-to-apples comparison.",
-          "kind": "insight"
+          "callout": "There is no one true evaluation. A benchmark score, a cost-adjusted frontier, a preference leaderboard, and live market share answer different questions. Every metric you optimize becomes a target and shapes what gets built next.",
+          "kind": "key"
         },
         {
           "quote": "When a measure becomes a target, it ceases to be a good measure.",
@@ -57,266 +45,310 @@ registerLecture({
     },
     {
       "id": "perplexity",
-      "title": "Perplexity: the textbook LM metric",
+      "title": "Perplexity and bits-per-byte",
       "blocks": [
         {
-          "p": "A language model is just a distribution \\(p(x)\\) over token sequences. The textbook intrinsic metric is <strong>perplexity</strong>: the inverse geometric-mean probability the model assigns to a held-out dataset \\(D\\) — equivalently, the exponentiated average per-token negative log-likelihood."
+          "p": "A language model is a probability distribution \\(p(x)\\) over token sequences. Its intrinsic metric is <strong>perplexity</strong>: the inverse geometric-mean probability assigned to a held-out dataset \\(D\\), equivalently the exponential of average per-token negative log-likelihood."
         },
         {
-          "math": "\\text{PPL}(D) = \\left(\\prod_{i=1}^{|D|} \\frac{1}{p(x_i \\mid x_{1:i-1})}\\right)^{1/|D|} = \\exp\\!\\left(-\\frac{1}{|D|}\\sum_{i=1}^{|D|} \\log p(x_i \\mid x_{1:i-1})\\right)"
+          "math": "\\text{PPL}(D) = \\left(\\frac{1}{p(D)}\\right)^{1/|D|} = \\exp\\!\\left(-\\frac{1}{|D|}\\sum_{i=1}^{|D|} \\ln p(x_i \\mid x_{1:i-1})\\right)"
         },
         {
-          "p": "It is the effective branching factor: PPL \\(=k\\) means the model is as uncertain as a uniform choice over \\(k\\) tokens. Pretraining minimizes it on the train split; you report it on a held-out test split. Classic corpora: Penn Treebank, WikiText-103, the One Billion Word Benchmark. GPT-2 reported these <em>zero-shot</em> (trained on WebText, evaluated out-of-distribution) and still beat in-domain models on the smaller corpora such as PTB, though not on the One Billion Word Benchmark: transfer helps most when the in-domain training set is small."
+          "p": "Perplexity acts as an effective branching factor: \\(\\text{PPL} = k\\) means the model is as uncertain as choosing uniformly among \\(k\\) tokens at each step. Classical language modeling used <strong>in-distribution</strong> splits on Penn Treebank (Wall Street Journal), WikiText-103 (Wikipedia), and the One Billion Word Benchmark (WMT11 news, EuroParl, UN). Pure CNN+LSTM models drove One Billion Word perplexity from 51.3 down to 30.0 (Jozefowicz et al., 2016)."
         },
         {
-          "callout": "The maximalist view: if your model \\(p\\) matched the true distribution \\(t\\), perplexity would hit its floor, \\(\\exp(H(t))\\) with \\(H(t)\\) the per-token entropy of \\(t\\) in nats (the lecture calls the floor \\(H(t)\\) for short). It is reached only when \\(p=t\\), and a model that <em>is</em> \\(t\\) could solve every task, so pushing perplexity down is a path to general capability. The caveat is efficiency: much of the improvement can go to tokens that are irrelevant to the tasks you care about.",
-          "kind": "key"
+          "p": "<strong>GPT-2</strong> shifted the field to <strong>zero-shot out-of-distribution</strong> evaluation: trained on WebText (40 GB of web pages linked from Reddit) and evaluated without fine-tuning on those standard test sets. Broad transfer beat specialized in-domain models on small datasets like Penn Treebank (35.76 vs 46.54), while trailing on the much larger One Billion Word Benchmark (42.16 vs 21.8). Transfer helps most when in-domain training data is scarce."
         },
         {
-          "h": "Why cross-model perplexity comparisons are fraught"
+          "h": "The case for perplexity, and its limits"
         },
         {
-          "p": "Perplexity is <em>per token</em>, and a token is not a fixed unit. A model with a coarser tokenizer segments the same text into fewer, higher-information tokens: its per-token NLL is larger but \\(|D|\\) is smaller. Two models with different vocabularies therefore report perplexities in incomparable units — a <em>finer</em> tokenizer (more, lower-information tokens) yields a lower per-token perplexity without the model being any better. The fix is to normalize by a tokenizer-independent denominator, raw UTF-8 <strong>bytes</strong> (or characters):"
+          "p": "The maximalist argument (\"perplexity is all you need\") rests on the cross-entropy decomposition \\(\\mathbb{E}_{x\\sim t}[-\\ln p(x)] = H(t) + D_{\\text{KL}}(t \\| p)\\). Perplexity reaches its unique floor \\(\\exp(H(t))\\) (with \\(H(t)\\) in nats; the lecture writes \\(H(t)\\) for short) if and only if \\(p = t\\). A model matching the true distribution \\(t\\) could solve any task by conditioning on \\(p(\\text{solution} \\mid \\text{problem})\\)."
         },
         {
-          "math": "\\text{bits-per-byte} = \\frac{1}{n_{\\text{bytes}}}\\sum_{i=1}^{|D|} \\bigl(-\\log_2 p(x_i \\mid x_{1:i-1})\\bigr)"
+          "p": "In practice, full-sequence perplexity penalizes every token equally. In <em>\"Stanford was founded in 1885\"</em>, predicting <em>1885</em> tests factual knowledge, while predicting <em>founded</em> may be irrelevant to the task. <strong>Conditional perplexity</strong> focuses probability mass on response tokens alone: \\(\\text{PPL}(y \\mid q) = p(y \\mid q)^{-1/|y|}\\) (note that the lecture script omits the minus sign in the exponent, which would give geometric-mean probability rather than perplexity)."
         },
         {
-          "code": "import math, torch\nimport torch.nn.functional as F\n\ndef bits_per_byte(logits, targets, n_bytes):\n    # logits (T,V), targets (T,) token ids; n_bytes = raw UTF-8 byte count\n    nll = F.cross_entropy(logits, targets, reduction='sum')   # nats (base e)\n    return (nll / n_bytes) / math.log(2), nll                 # base-2, per raw byte\n\nbpb, nll = bits_per_byte(logits, targets, n_bytes)\nppl = torch.exp(nll / targets.numel())   # per token -> tokenizer-dependent\n# bpb normalizes by bytes -> comparable across tokenizers (used by The Pile, Gopher)",
+          "p": "Several classic benchmarks are perplexity in disguise: <strong>LAMBADA</strong> asks for a passage's final word using broad discourse context, and <strong>HellaSwag</strong> selects the most plausible continuation from four candidates by comparing likelihoods."
+        },
+        {
+          "h": "Tokenizer comparability: bits-per-byte"
+        },
+        {
+          "p": "Per-token perplexity depends on the vocabulary. A finer tokenizer splits the same text into more, lower-information tokens, lowering per-token perplexity without assigning any higher probability to the underlying text. Comparing models with different tokenizers requires normalizing by raw UTF-8 <strong>bytes</strong>:"
+        },
+        {
+          "math": "\\text{bits-per-byte (BPB)} = \\frac{1}{n_{\\text{bytes}}}\\sum_{i=1}^{|D|} \\bigl(-\\log_2 p(x_i \\mid x_{1:i-1})\\bigr)"
+        },
+        {
+          "code": "import math, torch\nimport torch.nn.functional as F\n\ndef bits_per_byte(logits, targets, n_bytes):\n    # logits: (T, V), targets: (T,) token ids; n_bytes: raw UTF-8 byte count\n    nll = F.cross_entropy(logits, targets, reduction='sum')   # nats (base e)\n    return (nll / n_bytes) / math.log(2), nll                 # base-2, per raw byte\n\nbpb, nll = bits_per_byte(logits, targets, n_bytes)\nppl = torch.exp(nll / targets.numel())   # tokenizer-dependent\n# BPB normalizes by bytes -> comparable across tokenizers (The Pile, Gopher)",
           "lang": "python"
         },
         {
-          "callout": "Three ways perplexity lies: (1) different tokenizers ⇒ per-token PPL is apples-to-oranges (report bits-per-byte instead); (2) a perplexity leaderboard must <em>trust</em> the model's probabilities to be normalized (sum to 1), whereas task accuracy needs only the generated text; (3) in older word-level setups, mapping rare words to a single UNK token made prediction easier, so a smaller vocabulary lowered the reported perplexity.",
+          "callout": "Running a perplexity leaderboard carries a trust problem: you receive log-probabilities from a submitted model and must trust that its distribution is properly normalized (sums to 1). On downstream tasks, you simply send a prompt, inspect the returned text, and grade it externally. Perplexity still remains indispensable during training because it yields smooth scaling curves.",
           "kind": "pitfall"
         }
       ]
     },
     {
       "id": "multiple-choice",
-      "title": "Multiple-choice benchmarks and scoring subtleties",
+      "title": "Exam benchmarks and scoring subtleties",
       "blocks": [
         {
-          "p": "Several benchmarks are perplexity in disguise. <strong>LAMBADA</strong> asks for the final word of a passage, and <strong>HellaSwag</strong> (adversarial commonsense sentence completion) ranks four candidate continuations by likelihood; <strong>MMLU</strong> (57 subjects, 4 choices — really a <em>knowledge</em> test, not language understanding) and <strong>ARC</strong> (the AI2 Reasoning Challenge, grade-school science) are multiple-choice. None of the multiple-choice sets require generation: you score the options. (Don't confuse ARC with ARC-AGI, Chollet's abstraction puzzles, which are a different beast.)"
-        },
-        {
-          "h": "How do you actually score a multiple-choice question?"
-        },
-        {
-          "list": [
-            "<strong>Answer-letter</strong> — format the options as A/B/C/D and compare the probability on each letter token (<code>p('A')</code> vs <code>p('B')</code>). Tests whether the model binds the symbol; brittle to letter/position bias and ignores the answer content.",
-            "<strong>Answer-text (cloze)</strong> — compute the likelihood of each full answer <em>string</em> and take the argmax. Tests whether the model finds the answer plausible. The two schemes can disagree by several points on the same model."
-          ]
-        },
-        {
-          "p": "Answer-text scoring has a length problem: longer answers tend to have lower joint probability, so raw likelihood is biased toward short options. Normalizations: per-token, per-byte (the <code>acc_norm</code> metric in EleutherAI's evaluation harness, commonly reported for HellaSwag), or <em>unconditional</em> PMI normalization (GPT-3) — divide the conditional likelihood \\(p(a \\mid q)\\) by the answer's probability under a neutral context \\(p(a \\mid \\text{ctx}_0)\\) to cancel raw surface frequency."
-        },
-        {
-          "code": "def score_choice(model, q, answer):\n    # joint log-prob of the answer tokens given the question/prompt\n    lp = logprob(model, prompt=q, cont=answer)   # sum_t log p(a_t | q, a_<t)\n    return {\n        'raw':        lp,                              # biased toward short answers\n        'token_norm': lp / n_tokens(answer),           # per-token\n        'byte_norm':  lp / n_bytes(answer),            # the harness's acc_norm, tokenizer-agnostic\n        'pmi':        lp - logprob(model, 'Answer:', answer),  # GPT-3 unconditional norm\n    }\n\npred = max(choices, key=lambda c: score_choice(model, q, c)['byte_norm'])",
-          "lang": "python"
+          "p": "Like human exams, standardized benchmarks give evaluators control over subject and difficulty, with unambiguous answers that are easy to grade. As frontier models saturate each exam, the field builds a harder successor:"
         },
         {
           "table": {
             "head": [
-              "Scoring scheme",
-              "What it tests",
-              "Failure mode"
+              "Benchmark",
+              "Format & construction",
+              "Key numbers"
             ],
             "rows": [
               [
-                "Answer-letter <code>p('A')</code>",
-                "symbol binding",
-                "letter/position bias; ignores answer content"
+                "<strong>MMLU</strong> (2021)",
+                "57 subjects (math, US history, law, morality), 4-choice MC from freely available online sources; evaluated few-shot on GPT-3",
+                "Tests broad <em>knowledge</em> more than language understanding; 25% guess floor; now saturated"
               ],
               [
-                "Cloze, raw likelihood",
-                "answer plausibility",
-                "length bias toward short answers"
+                "<strong>MMLU-Pro</strong> (2024)",
+                "Removes noisy/trivial MMLU items, expands 4 choices to 10, evaluated with chain-of-thought (CoT)",
+                "Drops contemporary model accuracy by <strong>16 to 33 percentage points</strong> relative to MMLU; ~10% guess floor"
               ],
               [
-                "Length-normalized (token/byte)",
-                "plausibility, length-fair",
-                "per-token version still depends on the tokenizer"
+                "<strong>GPQA</strong> (2023)",
+                "\"Google-proof\" 4-choice Q&amp;A written by 61 PhD contractors from Upwork",
+                "PhD experts: <strong>65%</strong>; non-experts (30 min + Google): <strong>34%</strong>; GPT-4: <strong>39%</strong>"
               ],
               [
-                "PMI / unconditional",
-                "de-biased for surface frequency",
-                "needs a sensible neutral baseline prompt"
-              ],
-              [
-                "Generate-then-extract (CoT)",
-                "reasoning, not recognition",
-                "answer-parsing brittleness; more compute"
+                "<strong>Humanity's Last Exam (HLE)</strong> (2025)",
+                "2,500 multimodal, multi-subject MC + short-answer items; $500K prize pool + co-authorship; filtered by frontier LLMs across multiple review stages",
+                "Designed for headroom where MMLU, MATH, and GPQA have saturated"
               ]
             ]
           }
         },
         {
-          "callout": "Scoring choice is a reproducibility hazard: the <em>same</em> model on the <em>same</em> MMLU can move by several points between harnesses and between 0-shot and 5-shot. A 2023 Hugging Face analysis traced large leaderboard gaps to exactly this: HELM and the original MMLU code scored the answer letter, while the EleutherAI harness version then in use scored the full answer text (it was later changed). An MMLU number reported without the harness, normalization, and shot count is nearly meaningless.",
+          "h": "Multiple-choice and generative scoring subtleties"
+        },
+        {
+          "p": "Even on a fixed multiple-choice exam, the scoring harness can shift results by several points:"
+        },
+        {
+          "list": [
+            "<strong>Answer-letter scoring</strong> compares <code>p('A')</code> through <code>p('D')</code>. It tests symbol binding and suffers from letter and position bias.",
+            "<strong>Answer-text (cloze) scoring</strong> computes the likelihood of each full option string. Raw joint probability favors shorter options, so harnesses divide by token count, by UTF-8 bytes (<code>acc_norm</code> in EleutherAI's harness), or by unconditional likelihood (GPT-3's PMI normalization: \\(\\log p(a \\mid q) - \\log p(a \\mid \\text{ctx}_0)\\)).",
+            "<strong>Generate-then-extract (CoT)</strong> lets the model reason before outputting a choice, trading extra compute for accuracy while introducing regex/parser brittleness."
+          ]
+        },
+        {
+          "code": "def score_choice(model, q, answer):\n    lp = logprob(model, prompt=q, cont=answer)   # sum_t log p(a_t | q, a_<t)\n    return {\n        'raw':        lp,                                     # biased toward short answers\n        'token_norm': lp / n_tokens(answer),                  # tokenizer-dependent\n        'byte_norm':  lp / n_bytes(answer),                   # harness acc_norm, tokenizer-agnostic\n        'pmi':        lp - logprob(model, 'Answer:', answer), # GPT-3 unconditional norm\n    }\n\npred = max(choices, key=lambda c: score_choice(model, q, c)['byte_norm'])",
+          "lang": "python"
+        },
+        {
+          "callout": "A 2023 Hugging Face audit traced multi-point MMLU gaps for the exact same weights to harness differences: HELM and the original MMLU code scored the answer letter, while the EleutherAI harness version then in use scored the full answer text. Report the harness, normalization, extraction rule, and shot count alongside any exam score.",
           "kind": "pitfall"
         },
         {
-          "p": "Harder variants fight saturation: MMLU-Pro (up to 10 choices, noisy items removed, evaluated with chain-of-thought) lowers accuracy by 16–33 percentage points relative to MMLU. GPQA (PhD-written, “Google-proof”, still 4-choice) sits at ~65% for human experts vs ~34% for skilled non-experts with web access."
-        },
-        {
-          "callout": "Multiple-choice over-credits <em>recognition</em>: a model can pick the right option without being able to produce it, and a 4-way item has a 25% guess floor. Ten options lower the floor to about 10% (MMLU-Pro), but only open-ended generation removes both the recognition shortcut and the guess floor. GPQA is hard because of its questions, not its format: it is still 4-way with a 25% floor.",
-          "kind": "insight"
-        }
-      ]
-    },
-    {
-      "id": "generative-instruction",
-      "title": "Generative and instruction-following evals",
-      "blocks": [
-        {
-          "p": "Multiple-choice hands the model the answer set. <strong>Generative</strong> tasks make it produce the answer. <strong>GSM8K</strong> (8.8K grade-school math problems: 7,473 train / 1,319 test) is scored by exact-match on the final numeric answer after a <code>####</code> delimiter; MATH and code (<code>pass@k</code>) are similar — the model writes a chain-of-thought or program and you parse or execute the output."
+          "p": "Free-form verifiable exams (GSM8K's 1,319 test math problems, MATH, coding benchmarks) remove the recognition shortcut and guess floor. When sampling \\(n \\ge k\\) attempts per problem of which \\(c\\) pass, estimate \\(\\text{pass@}k\\) with the unbiased hypergeometric estimator of Chen et al. (2021) rather than the biased plug-in \\(1 - (1 - c/n)^k\\):"
         },
         {
           "math": "\\widehat{\\text{pass@}k} = \\mathbb{E}_{\\text{problems}}\\!\\left[1 - \\frac{\\binom{n - c}{k}}{\\binom{n}{k}}\\right] = \\mathbb{E}_{\\text{problems}}\\!\\left[1 - \\prod_{i=n-c+1}^{n}\\left(1 - \\frac{k}{i}\\right)\\right]"
         },
         {
-          "p": "For verifiable tasks where \\(c\\) out of \\(n \\ge k\\) independent samples pass, the hypergeometric form above (Chen et al. 2021) is the minimum-variance unbiased estimator of \\(\\text{pass@}k\\); the naive plug-in \\(1 - (1 - c/n)^k\\) is biased downward by concavity."
-        },
-        {
-          "callout": "Exact-match on free-form generation is brittle: <code>#### 42</code> vs <code>42.0</code> vs “the answer is 42 dollars” can be the right reasoning scored wrong by a regex. Such cases are extraction failures, not reasoning failures. Read a sample of the wrong answers before you trust the number, and report which extraction rule you used.",
-          "kind": "pitfall"
-        },
-        {
-          "p": "Instruction following (popularized by ChatGPT) is harder still — open-ended responses with no ground truth. Three workhorses span the verifiable-to-judged spectrum:"
-        },
-        {
-          "list": [
-            "<strong>IFEval</strong> — synthetic, programmatically <em>verifiable</em> constraints (“reply in ≥3 paragraphs”, “use no commas”). Checks form, not semantics or quality.",
-            "<strong>AlpacaEval</strong> — 805 instructions; metric = win-rate vs a GPT-4 baseline judged by GPT-4 (a potential self-preference bias; the length-controlled variant regresses out the effect of response length).",
-            "<strong>WildBench</strong> — 1024 prompts mined from 1M real human-chatbot conversations, judged by GPT-4 with a checklist (CoT for judging); ~0.95 correlation with Chatbot Arena ratings, the usual sanity check for this kind of benchmark."
-          ]
-        },
-        {
-          "table": {
-            "head": [
-              "Eval family",
-              "What it measures",
-              "Characteristic failure mode"
-            ],
-            "rows": [
-              [
-                "Perplexity / bits-per-byte",
-                "intrinsic fit to language",
-                "tokenizer-dependent; not task-aligned"
-              ],
-              [
-                "MMLU / ARC (multiple-choice)",
-                "factual knowledge, recognition",
-                "scoring + shot variance; 25% guess floor; contamination"
-              ],
-              [
-                "HellaSwag / LAMBADA",
-                "likelihood of a plausible continuation",
-                "length-norm sensitivity; saturated"
-              ],
-              [
-                "GSM8K / MATH (generative)",
-                "multi-step reasoning",
-                "answer-extraction brittleness; contamination"
-              ],
-              [
-                "IFEval",
-                "verifiable constraint-following",
-                "ignores semantics + overall quality"
-              ],
-              [
-                "AlpacaEval / WildBench (LM-judge)",
-                "helpfulness vs a baseline",
-                "judge bias: length, position, self-preference"
-              ],
-              [
-                "Chatbot Arena (human Elo)",
-                "aggregate human preference",
-                "slow; uncontrolled users; style is mixed in with correctness"
-              ],
-              [
-                "SWE-bench / agents",
-                "end-to-end system task success",
-                "scaffold-dependent; scores the system, not the model"
-              ]
-            ]
-          }
-        },
-        {
-          "callout": "Each family fails somewhere different: perplexity on tokenization, multiple-choice on the scoring rule, generative tasks on answer extraction, judged evals on judge bias, human votes on who votes and what they like, and agent evals on the scaffold. No single row is “the” evaluation.",
-          "kind": "connection"
+          "callout": "Multiple-choice exams can be made arbitrarily hard (GPQA, HLE), yet they miss how people actually use AI assistants: real requests are open-ended and rarely have one canonical answer string.",
+          "kind": "insight"
         }
       ]
     },
     {
       "id": "judges-arena",
-      "title": "LM-as-judge and human preference (Elo)",
+      "title": "Open-ended chat, Arena AI, and LM judges",
       "blocks": [
         {
-          "p": "Open-ended quality has no reference answer, so you need a <em>judge</em>. Two options trade cost against fidelity: an LM-judge (cheap, scalable, instant) or human pairwise preference (closer to what you care about, but slow, expensive, and not bias-free). LM-judges have well-documented biases:"
+          "p": "Consider a realistic user prompt: <em>\"I would like to make a beet salad with goat cheese. What kind of herbs would work well and what would not work well?\"</em> Many well-organized, accurate answers exist. Exact-match grading breaks down, so chat benchmarks turn to pairwise preferences and automated judges."
         },
         {
-          "list": [
-            "<strong>Position bias</strong> — the judge favors whichever answer is shown first (or second), independent of content.",
-            "<strong>Verbosity / length bias</strong> — longer answers are rated better regardless of substance.",
-            "<strong>Self-preference (self-enhancement)</strong> — a judge scores its own family's outputs higher.",
-            "Plus formatting and sycophancy biases — the judge rewards confident, well-formatted style."
-          ]
+          "h": "Arena AI (formerly Chatbot Arena) and Elo ratings"
         },
         {
-          "p": "Mitigations: swap the two answers and average over both orderings (cancels position bias); length-control the metric (length-controlled AlpacaEval regresses out response length, lifting Spearman correlation with the Arena from 0.94 to 0.98); and <em>calibrate</em> — check the judge's agreement with humans (Zheng et al. report over 80% for GPT-4, about the human–human rate) rather than trusting raw scores."
+          "p": "A live visitor types their own prompt, sees anonymized replies from two random models, and votes on which response is better. Arena fits a Bradley–Terry / Elo model to maximize the likelihood of all pairwise outcomes:"
         },
         {
-          "callout": "Self-preference is a live conflict of interest: AlpacaEval's headline metric is win-rate against GPT-4 <em>as judged by GPT-4</em>. A judge that systematically rewards verbosity and its own style turns a “quality” leaderboard into a style leaderboard. Never let the judge share a family with a ranked contestant without a bias audit.",
-          "kind": "pitfall"
+          "math": "P(A \\text{ beats } B) = \\frac{1}{1 + 10^{(R_B - R_A)/400}} = \\sigma(\\beta_A - \\beta_B), \\qquad R = \\frac{400}{\\ln 10}\\,\\beta"
         },
         {
-          "h": "Chatbot Arena: Elo from human pairwise votes"
+          "p": "Only rating differences matter: a 100-point gap corresponds to a ~64% win rate, and a 400-point gap to ~91%. Because any connected graph of comparisons determines all ratings, models do not have to answer the same prompts, making the leaderboard dynamic as new models arrive."
         },
         {
-          "p": "The Arena shows a random user two anonymized model responses to their own prompt and records which they prefer. Ratings come from a Bradley–Terry / Elo model fit to the pairwise outcomes — live (not static) inputs, model-agnostic, and able to absorb new entrants."
-        },
-        {
-          "math": "P(A \\succ B) = \\sigma(\\beta_A - \\beta_B) = \\frac{1}{1 + e^{-(\\beta_A - \\beta_B)}} \\quad\\Longleftrightarrow\\quad P(A \\text{ beats } B) = \\frac{1}{1 + 10^{-(R_A - R_B)/400}}, \\qquad R = \\frac{400}{\\ln 10}\\,\\beta"
-        },
-        {
-          "p": "The two forms are the same model on different scales. A 100-point Elo gap means a win probability of about 64%, and a 400-point gap about 91%."
+          "anim": "elovote"
         },
         {
           "chart": "elovotes"
         },
         {
-          "callout": "Elo scores are estimates, not truths. The Arena reports <strong>bootstrap confidence intervals</strong> — resample the battles with replacement, refit Bradley–Terry each time, take percentiles. When two intervals overlap heavily, the board does not support ranking one model above the other. Overlap is only a rough check, though: two 95% intervals can overlap a little while the difference is still significant, so for a specific pair compute the interval of the rating <em>difference</em>. The votes also reward style (length, formatting, sycophancy) alongside correctness.",
-          "kind": "insight"
+          "p": "Arena captures real-world prompts because users get free access to frontier models, but its signal is noisy: the user base is uncontrolled and open to selection bias or spam; binary preference conflates style and correctness; and a user asking a question they cannot answer often cannot verify accuracy, rewarding confident tone and <strong>sycophancy</strong>."
         },
         {
-          "code": "import numpy as np\n\ndef bootstrap_elo(battles, B=1000):\n    # battles: list of (model_a, model_b, winner)\n    ratings = []\n    for _ in range(B):\n        sample = resample(battles)               # N battles, sampled with replacement\n        ratings.append(fit_bradley_terry(sample))   # one model's rating fixed as anchor\n    lo, hi = np.percentile(ratings, [2.5, 97.5], axis=0)\n    return lo, hi    # 95% CI per model; to compare two models, bootstrap r_a - r_b",
+          "code": "import numpy as np\n\ndef bootstrap_elo(battles, B=1000):\n    # battles: list of (model_a, model_b, winner)\n    ratings = []\n    for _ in range(B):\n        sample = resample(battles)                  # N battles with replacement\n        ratings.append(fit_bradley_terry(sample))   # one anchor model fixed\n    lo, hi = np.percentile(ratings, [2.5, 97.5], axis=0)\n    return lo, hi   # for a specific pair, bootstrap r_a - r_b directly",
           "lang": "python"
+        },
+        {
+          "h": "LM-as-judge: AlpacaEval 2.0 and WildBench"
+        },
+        {
+          "list": [
+            "<strong>AlpacaEval</strong> (805 instructions): computes win rate against a GPT-4 Preview baseline judged by GPT-4 Preview. Early LM judges heavily favored longer responses, inviting leaderboard gaming. <strong>AlpacaEval 2.0</strong> fits a regression to debias length, raising Spearman correlation with Arena from 0.94 to 0.98.",
+            "<strong>WildBench</strong> (1,024 prompts sampled from 1M real human-chatbot conversations): uses GPT-4 Turbo as a judge paired with a prompt-specific <strong>checklist</strong> — effectively chain-of-thought for judging — and correlates strongly with Arena.",
+            "<strong>IFEval</strong> (verifiable format constraints such as paragraph counts or forbidden letters): fully automatic and cheap, though it checks surface form rather than semantic accuracy."
+          ]
+        },
+        {
+          "callout": "Pairwise comparisons between similar responses carry higher signal than absolute 1–10 scores, and checklists improve reliability for both human and LM judges. Still, audit LM judges for three standard biases: <strong>position bias</strong> (mitigate by swapping answer order and averaging), <strong>verbosity bias</strong> (control for length), and <strong>self-preference</strong> (avoid judging a contestant with its own model family without calibration).",
+          "kind": "pitfall"
+        }
+      ]
+    },
+    {
+      "id": "agents",
+      "title": "Agentic benchmarks and scaffolds",
+      "blocks": [
+        {
+          "p": "Chat benchmarks evaluate what language models <strong>say</strong>. Agentic benchmarks evaluate what systems <strong>do</strong> when given tools, a persistent environment, and multiple turns to iterate."
+        },
+        {
+          "math": "\\text{Agent} = \\text{Language Model} + \\text{Agent Scaffold}"
+        },
+        {
+          "table": {
+            "head": [
+              "Benchmark",
+              "Environment & tasks",
+              "Grading & difficulty signal"
+            ],
+            "rows": [
+              [
+                "<strong>SWE-bench</strong> (2023)",
+                "2,294 tasks across 12 Python repositories; given codebase + issue, submit a PR",
+                "Hidden unit tests check whether the issue is fixed without regressions"
+              ],
+              [
+                "<strong>Terminal-Bench</strong> (2026)",
+                "Universal computer terminal environments; 229 tasks crowdsourced from 93 contributors (<strong>89 tasks</strong> in Terminal-Bench 2.0)",
+                "End-state container tests; human solve times span ~1 hour to over a week"
+              ],
+              [
+                "<strong>CyBench</strong> (2024)",
+                "40 Capture the Flag (CTF) cybersecurity tasks",
+                "Flag recovery; uses human first-solve time as a difficulty proxy"
+              ],
+              [
+                "<strong>MLE-bench</strong> (2024)",
+                "75 Kaggle machine learning competitions (data processing, training, tuning)",
+                "Held-out competition metric / medal thresholds"
+              ]
+            ]
+          }
+        },
+        {
+          "anim": "agentrun"
+        },
+        {
+          "h": "Why agent scaffolds move the needle"
+        },
+        {
+          "p": "A naive agent loop appends every tool output into one growing prompt until the context fills up. Modern scaffolds dramatically expand what the same base model can solve using four mechanisms:"
+        },
+        {
+          "list": [
+            "<strong>Explicit planning</strong>: maintain a structured todo list and check off completed steps.",
+            "<strong>Hierarchical delegation</strong>: spin up sub-agents with a clean, scoped context and return only their summary.",
+            "<strong>Persistent memory</strong>: read and write notes or intermediate artifacts to files on disk rather than keeping everything in context.",
+            "<strong>Extreme context engineering</strong>: detailed instructions specifying process, retries, verification, and tool usage."
+          ]
+        },
+        {
+          "callout": "Evaluating an agent evaluates the <strong>model and scaffold together</strong>. On Terminal-Bench and MLE-bench, the same model weights score substantially differently under different harnesses. Always report the model, scaffold, tool permissions, and token/time budget.",
+          "kind": "connection"
+        }
+      ]
+    },
+    {
+      "id": "reasoning-and-safety",
+      "title": "Pure reasoning and safety evaluation",
+      "blocks": [
+        {
+          "h": "Pure reasoning: ARC-AGI"
+        },
+        {
+          "p": "Every benchmark above blends reasoning with linguistic and world knowledge. <strong>ARC-AGI</strong> tries to isolate fluid reasoning: tasks are intended to be 100% solvable by humans, and each puzzle is unique so memorizing facts does not help. (Do not confuse ARC-AGI with AI2's ARC grade-school science multiple-choice set.)"
+        },
+        {
+          "list": [
+            "<strong>ARC-AGI-1 (2019)</strong>: grid-transformation puzzles inferred from a few input-output examples. Standard pretrained language models barely moved the needle for years; reasoning models (o1, o3) drove a sharp takeoff.",
+            "<strong>ARC-AGI-2 (March 2025)</strong>: demands deeper multi-step symbolic reasoning, pulling scores back down.",
+            "<strong>ARC-AGI-3 (March 2026)</strong>: moves from static grids to interactive environments where the solver must explore and act."
+          ]
+        },
+        {
+          "p": "Even here, cleanly separating reasoning from priors is difficult, and ARC-AGI is bounded by human-solvable puzzles rather than superhuman tasks such as open research mathematics. Its strength is exposing clear capability gaps in current models."
+        },
+        {
+          "h": "Safety evaluation and dual-use risks"
+        },
+        {
+          "p": "Unlike automotive crash tests, AI safety has no single settled specification. Current benchmarks probe refusal, policy compliance, and adversarial robustness:"
+        },
+        {
+          "list": [
+            "<strong>HarmBench</strong> (2024): 510 harmful behaviors that violate laws or social norms.",
+            "<strong>AIR-Bench</strong> (2024): built from regulatory frameworks and company policies, organized into <strong>314 risk categories</strong> and <strong>5,694 prompts</strong>.",
+            "<strong>Jailbreaking via GCG</strong> (Greedy Coordinate Gradient, Zou et al. 2023): discrete optimization automatically finds adversarial prompt suffixes that bypass refusal training — and suffixes optimized on open-weight models (Llama) transfer to closed models (GPT-4)."
+          ]
+        },
+        {
+          "callout": "Safety is strongly contextual across countries, laws, and norms, and spans far more than refusal: medical or legal hallucinations, sycophancy, assisting crimes, inequality, and eroding critical thinking. It is also <strong>dual-use</strong>: a capable cybersecurity agent (such as Mythos) can both find vulnerabilities for defense and exploit them for attack.",
+          "kind": "insight"
         }
       ]
     },
     {
       "id": "validity-and-compute",
-      "title": "Validity: contamination, brittleness, test-time compute",
+      "title": "Realism, validity, compute, and rules of the game",
       "blocks": [
         {
-          "p": "A score is only as good as its validity. The dominant threat is <strong>contamination</strong>: ML 101 says don't train on the test set, but frontier models train on undisclosed Internet-scale corpora, so benchmark items can leak into pretraining, and the score then partly measures memorization instead of generalization."
+          "h": "Ecological validity: realism vs. privacy"
         },
         {
-          "callout": "Contamination inflates scores silently. GSM1k, a freshly written set in the style of GSM8K, showed accuracy drops of up to 8% for some model families, evidence of partial memorization; many frontier models showed little or no drop. A separate problem is <em>dataset quality</em>: SWE-bench Verified and the “Platinum” benchmarks exist because the originals had wrong labels, ambiguous questions, or inadequate tests.",
-          "kind": "pitfall"
-        },
-        {
-          "h": "Detecting leakage and reporting it"
+          "p": "<strong>Ecological validity</strong> asks how closely an evaluation matches real deployment. Exams like GPQA are clean and controlled but far from everyday work; Arena prompts come from real visitors but from an uncontrolled population. Three efforts push closer to actual usage:"
         },
         {
           "list": [
-            "<strong>Exchangeability test</strong> (Oren et al. 2023) — absent contamination, the test examples are exchangeable, so the dataset's log-probability is invariant to ordering; if the model saw the data <em>in order</em>, the canonical ordering scores higher than random shuffles, and a permutation test detects it.",
-            "<strong>n-gram / substring overlap</strong> and planted <strong>canary strings</strong> for direct leakage checks.",
-            "<strong>Reporting norms</strong> — providers should publish train-test overlap and confidence intervals, not just point estimates."
+            "<strong>GDPVal</strong> (OpenAI, 2025): tasks across <strong>44 occupations</strong> from the top <strong>9 US GDP sectors</strong>, authored by professionals averaging ~14 years of experience.",
+            "<strong>MedHELM</strong> (2025): replaces standardized medical exams with <strong>121 clinical tasks</strong> sourced from <strong>29 clinicians</strong> across public and private datasets.",
+            "<strong>Clio</strong> (Anthropic, 2024): uses language models to cluster and report aggregate patterns from real user traffic without exposing individual conversations."
           ]
         },
         {
-          "p": "The interval matters because a test set is a sample of questions. For accuracy \\(p\\) on \\(n\\) independent questions, the 95% margin is about"
+          "p": "Realism and privacy pull in opposite directions: the highest-fidelity evaluation is a company's real query stream, which usually contains sensitive personal or proprietary data that cannot be released publicly."
+        },
+        {
+          "h": "Validity: train-test overlap and dataset quality"
+        },
+        {
+          "p": "Before foundation models, ImageNet and SQuAD enforced clear train-test splits. Today models train on undisclosed web-scale corpora, so benchmark items can leak into pretraining. On GSM1k — freshly written arithmetic problems matching GSM8K — some model families dropped by up to 8 percentage points, pointing to partial memorization (while many frontier models barely moved). Four defenses counter contamination:"
+        },
+        {
+          "list": [
+            "<strong>Infer overlap from the model</strong>: the <strong>exchangeability test</strong> (Oren et al., 2023) checks whether a model assigns unusually high likelihood to a benchmark's published example order compared with random shuffles.",
+            "<strong>Reporting norms</strong>: model providers should publish train-test overlap checks and confidence intervals alongside scores.",
+            "<strong>Fresh evals</strong>: LiveCodeBench and UncheatableEval collect newly created items after cutoffs (though timestamps are not airtight when content is copied from older sources).",
+            "<strong>Private evals</strong>: internal codebases and personal writings stay off the web — especially practical for perplexity, which needs no labels."
+          ],
+          "ordered": true
+        },
+        {
+          "p": "Sampling noise also bounds what any score can prove. For accuracy \\(p\\) on \\(n\\) independent questions, the 95% margin of error is roughly:"
         },
         {
           "math": "\\pm 1.96\\,\\sqrt{\\frac{p(1-p)}{n}}"
@@ -325,65 +357,66 @@ registerLecture({
           "chart": "evalmargin"
         },
         {
-          "h": "Brittleness: the score is a high-variance function of nuisance factors"
+          "p": "<strong>Dataset and harness quality</strong> is a separate validity failure. Audits of broken labels and ambiguous specs led to <strong>SWE-bench Verified</strong> and <strong>Platinum</strong> benchmark editions. Agentic benchmarks are even harder to vet: weak unit tests can let a trivial agent pass without solving the task. Tools like <strong>Docent</strong> use LMs to inspect agent execution traces and surface harness bugs or reward hacking."
         },
         {
-          "list": [
-            "Prompt format and wording; the number of few-shot examples; option ordering and the answer-letter mapping; the scoring harness itself.",
-            "Each can move results by several points with no change to the model — vary one factor at a time and report the spread, not a single number."
-          ]
+          "h": "Test-time compute and stating the rules of the game"
         },
         {
-          "p": "Finally: what are you evaluating, the model or everything around it? <strong>Test-time compute</strong> changes the answer. Chain-of-thought prompting, <strong>self-consistency</strong> (sample \\(N\\) reasoning paths, majority-vote the answer), and best-of-\\(N\\) all spend extra inference compute for accuracy. <strong>System</strong> evals (RAG, SWE-bench agents) score model + scaffolding together."
+          "p": "Spending more inference compute — chain-of-thought, <strong>self-consistency</strong> (sample \\(N\\) chains and majority-vote), or best-of-\\(N\\) — raises accuracy on the exact same weights. Any comparison must fix the test-time budget or plot accuracy against compute."
         },
         {
-          "code": "from collections import Counter\n\n# self-consistency: sample N chains-of-thought, then majority-vote the answer\ndef self_consistency(model, prompt, n=40, temperature=0.7):\n    answers = []\n    for _ in range(n):\n        cot = model.sample(prompt, temperature=temperature)\n        answers.append(extract_final_answer(cot))\n    return Counter(answers).most_common(1)[0][0]   # trades inference FLOPs for accuracy",
+          "code": "from collections import Counter\n\ndef self_consistency(model, prompt, n=40, temperature=0.7):\n    answers = []\n    for _ in range(n):\n        cot = model.sample(prompt, temperature=temperature)\n        answers.append(extract_final_answer(cot))\n    return Counter(answers).most_common(1)[0][0]   # trades inference FLOPs for accuracy",
           "lang": "python"
         },
         {
           "chart": "voting"
         },
         {
-          "callout": "This loops back to “state the rules of the game.” Is CoT allowed? How many samples? Tools and retrieval? pass@1 or pass@k? A benchmark number is meaningless until the test-time-compute budget and scaffold are fixed — which is exactly why method-evals pin them down.",
-          "kind": "connection"
+          "p": "Every evaluation decision comes back to two questions: <strong>what is the purpose?</strong> and <strong>what entity are we evaluating?</strong>"
         },
         {
-          "callout": "<strong>Spring 2026 evolution:</strong> S2026 centers the framing on mapping an <em>abstract construct</em> to a <em>concrete metric</em>; adds <strong>TerminalBench</strong> (229 tasks, 89 in v2.0) and an explicit agent-scaffold breakdown (planning, sub-agent delegation, persistent file memory, context engineering); adds <strong>ARC-AGI-3</strong> (interactive environments) and <strong>GDPVal</strong> (OpenAI, 44 occupations across 9 US GDP sectors); expands contamination defenses to four routes by adding <strong>fresh evals</strong> (LiveCodeBench, UncheatableEval) and <strong>private evals</strong>; and introduces <strong>Docent</strong> for LLM-assisted auditing of agent traces.",
-          "kind": "connection",
-          "title": "Spring 2026 update"
+          "list": [
+            "<strong>Four purposes</strong>: (1) a user or company making a purchase decision, (2) researchers measuring raw capabilities, (3) stakeholders weighing benefits and harms for business and policy, and (4) developers gathering diagnostic feedback to improve the next model.",
+            "<strong>Methods vs. models/systems vs. agents</strong>: classic ML evaluated <em>methods</em> on fixed train-test splits; modern leaderboards mostly evaluate finished <em>models or systems</em> where training data and compute are unconstrained. Rare modern method-evals — such as the <strong>nanoGPT speedrun</strong> (fixed data, minimize wall-clock time to a target validation loss) and <strong>DataComp-LM</strong> (fixed training pipeline, optimize the data) — restore apples-to-apples algorithmic comparison."
+          ]
+        },
+        {
+          "callout": "Evaluating methods drives algorithmic research; evaluating models and agents helps downstream users. Both are valuable, provided you state the rules of the game explicitly: construct, data rules, scaffold, test-time budget, and validity checks.",
+          "kind": "key"
         }
       ]
     }
   ],
   "takeaways": [
-    "<strong>No one true evaluation:</strong> match metric design to the goal (purchase, research, policy, developer feedback) and state the rules of the game (methods vs finished models vs agentic systems).",
-    "<strong>Perplexity vs BPB:</strong> \\(\\text{PPL} = \\exp(\\text{mean per-token NLL})\\) with floor \\(\\exp(H(t))\\) (nats) / \\(2^{H(t)}\\) (bits). Because token granularity changes per-token PPL, cross-tokenizer comparisons require <strong>bits-per-byte</strong>.",
-    "<strong>Multiple-choice sensitivity:</strong> answer-letter vs cloze scoring, length/PMI normalization, and shot count move the same model's MMLU by several points; MMLU-Pro expands to 10 choices (+CoT), dropping scores 16–33 points.",
-    "<strong>Generative &amp; instruction evals:</strong> exact-match benchmarks (GSM8K, MATH) are parser-brittle, verifiable code/math use the unbiased \\(\\text{pass@}k\\) estimator \\(1 - \\binom{n-c}{k}/\\binom{n}{k}\\), and open-ended evals split into verifiable constraints (IFEval) vs LM-judged (AlpacaEval, WildBench).",
-    "<strong>LM-judge biases:</strong> mitigate position bias (swap-and-average), length bias (AlpacaEval 2.0 regression lifts Arena Spearman \\(\\rho\\) from 0.94 to 0.98), and self-preference (avoid same-family judge/contestant without calibration).",
-    "<strong>Human preference (Elo):</strong> Bradley–Terry / Elo maps a 100-point gap to ~64% win rate; test close pairs by bootstrapping the rating <em>difference</em>, and remember human votes conflate style/sycophancy with correctness.",
-    "<strong>Validity &amp; test-time compute:</strong> contamination (Oren et al. exchangeability test; GSM1k drops up to 8%), prompt brittleness, and unmatched test-time compute (CoT, majority voting, agent scaffolds) invalidate raw score comparisons."
+    "<strong>Construct to metric:</strong> there is no one true evaluation. Match the benchmark to the decision (purchase, research capability, policy/safety, developer feedback) and state whether you are comparing methods, models, or agents.",
+    "<strong>Perplexity and BPB:</strong> \\(\\text{PPL} = \\exp(\\text{mean per-token NLL})\\) with floor \\(\\exp(H(t))\\) (nats). Conditional perplexity targets response tokens, perplexity leaderboards require trusting normalized probabilities, and cross-tokenizer comparisons require <strong>bits-per-byte</strong>.",
+    "<strong>Exams and saturation:</strong> MMLU → MMLU-Pro (10 choices + CoT, −16 to −33 pts) → GPQA (PhD 65% vs non-expert + Google 34%) → HLE (2,500 items, $500K pool). Answer-letter vs cloze scoring and length/PMI normalization shift MMLU by several points.",
+    "<strong>Open-ended chat &amp; judges:</strong> Arena AI fits Elo (100-point gap ≈ 64% win rate) to real pairwise votes but conflates style/sycophancy with accuracy; bootstrap rating <em>differences</em> for close pairs. AlpacaEval 2.0 debiases length via regression; WildBench adds prompt-specific checklists.",
+    "<strong>Agentic evaluation:</strong> \\(\\text{Agent} = \\text{LM} + \\text{Scaffold}\\) (SWE-bench, Terminal-Bench, CyBench, MLE-bench). Planning checklists, sub-agent delegation, persistent file memory, and context engineering move scores without changing weights.",
+    "<strong>Pure reasoning, safety &amp; realism:</strong> ARC-AGI 1–3 isolates reasoning from world knowledge; HarmBench, AIR-Bench, and GCG (open-to-closed transfer) probe safety amid dual-use risks; GDPVal, MedHELM, and Clio trade off ecological validity against privacy.",
+    "<strong>Validity &amp; compute:</strong> defend against contamination with exchangeability tests, reporting norms, fresh evals, and private evals; audit benchmark bugs and agent traces (SWE-bench Verified, Platinum, Docent); match test-time compute (CoT, pass@k, majority voting)."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 12 trace, Spring 2025 (Percy Liang)",
-      "url": "https://stanford-cs336.github.io/spring2025-lectures/?trace=var/traces/lecture_12.json"
+      "label": "CS336 Lecture 12 source (Percy Liang)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_12.py"
     },
     {
       "label": "Hendrycks et al. 2021 — MMLU",
       "url": "https://arxiv.org/abs/2009.03300"
     },
     {
-      "label": "Zellers et al. 2019 — HellaSwag",
-      "url": "https://arxiv.org/abs/1905.07830"
+      "label": "Wang et al. 2024 — MMLU-Pro",
+      "url": "https://arxiv.org/abs/2406.01574"
     },
     {
-      "label": "Cobbe et al. 2021 — GSM8K",
-      "url": "https://arxiv.org/abs/2110.14168"
+      "label": "Rein et al. 2023 — GPQA",
+      "url": "https://arxiv.org/abs/2311.12022"
     },
     {
-      "label": "Zheng et al. 2023 — Judging LLM-as-a-judge (MT-Bench / biases)",
-      "url": "https://arxiv.org/abs/2306.05685"
+      "label": "Phan et al. 2025 — Humanity's Last Exam",
+      "url": "https://arxiv.org/abs/2501.14249"
     },
     {
       "label": "Chiang et al. 2024 — Chatbot Arena",
@@ -394,49 +427,44 @@ registerLecture({
       "url": "https://arxiv.org/abs/2404.04475"
     },
     {
+      "label": "Lin et al. 2024 — WildBench",
+      "url": "https://arxiv.org/abs/2406.04770"
+    },
+    {
+      "label": "Jimenez et al. 2023 — SWE-bench",
+      "url": "https://arxiv.org/abs/2310.06770"
+    },
+    {
+      "label": "Terminal-Bench (2026)",
+      "url": "https://arxiv.org/abs/2601.11868"
+    },
+    {
+      "label": "Zou et al. 2023 — Universal Adversarial Attacks (GCG)",
+      "url": "https://arxiv.org/abs/2307.15043"
+    },
+    {
       "label": "Oren et al. 2023 — Proving Test Set Contamination",
       "url": "https://arxiv.org/abs/2310.17623"
-    },
-    {
-      "label": "Zhang et al. 2024 — A Careful Examination of LLM Performance on Grade School Arithmetic (GSM1k)",
-      "url": "https://arxiv.org/abs/2405.00332"
-    },
-    {
-      "label": "Hugging Face 2023 — What's going on with the Open LLM Leaderboard? (MMLU scoring)",
-      "url": "https://huggingface.co/blog/open-llm-leaderboard-mmlu"
     }
   ],
   "quiz": [
     {
       "id": 1,
       "section": "Framing",
-      "q": "A company is choosing a model for its customer-support chatbot. In the lecture's framing, what matters most in an evaluation for this purpose?",
+      "q": "A company is choosing a model for its customer-support chatbot. In the lecture's framing, what matters most when picking an evaluation?",
       "options": [
-        "Whether its scores are reported by most model providers",
-        "Whether its questions cover many academic subjects",
-        "Whether its ranking agrees with a perplexity ranking",
-        "Whether its inputs and scoring reflect the intended use"
+        "Whether its scores are published by most model providers",
+        "Whether its questions span many graduate-level subjects",
+        "Whether its rankings agree with held-out perplexity",
+        "Whether its inputs and scoring match the intended use"
       ],
       "answer": 3,
-      "explain": "The lecture argues there is no one true evaluation: the right one depends on the question you need answered. A purchase decision calls for inputs, a calling setup, and scoring that match the use case."
+      "explain": "There is no one true evaluation: every metric operationalizes a specific construct for a specific decision. A purchase decision requires inputs, cost accounting, and grading aligned with the deployment use case."
     },
     {
       "id": 2,
-      "section": "Framing",
-      "q": "What do the nanoGPT speedrun and DataComp-LM have in common?",
-      "options": [
-        "Both fix part of the setup so that methods can be compared",
-        "Both fix the model weights so that prompts can be compared",
-        "Both hide the test set so that contamination can be ruled out",
-        "Both fix the test-time budget so that agents can be compared"
-      ],
-      "answer": 0,
-      "explain": "The speedrun fixes the data and minimizes time to a target validation loss; DataComp-LM fixes the training pipeline and varies the data. Most current benchmarks rank finished models, with no limits on how they were trained."
-    },
-    {
-      "id": 3,
       "section": "Perplexity",
-      "q": "A model assigns probabilities 1/2, 1/4, 1/8, and 1/4 to the four tokens of a test text. What is its perplexity?",
+      "q": "A model assigns probabilities 1/2, 1/4, 1/8, and 1/4 to the four tokens of a test passage. What is its perplexity?",
       "options": [
         "2",
         "4",
@@ -444,176 +472,189 @@ registerLecture({
         "256"
       ],
       "answer": 1,
-      "explain": "The product is 1/256, and perplexity is its inverse to the power 1/4: \\(256^{1/4} = 4\\). The value 2 is the average number of bits per token, and 8 is the total number of bits."
+      "explain": "The sequence probability is 1/256, so perplexity is \\(256^{1/4} = 4\\). Here 2 is the average bits per token and 8 is the total bits."
+    },
+    {
+      "id": 3,
+      "section": "Perplexity",
+      "q": "On the same 100-byte text, model A uses 25 tokens with per-token perplexity 5.0, while model B uses 50 tokens with per-token perplexity 2.5. Which model assigns higher probability to the text?",
+      "options": [
+        "A, because its total NLL across the text is lower",
+        "B, because its per-token perplexity is much lower",
+        "B, because its tokenizer splits text more finely",
+        "Neither, because tokens times perplexity is equal"
+      ],
+      "answer": 0,
+      "explain": "A's total NLL is \\(25 \\ln 5 \\approx 40.2\\) nats and B's is \\(50 \\ln 2.5 \\approx 45.8\\) nats, so A gives the text higher probability (lower bits-per-byte). B's lower per-token perplexity comes from predicting smaller pieces."
     },
     {
       "id": 4,
       "section": "Perplexity",
-      "q": "The true distribution over text has an entropy of 3 bits per token. What is the lowest perplexity any model can reach on a large sample of it?",
+      "q": "Why does running a public perplexity leaderboard require more trust in submitted models than running a downstream accuracy leaderboard?",
       "options": [
-        "1",
-        "3",
-        "8",
-        "20"
+        "Submitted probabilities must form a valid distribution",
+        "Perplexity needs access to the model's training corpus",
+        "Perplexity cannot be computed on text shorter than a page",
+        "Submitted models can choose their own evaluation prompts"
       ],
-      "answer": 2,
-      "explain": "The floor is the exponential of the entropy, in matching units: \\(2^3 = 8\\). It is reached only when the model equals the true distribution. A perplexity of 1 would need text with no uncertainty, and \\(e^3 \\approx 20\\) treats the 3 bits as nats."
+      "answer": 0,
+      "explain": "On a perplexity leaderboard, a dishonest submission could report inflated probabilities that do not sum to 1. Downstream accuracy only inspects generated text returned for a prompt."
     },
     {
       "id": 5,
-      "section": "Perplexity",
-      "q": "On the same 100-byte text, model A uses 25 tokens and has per-token perplexity 5.0. Model B uses 50 tokens and has per-token perplexity 2.5. Which model fits the text better?",
+      "section": "Exam benchmarks",
+      "q": "Two evaluation harnesses report MMLU scores several points apart for the exact same weights. Which difference is the most likely cause?",
       "options": [
-        "A, because its total negative log-likelihood is lower",
-        "B, because its perplexity for each token is lower",
-        "B, because its vocabulary splits the text more finely",
-        "Neither, because perplexity times tokens is the same"
+        "One batches the questions, the other evaluates them singly",
+        "One keeps the question order fixed, the other shuffles it",
+        "One scores the answer letter, the other the answer text",
+        "One runs the weights in bf16, the other runs them in fp32"
       ],
-      "answer": 0,
-      "explain": "A's total is \\(25 \\ln 5 \\approx 40\\) nats and B's is \\(50 \\ln 2.5 \\approx 46\\), so A assigns the text a higher probability. B's lower perplexity comes from smaller tokens, each of which is easier to predict."
+      "answer": 2,
+      "explain": "Answer-letter scoring tests symbol binding while cloze scoring evaluates the plausibility of the full option string. A 2023 Hugging Face audit traced multi-point MMLU gaps to this difference."
     },
     {
       "id": 6,
-      "section": "Perplexity",
-      "q": "A model has a total negative log-likelihood of 60 nats on a text of 30 tokens and 120 bytes. What is its bits-per-byte?",
+      "section": "Exam benchmarks",
+      "q": "MMLU-Pro cut model accuracy by 16 to 33 points relative to MMLU. Which combination of changes drove that drop?",
       "options": [
-        "0.50",
-        "0.72",
-        "2.00",
-        "2.89"
+        "Switching to open-ended grading and blocking chain-of-thought",
+        "Expanding to 10 choices while filtering out trivial items",
+        "Translating every question into code and adding a time limit",
+        "Replacing academic topics with real customer-support logs"
       ],
       "answer": 1,
-      "explain": "\\(60 / \\ln 2 \\approx 86.6\\) bits, and 86.6 / 120 is about 0.72. The value 0.50 is nats per byte, and 2.89 is bits per token, which depends on the tokenizer."
+      "explain": "MMLU-Pro removed noisy or trivial MMLU questions, expanded from 4 options to 10 (lowering the guessing floor), and evaluated models with chain-of-thought."
     },
     {
       "id": 7,
-      "section": "Multiple-choice",
-      "q": "Two evaluation harnesses report MMLU scores several points apart for the same weights. Which difference is the most likely cause?",
+      "section": "Chat & Arena",
+      "q": "Two models on Arena AI have 95% bootstrap Elo intervals that overlap slightly. How should you test whether one truly outranks the other?",
       "options": [
-        "One batches the questions, the other runs them one at a time",
-        "One keeps the question order fixed, the other shuffles it",
-        "One scores the answer letter, the other the full answer text",
-        "One loads the weights in bf16, the other loads them in fp32"
+        "Bootstrap the difference between the two models' ratings",
+        "Compare the midpoints of the two individual intervals",
+        "Rescale the Elo formula so that both intervals narrow",
+        "Treat them as tied whenever their individual intervals touch"
       ],
-      "answer": 2,
-      "explain": "Scoring the letter tests whether the model links a symbol to an option; scoring the text tests how plausible the answer string is. A 2023 Hugging Face analysis traced large MMLU gaps to this kind of difference. Batching, question order, and bf16 should barely change the score."
+      "answer": 0,
+      "explain": "Two marginal 95% intervals can overlap slightly even when the 95% interval for the rating difference excludes zero. Always bootstrap the pairwise difference directly."
     },
     {
       "id": 8,
-      "section": "Multiple-choice",
-      "q": "A harness picks the answer string with the highest total log-probability, without normalization. Which options does this favor?",
+      "section": "Chat & Arena",
+      "q": "Early LM judges on AlpacaEval rewarded verbose responses. How does AlpacaEval 2.0 mitigate length bias?",
       "options": [
-        "Longer ones",
-        "Earlier-listed ones",
-        "More detailed ones",
-        "Shorter ones"
+        "By truncating every model response to a fixed token cap",
+        "By instructing the judge prompt to ignore answer length",
+        "By dropping prompts where response lengths differ sharply",
+        "By fitting a regression to remove response-length bias"
       ],
       "answer": 3,
-      "explain": "Every extra token adds a negative log-probability, so long answers start at a disadvantage. Dividing by tokens or bytes, or subtracting the answer's unconditional log-probability, reduces this bias."
+      "explain": "Length-controlled AlpacaEval models the judge's preference as a function of length difference and predicts win rate with the length difference set to zero, raising Spearman correlation with Arena to 0.98."
     },
     {
       "id": 9,
-      "section": "Generative",
-      "q": "A GSM8K score drops 6 points after a change to the prompt format, but the sampled reasoning looks as good as before. What should you check first?",
+      "section": "Chat & Arena",
+      "q": "WildBench pairs its GPT-4 Turbo judge with a prompt-specific checklist. What is the main benefit of adding that checklist?",
       "options": [
-        "Whether the test problems leaked into training",
-        "Whether the answer parser still finds the final number",
-        "Whether the reference answers contain mistakes",
-        "Whether the model has become worse at arithmetic"
+        "It replaces the judge model with exact string matching",
+        "It guarantees the judge has no self-preference bias",
+        "It breaks open-ended quality into concrete criteria",
+        "It eliminates the need to collect real user prompts"
       ],
-      "answer": 1,
-      "explain": "GSM8K scoring extracts a final number and compares it with the reference. If the new prompt changes how answers are written, correct solutions can be marked wrong. Leakage and wrong references were the same before and after the change."
+      "answer": 2,
+      "explain": "A rubric or checklist acts like chain-of-thought for judging, breaking a vague prompt quality question into observable criteria for either human or LM judges."
     },
     {
       "id": 10,
-      "section": "Instruction following",
-      "q": "A response satisfies every constraint in an IFEval prompt but gives factually wrong advice. How does IFEval score it?",
+      "section": "Agents",
+      "q": "The same base model fails a Terminal-Bench task under a plain shell loop, then passes when a checklist prompt tells it to restore modified test data before finishing. What does this illustrate?",
       "options": [
-        "Full marks, since it checks constraints by program",
-        "Partial marks, since a judge model rates accuracy",
-        "No marks, since an error overrides the constraints",
-        "Low marks, since raters prefer correct responses"
+        "Agent benchmarks grade model and scaffold together",
+        "Terminal-Bench tests only syntax, not container state",
+        "Shell tools cannot run reliably without fine-tuning",
+        "Longer contexts always reduce agent task accuracy"
       ],
       "answer": 0,
-      "explain": "IFEval checks constraints that code can verify, such as length or forbidden words. It does not measure whether the content is right, so it should be paired with an evaluation that does."
+      "explain": "An agent is a language model plus its scaffold (planning, delegation, file memory, context engineering). Changing the scaffold moves scores on the exact same weights."
     },
     {
       "id": 11,
-      "section": "Judges",
-      "q": "You suspect that an LM judge favors whichever answer it reads first. Which test isolates this bias?",
+      "section": "Agents",
+      "q": "In modern agent scaffolds, why do systems delegate sub-tasks to hierarchical sub-agents instead of running everything in one loop?",
       "options": [
-        "Shorten both answers and compare the new verdicts",
-        "Use a second judge model and measure agreement",
-        "Swap the two answers and count changed verdicts",
-        "Repeat each comparison and count changed verdicts"
+        "Sub-agents bypass hidden unit tests inside the container",
+        "Sub-agents use smaller vocabularies with lower perplexity",
+        "Sub-agents require fewer total tokens across all calls",
+        "Sub-agents isolate noisy steps and return only results"
       ],
-      "answer": 2,
-      "explain": "Swapping changes only the order, so a changed verdict points to position. Repeating the same comparison measures sampling noise, and a second judge may share the bias. Averaging over both orders is also the usual fix."
+      "answer": 3,
+      "explain": "Hierarchical delegation isolates noisy intermediate tool outputs inside a scoped sub-agent context and passes back only the distilled result to the main loop."
     },
     {
       "id": 12,
-      "section": "Judges",
-      "q": "Length-controlled AlpacaEval raised the Spearman correlation with Chatbot Arena from 0.94 to 0.98. How does it control for length?",
+      "section": "Reasoning",
+      "q": "What core construct is ARC-AGI designed to isolate, and why did each puzzle need to be unique?",
       "options": [
-        "It truncates both responses to the same number of tokens",
-        "It tells the judge model to ignore the length of responses",
-        "It drops the prompts where the response lengths differ most",
-        "It predicts the win rate at equal length by regression"
+        "Broad factual recall, so web search cannot help",
+        "Fluid reasoning, so memorization cannot solve it",
+        "Multi-turn dialogue, so prompt templates cannot fit",
+        "Code synthesis, so unit tests can grade it cleanly"
       ],
-      "answer": 3,
-      "explain": "A regression models the judge's preference using the length difference, then predicts the outcome with that difference set to zero. It does not remove a GPT-4 judge's possible preference for GPT-4-like style."
+      "answer": 1,
+      "explain": "ARC-AGI aims to separate reasoning from linguistic and world knowledge through unique puzzles solvable by humans where memorizing training facts does not help."
     },
     {
       "id": 13,
-      "section": "Arena",
-      "q": "Two models on Chatbot Arena have 95% rating intervals that overlap slightly. How should you test whether they differ?",
+      "section": "Safety",
+      "q": "Why does the transfer of GCG adversarial suffixes from open-weight models like Llama to closed models like GPT-4 matter for safety evaluation?",
       "options": [
-        "Bootstrap the difference between the two models' ratings",
-        "Check whether the midpoints of the intervals differ",
-        "Rescale the ratings so that the intervals shrink",
-        "Treat them as tied, since the intervals overlap"
+        "Closed models cannot be evaluated on static prompt sets",
+        "Open-weight models share identical tokenizers with closed APIs",
+        "Regulatory frameworks prohibit testing closed models directly",
+        "Refusal on plain harmful prompts does not guarantee robustness"
       ],
-      "answer": 0,
-      "explain": "Two separate 95% intervals can overlap a little while the interval of the difference still excludes zero. Overlap warns you not to trust the ranking; it does not prove a tie."
+      "answer": 3,
+      "explain": "Even without white-box access to a closed API, an attacker can optimize suffixes on an open-weight model and transfer them, so safety tests must look beyond straightforward harmful requests."
     },
     {
       "id": 14,
-      "section": "Validity",
-      "q": "Which observation does the exchangeability test of Oren et al. treat as evidence of contamination?",
+      "section": "Realism",
+      "q": "Why do benchmarks like MedHELM and Clio struggle to be both completely realistic and completely public?",
       "options": [
-        "The benchmark's questions are likelier than freshly written questions",
-        "The benchmark's answers are likelier than paraphrases of the answers",
-        "The published example order is likelier than most shuffles",
-        "The benchmark's accuracy is higher than that of a harder benchmark"
+        "Real tasks cannot be graded by either humans or LMs",
+        "Real clinical and user queries carry private details",
+        "Real prompts are too short to fit standard model contexts",
+        "Real tasks always overlap with public pretraining dumps"
       ],
-      "answer": 2,
-      "explain": "Without contamination, a model has no reason to prefer one order of independent examples over another. A clear preference for the published order suggests it saw the file. Fresh questions can be less likely simply because they differ in style or difficulty."
+      "answer": 1,
+      "explain": "Realism and privacy are directly in tension: authentic clinical records and live user chats carry private information, forcing hybrids of private subsets or aggregated patterns like Clio."
     },
     {
       "id": 15,
       "section": "Validity",
-      "q": "GSM1k was newly written to match GSM8K in style and difficulty. Some model families score up to 8% lower on it. What is the most likely reason?",
+      "q": "Which observation does the exchangeability test of Oren et al. treat as evidence of test-set contamination?",
       "options": [
-        "They were trained before GSM8K was released",
-        "They reach their context limit on GSM1k",
-        "They were given fewer samples on GSM1k",
-        "They partly memorized GSM8K-like problems"
+        "Benchmark prompts score higher than freshly written prompts",
+        "Benchmark answers score higher than paraphrased answers",
+        "The published example order beats most random shuffles",
+        "Benchmark accuracy exceeds accuracy on a harder domain"
       ],
-      "answer": 3,
-      "explain": "With difficulty matched, a consistent drop on unseen problems points to contamination. The same study found little or no drop for many frontier models."
+      "answer": 2,
+      "explain": "Independent test examples should be exchangeable. Assigning unusually high likelihood to the dataset's canonical file order over random shuffles suggests the model saw that ordered artifact during training."
     },
     {
       "id": 16,
-      "section": "Test-time compute",
-      "q": "A lab claims its 7B model is better than a rival's 7B on MATH. It took a majority vote over 40 samples; the rival's score used one. What is the main flaw in the claim?",
+      "section": "Rules of the game",
+      "q": "A lab reports its 7B model beats a rival 7B on MATH, using majority voting over 40 samples while the rival used one sample. What is the main flaw?",
       "options": [
-        "Voting is invalid for tasks with numeric answers",
-        "The two scores were produced with different test-time compute",
-        "Forty samples are too few for a stable majority",
-        "The two models should differ in parameter count"
+        "Majority voting cannot be applied to numeric answers",
+        "Forty samples are too noisy to form a stable majority",
+        "The two scores used different test-time compute budgets",
+        "Method comparisons require fixing the pretraining corpus only"
       ],
-      "answer": 1,
-      "explain": "Self-consistency spends extra inference compute to raise accuracy, so the comparison mixes the model with the method. Give both models the same sampling budget, or report accuracy against compute."
+      "answer": 2,
+      "explain": "Self-consistency trades extra inference compute for higher accuracy. Comparing models under mismatched sampling budgets confounds model quality with test-time compute."
     }
   ]
 });

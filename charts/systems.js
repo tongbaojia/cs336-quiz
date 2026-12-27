@@ -98,21 +98,21 @@
   };
 
   CHARTS.kerneltimes = {
-    title: "One fused kernel beats many small ones",
-    note: "Mean of three runs on a 16384×16384 fp32 input on an H100, from the Spring 2025 lecture trace. The line is the bandwidth floor: one read and one write of 1.07 GB each at 3.35 TB/s.",
+    title: "One fused kernel beats nine small ones",
+    note: "Time spent in GPU kernels for GeLU on a 16384×16384 fp32 input, from the profiler output in the Spring 2026 lecture trace (Blackwell GPU). The line is the bandwidth floor: one read and one write of 1.07 GB each at 8 TB/s.",
     controls: [],
     draw() {
-      const plot = (title, times) => ({
-        title, x: { min: 0, max: 9, ticks: [0, 2, 4, 6, 8], label: "Milliseconds", fmt: v => `${v.toFixed(1)} ms`, tick: String },
-        stub: "Version", mark: { x: 0.641, label: "floor: 0.64 ms" },
-        rows: times.map(([label, v]) => ({ label, parts: [{ name: "Time", cls: "s1", v }] })),
-      });
       return {
-        plots: [
-          plot("GeLU", [["Manual", 8.1], ["CUDA", 1.8], ["Triton", 1.8], ["torch.compile", 1.5], ["Built-in", 1.1]]),
-          plot("Softmax", [["Manual", 3.7], ["Triton", 1.9], ["Built-in", 1.5], ["torch.compile", 1.4]]),
-        ],
-        say: "Fusing by hand in Triton makes GeLU <b>4.5× faster</b> and softmax <b>1.9× faster</b>. All the fused versions land within about 3× of the time it takes just to read the input and write the output.",
+        plots: [{
+          x: { min: 0, max: 4, ticks: [0, 1, 2, 3, 4], label: "Milliseconds in kernels", fmt: v => `${v.toFixed(2)} ms`, tick: String },
+          stub: "Version", mark: { x: 0.268, label: "floor: 0.27 ms" },
+          rows: [
+            { label: "Naive", parts: [{ name: "Five kernels with one input tensor", cls: "s1", v: 1.543 }, { name: "Four kernels with two input tensors", cls: "s2", v: 1.842 }] },
+            { label: "torch.compile", parts: [{ name: "One fused kernel", cls: "s3", v: 0.343 }] },
+            { label: "Built-in", parts: [{ name: "One fused kernel", cls: "s3", v: 0.305 }] },
+          ],
+        }],
+        say: "The nine separate kernels move <b>11 times</b> as many bytes as one fused kernel and take <b>11 times</b> as long. Both fused versions are close to the time it takes just to read the input and write the output.",
       };
     },
   };

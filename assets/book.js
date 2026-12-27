@@ -48,7 +48,7 @@
     const cat = C.catalogEntry(id);
     if (!cat) return "";
     const meta = C.lectureMeta ? C.lectureMeta(id) : null;
-    const num = String(id).padStart(2, "0");
+    const num = C.lecNum(id);
     const title = zh ? (ZH.titles[id] || cat.title) : cat.title;
     const kickText = zh ? (ZH.kickers[id] || cat.kicker) : cat.kicker;
     const kicker = kickText ? `<div class="kicker">${C.esc(kickText)}</div>` : "";
@@ -56,7 +56,7 @@
     const mins = estimateReadMins(E, zh);
     const readChip = `<span class="chip read-chip">${zh ? `约 ${mins} ${ZH.ui.minRead}` : `${mins} min`}</span>`;
     const guestChip = cat.type === "guest"
-      ? `<span class="tag guest">${C.esc(cat.editionTag || "S2026 Guest")}</span>`
+      ? `<span class="tag guest">${"Guest"}</span>`
       : "";
     const pending = zh ? "中文版即将上线。" : "Essay coming soon.";
     const body = (E && E.blocks && E.blocks.length)
@@ -64,7 +64,7 @@
       : `<p class="pending">${pending}</p>`;
 
     const actions = [];
-    if (cat.type !== "guest" && id >= 1 && id <= 17) {
+    if (cat.type !== "guest") {
       const lecTxt = zh ? ZH.ui.openLecture : "Lecture guide and quiz";
       actions.push(`<a href="lecture.html?id=${id}">${lecTxt}</a>`);
     }
@@ -109,7 +109,7 @@
 
     const tocParts = C.BOOK_PARTS.map(p =>
       `<div class="tlabel part-gap">${partLabel(p)} \u00b7 ${C.esc(partName(p))}</div>` +
-      p.ids.map(id => `<a href="#l-${id}" data-sec="l-${id}">${String(id).padStart(2, "0")} \u00b7 ${C.esc(chTitle(id))}</a>`).join("")
+      p.ids.map(id => `<a href="#l-${id}" data-sec="l-${id}">${C.lecNum(id)} \u00b7 ${C.esc(chTitle(id))}</a>`).join("")
     ).join("");
 
     const parts = C.BOOK_PARTS.map(p =>
@@ -135,7 +135,7 @@
 
     const stackBanner = `
       <a class="bookbanner whole-stack-banner" href="kb.html#doc=big-picture.md">
-        <h3>${zh ? ZH.ui.wholeStackTitle : "All 18 lectures as one stack"}</h3>
+        <h3>${zh ? ZH.ui.wholeStackTitle : "Every lecture as one stack"}</h3>
         <p>${zh ? ZH.ui.wholeStackDesc : "The architecture map, the lecture dependency graph, a formula sheet, Assignments 1\u20135, and what changed from 2025 to 2026."}</p>
         <span class="bb-go">${zh ? ZH.ui.wholeStackCta : "Open the big picture"}</span>
       </a>`;

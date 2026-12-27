@@ -85,7 +85,7 @@
 
   CHARTS.links = {
     title: "Each step away from the GPU costs bandwidth",
-    note: "Log scale. Links are per direction; HBM is reads and writes combined, so its fair comparison is NVLink's ~900 GB/s with both directions summed (18 links). InfiniBand is one 400 Gb/s port. PCIe carries GPU-to-GPU traffic through the host on nodes without NVLink. Ethernet is the lecture's figure for older nodes.",
+    note: "One GPU in an 8-GPU B200 node (<a href=\"https://docs.nvidia.com/dgx/dgxb200-user-guide/introduction-to-dgxb200.html\">NVIDIA's DGX B200 guide</a>). Log scale. Links are per direction; HBM is reads and writes combined, so its fair comparison is NVLink's 1,800 GB/s with both directions summed. InfiniBand is one 400 Gb/s port. Ethernet is the lecture's figure for the classic setup, where every byte passes through the CPU.",
     controls: [],
     draw() {
       const row = (label, name, cls, v) => ({ label, parts: [{ name, cls, v }] });
@@ -94,21 +94,21 @@
           x: { log: true, min: 0.1, max: 10000, ticks: [0.1, 1, 10, 100, 1000, 10000], label: "Bandwidth (GB/s)", fmt: v => `${num(v)} GB/s`, tick: thousands },
           stub: "Link",
           rows: [
-            row("HBM (H100)", "The GPU's own memory", "s1", 3350),
-            row("NVLink 4.0", "Within a node", "s2", 450),
+            row("HBM (B200)", "The GPU's own memory", "s1", 8000),
+            row("NVLink 5.0", "Within a node", "s2", 900),
             row("PCIe 5.0 x16", "Within a node", "s2", 64),
             row("InfiniBand NDR", "Across nodes", "s3", 50),
-            row("Old Ethernet", "Across nodes", "s3", 0.2),
+            row("Classic Ethernet", "Across nodes", "s3", 0.2),
           ],
         }],
-        say: "Moving the bf16 weights of a 10B model (20 GB) takes <b>6 ms</b> from HBM, <b>44 ms</b> over NVLink, <b>0.4 s</b> over one InfiniBand port and <b>100 s</b> over old Ethernet.",
+        say: "Moving the bf16 weights of a 10B model (20 GB) takes <b>2.5 ms</b> from HBM, <b>22 ms</b> over NVLink, <b>0.4 s</b> over one InfiniBand port and <b>100 s</b> over classic Ethernet.",
       };
     },
   };
 
   CHARTS.traffic = {
     title: "What each strategy sends as the batch grows",
-    note: "Lecture 7's costs for a full training step, one strategy at a time, on GPT-3's shape (175B parameters, 96 layers, <i>h</i> = 12,288, <i>s</i> = 2,048; <a href=\"https://arxiv.org/abs/2205.05198\">Korthikanti et al. 2022</a>, Table 3). This compares costs only: the model does not fit on one GPU, so data parallelism alone could not run it. 2 bytes per element: 2 × #params for data parallel on many ranks, 8<i>bsh</i>(<i>t</i>−1)/<i>t</i> per layer with <i>t</i> = 8 for tensor, and <i>bsh</i> each way for a middle pipeline stage. FSDP would sit at 1.5× the data-parallel line. Both axes are logarithmic.",
+    note: "A preview of Lecture 8's cost formulas for a full training step, one strategy at a time, on GPT-3's shape (175B parameters, 96 layers, <i>h</i> = 12,288, <i>s</i> = 2,048; <a href=\"https://arxiv.org/abs/2205.05198\">Korthikanti et al. 2022</a>, Table 3). This compares costs only: the model does not fit on one GPU, so data parallelism alone could not run it. 2 bytes per element: 2 × #params for data parallel on many ranks, 8<i>bsh</i>(<i>t</i>−1)/<i>t</i> per layer with <i>t</i> = 8 for tensor, and <i>bsh</i> each way for a middle pipeline stage. FSDP would sit at 1.5× the data-parallel line. Both axes are logarithmic.",
     controls: [],
     draw() {
       const bsh = b => b * 2048 * 12288 * 2 / 1e9; // GB

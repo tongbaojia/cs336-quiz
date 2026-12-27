@@ -1,29 +1,29 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 3,
-  "estMinutes": 20,
+  "estMinutes": 22,
   "topics": [
     "pre-norm",
-    "RMSNorm",
     "SwiGLU",
     "RoPE",
+    "QK-norm",
     "GQA"
   ],
-  "overview": "Modern dense LMs converge on a single decoder template: <strong>pre-norm + RMSNorm + SwiGLU + RoPE + GQA</strong> with biases dropped. Lecture 3 dissects each axis from the 2017 Transformer — separating load-bearing mechanisms (pre-norm gradient stability, GQA decode bandwidth) from wide, near-flat hyperparameter basins governed by systems constraints.",
+  "overview": "Dozens of teams build dense language models, and most end up with one template: <strong>pre-norm, RMSNorm, SwiGLU, RoPE and GQA</strong>, with few or no biases. This lecture goes through the choices one by one, with the evidence behind each. It covers the block, the positions, the hyperparameters, the tricks that keep training stable, and the attention heads.",
   "sections": [
     {
       "id": "recap",
       "title": "The standard Transformer, and what you built",
       "blocks": [
         {
-          "p": "The 2017 Transformer (Vaswani et al.) is the common ancestor; the block you implement in the assignment is a stripped, modernized <em>decoder-only</em> version. Tatsu's framing: there is <em>low consensus</em> on most architecture knobs — except pre-norm — and a steady drift toward 'LLaMA-like' designs. Over 19 dense models shipped in the past year, most differing only in minor tweaks."
+          "p": "The best way to learn an architecture is to build one, which is what Assignment 1 is for. The second best is to learn from other people's experience, and this lecture does that by comparing what was shipped. In 2024 and 2025 alone there were more than 19 new dense models with a technical report, and newer ones such as Gemma 4, OLMo 3 and Qwen 3.5 keep arriving."
         },
         {
-          "callout": "The theme of the lecture: the best way to learn architecture is to build it; the second best is to mine what everyone else shipped. The real signal isn't any single paper's ablation — it's the <strong>convergence</strong> across dozens of independent teams.",
+          "callout": "A single paper's ablation covers one codebase at one scale. When dozens of teams with different data and hardware pick the same part, that is stronger evidence. The survey finds a strong pull toward <strong>LLaMA-like</strong> designs, with two newer trends: <strong>QK-norm</strong> and <strong>hybrid attention</strong>.",
           "kind": "key"
         },
         {
-          "h": "Original (2017) vs. the modern variant"
+          "h": "The original against the version you built"
         },
         {
           "table": {
@@ -45,8 +45,8 @@ registerLecture({
               ],
               [
                 "Positions",
-                "sinusoidal absolute",
-                "RoPE (rotary)"
+                "sinusoidal, added to the input",
+                "RoPE, in every attention layer"
               ],
               [
                 "FFN",
@@ -54,24 +54,20 @@ registerLecture({
                 "SwiGLU, d_ff ≈ (8/3)·d_model"
               ],
               [
-                "Linear / norm bias",
-                "present",
+                "Biases",
+                "in linear layers and norms",
                 "none"
               ],
               [
                 "Topology",
-                "encoder–decoder",
-                "decoder-only"
+                "encoder and decoder",
+                "decoder only"
               ]
             ]
           }
         },
         {
-          "p": "Every row is a separate decision with its own literature, and the rest of the lecture walks them axis by axis. Note what did <em>not</em> change: scaled dot-product attention, residual connections, and the attention-then-FFN block. The skeleton is untouched since 2017."
-        },
-        {
-          "callout": "The deltas concentrate in <strong>position embeddings, activations, and tokenization</strong>; the skeleton (attention + residual + FFN) is fixed. When you read a new model card, scan those three columns first — that's where the real differences hide.",
-          "kind": "insight"
+          "p": "Each row is a separate decision with its own literature. The skeleton is unchanged since 2017: scaled dot-product attention, residual connections, and attention followed by an FFN."
         }
       ]
     },
@@ -80,52 +76,90 @@ registerLecture({
       "title": "Normalization: where it goes, and what kind",
       "blocks": [
         {
-          "p": "Two orthogonal choices: <em>where</em> the norm sits relative to the residual, and <em>which</em> norm. Post-norm (original) puts the norm <em>on</em> the residual path, \\(x_{l+1} = \\mathrm{Norm}(x_l + \\mathrm{Sublayer}(x_l))\\); pre-norm moves it <em>inside</em> the block so the residual highway stays a clean identity:"
+          "p": "There are two choices: <em>where</em> the norm sits and <em>which</em> norm it is. The original post-norm puts it on the residual path, \\(x_{l+1} = \\mathrm{Norm}(x_l + F(x_l))\\), where \\(F\\) is attention or the FFN. Pre-norm moves it onto the branch, so nothing touches the main path:"
         },
         {
-          "math": "x_{l+1} \\;=\\; x_l \\,+\\, \\mathrm{Sublayer}\\!\\big(\\mathrm{Norm}(x_l)\\big) \\qquad \\text{(pre-norm: unnormalized residual path)}"
+          "math": "x_{l+1} \\;=\\; x_l \\,+\\, F\\big(\\mathrm{Norm}(x_l)\\big) \\qquad \\text{(pre-norm)}"
         },
         {
-          "callout": "Pre-norm is the <em>one</em> near-universal consensus in the architecture (BERT and a lone OPT-350M are the post-norm holdouts). The unnormalized residual lets gradients flow undistorted, so training tolerates larger learning rates and depends less on warmup. Post-norm suffers gradient attenuation and spikes that can make deep models diverge (Xiong 2020). A recent twist is 'double norm' — a second norm <em>outside</em> the residual stream (Grok, Gemma 2; OLMo 2 uses only non-residual post-norm).",
+          "anim": "prepost"
+        },
+        {
+          "p": "Real gradients show the same picture. In Xiong et al. (2020), a 6-layer post-norm model at initialization has FFN gradients near 0 in layer 1 and about 1.25 in layer 6, while in the pre-norm model all layers sit near 0.2. Salazar and Nguyen (2019) found gradient spikes in post-norm training as well. Pre-norm was first sold as a way to drop learning-rate warmup. Today it is used for stability and larger learning rates, and large runs still warm up."
+        },
+        {
+          "callout": "Keeping the norm off the residual path is the one thing almost everyone agrees on. BERT was post-norm, and OPT-350M is the odd exception among later models.",
           "kind": "insight"
         },
         {
-          "h": "RMSNorm vs. LayerNorm"
-        },
-        {
-          "p": "LayerNorm normalizes both mean and variance across \\(d_{model}\\) and adds a learned gain <em>and</em> bias. RMSNorm (Zhang &amp; Sennrich 2019) drops mean-centering and the bias entirely — just divide by the root-mean-square and rescale:"
-        },
-        {
-          "math": "\\mathrm{LayerNorm}(x) = \\frac{x - \\mu}{\\sqrt{\\sigma^2 + \\epsilon}}\\odot\\gamma + \\beta, \\qquad \\mu = \\tfrac1d\\textstyle\\sum_i x_i,\\;\\; \\sigma^2 = \\tfrac1d\\textstyle\\sum_i (x_i-\\mu)^2"
-        },
-        {
-          "math": "\\mathrm{RMSNorm}(x) = \\frac{x}{\\sqrt{\\tfrac1d\\sum_i x_i^2 + \\epsilon}}\\odot\\gamma \\qquad \\text{(no mean subtraction, no bias)}"
-        },
-        {
-          "p": "RMSNorm is used by LLaMA, Chinchilla, T5; LayerNorm by GPT-1/2/3, OPT, GPT-J, BLOOM. The modern justification: <em>faster, and just as good</em> — fewer ops (no mean) and fewer params (no bias). The same logic kills bias terms broadly: most modern linear layers have none, for memory and optimization-stability reasons, with little measured cost in quality."
-        },
-        {
-          "callout": "Normalization is a rounding error in FLOPs (matmuls dominate) — so why does it move wall-clock? Because <strong>FLOPs ≠ runtime</strong>. Norms are memory-bandwidth-bound (low arithmetic intensity); cutting the mean and bias reduces data movement and kernel work, which shows up in runtime (Ivanov et al. 2020: in a BERT-large training profile, statistical normalization ops — LayerNorm and softmax combined — are 0.17% of FLOPs but 25.5% of runtime). Narang et al. 2021 also report a small quality gain.",
-          "kind": "insight"
-        },
-        {
-          "callout": "Post-norm does not produce worse models when it trains. In the machine-translation experiments of Liu et al. 2020 it beat pre-norm in 7 of the 8 settings where it converged, but it diverged in the other 7 of 15. It needs careful warmup and LR tuning, and the divergence risk grows with depth, so it is a poor bet for one large run.",
+          "callout": "Post-norm is not worse when it trains. In the translation experiments of Liu et al. (2020) it beat pre-norm in 7 of the 8 settings where it converged, but it diverged in the other 7 of 15. For one large run that cannot be repeated, that is a poor bet.",
           "kind": "pitfall"
+        },
+        {
+          "h": "A norm after the sublayer"
+        },
+        {
+          "p": "A norm can also sit at the end of the branch, still off the main path. Grok and Gemma 2 use both ends (“double norm”): \\(x + \\mathrm{Norm}(F(\\mathrm{Norm}(x)))\\). OLMo 2 and OLMo 3 keep only the second: \\(x + \\mathrm{Norm}(F(x))\\). Neither is post-norm in the 2017 sense, because the residual path stays clean."
+        },
+        {
+          "h": "RMSNorm or LayerNorm"
+        },
+        {
+          "p": "LayerNorm subtracts the mean, divides by the standard deviation, then applies a learned gain and bias. RMSNorm (Zhang &amp; Sennrich 2019) skips the mean and the bias:"
+        },
+        {
+          "math": "\\mathrm{LayerNorm}(x) = \\frac{x - \\mu}{\\sqrt{\\sigma^2 + \\epsilon}}\\odot\\gamma + \\beta, \\qquad \\mathrm{RMSNorm}(x) = \\frac{x}{\\sqrt{\\tfrac1d\\sum_i x_i^2 + \\epsilon}}\\odot\\gamma"
+        },
+        {
+          "p": "GPT-1/2/3, OPT, GPT-J and BLOOM use LayerNorm; the LLaMA family, Gemma, Qwen and OLMo use RMSNorm. The usual reason is that it is faster and just as good. That sounds odd, because norms cost almost no arithmetic. Ivanov et al. (2020) profiled BERT-large training:"
+        },
+        {
+          "table": {
+            "head": [
+              "Operation",
+              "Share of FLOPs",
+              "Share of runtime"
+            ],
+            "rows": [
+              [
+                "Matrix multiplication",
+                "99.80%",
+                "61.0%"
+              ],
+              [
+                "Normalization (LayerNorm and softmax)",
+                "0.17%",
+                "25.5%"
+              ],
+              [
+                "Element-wise (dropout, add, activation)",
+                "0.03%",
+                "13.5%"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "<strong>FLOPs are not runtime.</strong> Multi-head attention does about 153 FLOPs for each value it moves, LayerNorm about 3.5. A norm spends its time waiting for memory, so dropping the mean and the bias saves data movement. Narang et al. (2021) measured 3.68 steps per second with RMSNorm against 3.50 for the baseline, with a slightly lower loss (1.821 against 1.838).",
+          "kind": "insight"
+        },
+        {
+          "p": "Bias terms in the linear layers went the same way. Most modern models compute \\(W_2\\,\\sigma(W_1x)\\) without them, to save memory traffic and for more stable optimization."
         }
       ]
     },
     {
       "id": "activations",
-      "title": "Activations and the GLU family",
+      "title": "Activations, gates and parallel layers",
       "blocks": [
         {
-          "p": "The FFN is two matmuls with a nonlinearity between; the zoo — ReLU, GeLU, Swish, GLU, ReGLU, GeGLU, SwiGLU — varies only that middle piece and whether it is <em>gated</em>. The original FFN is \\(\\mathrm{FF}(x)=\\max(0,xW_1)W_2\\); GeLU (GPT-1/2/3, GPT-J, BLOOM) swaps the hard gate for a smooth, probabilistic one, \\(\\mathrm{GELU}(x)=x\\,\\Phi(x)\\) with \\(\\Phi\\) the standard-Gaussian CDF."
+          "p": "The original FFN is \\(\\max(0,xW_1)W_2\\). GeLU (GPT-1/2/3, GPT-J, BLOOM) replaces the kink with a smooth curve, \\(\\mathrm{GELU}(z)=z\\,\\Phi(z)\\), where \\(\\Phi\\) is the Gaussian CDF. The larger change is <em>gating</em>."
         },
         {
-          "h": "Gated linear units (*GLU)"
+          "h": "Gated linear units"
         },
         {
-          "p": "A GLU augments the first projection with a second linear term that <em>gates</em> it elementwise: \\(\\max(0,xW_1)\\) becomes \\(\\max(0,xW_1)\\otimes(xV)\\), adding a weight matrix \\(V\\) (this is ReGLU). Swap the activation on the gated branch to get the family — <strong>GeGLU</strong> (GeLU gate; T5 v1.1, Gemma 2/3) and <strong>SwiGLU</strong> (SiLU / Swish-1 gate, \\(\\mathrm{Swish}(z)=\\mathrm{SiLU}(z)=z\\,\\sigma(z)\\); LLaMA, PaLM, Mistral, OLMo, most models post-2023):"
+          "p": "A GLU computes a second projection \\(xV\\) and multiplies it in elementwise, so \\(\\max(0,xW_1)\\) becomes \\(\\max(0,xW_1)\\otimes xV\\). That is ReGLU. A GeLU on the gated branch gives <strong>GeGLU</strong> (T5 v1.1, LaMDA, Gemma 2, 3 and 4), and a Swish gives <strong>SwiGLU</strong> (PaLM, LLaMA, Mistral, OLMo, Qwen and most models since 2023):"
         },
         {
           "math": "\\mathrm{FF}_{\\mathrm{SwiGLU}}(x) = \\big(\\mathrm{Swish}(xW_1)\\otimes xV\\big)\\,W_2, \\qquad \\mathrm{Swish}(z) = z\\,\\sigma(z)"
@@ -138,18 +172,79 @@ registerLecture({
           "lang": "python"
         },
         {
-          "p": "A GLU FFN has <em>three</em> weight matrices (\\(W_1, V, W_2\\)) instead of two. To hold parameter count fixed against the standard \\(d_{ff}=4d_{model}\\), scale the hidden width down by \\(2/3\\):"
+          "p": "There are now three matrices instead of two. To keep the parameter count of \\(d_{ff}=4d_{model}\\), make the hidden layer 2/3 as wide:"
         },
         {
           "math": "d_{ff} \\;=\\; \\tfrac{2}{3}\\cdot 4\\,d_{model} \\;=\\; \\tfrac{8}{3}\\,d_{model} \\;\\approx\\; 2.67\\,d_{model}"
         },
         {
-          "callout": "This is why the original LLaMA's FFN ratio is ~2.67, not 4 (LLaMA-2 70B uses 3.5) — it's a parameter-matching convention, not a different design. Shazeer's own verdict on <em>why</em> SwiGLU helps: 'we offer no explanation… divine benevolence.' The gains are small but consistent (Shazeer 2020, corroborated by Narang et al. 2021).",
+          "p": "At equal size the gates help a little, in two independent studies:"
+        },
+        {
+          "table": {
+            "head": [
+              "Activation",
+              "Shazeer 2020, average score (higher is better)",
+              "Narang 2021, final loss (lower is better)"
+            ],
+            "rows": [
+              [
+                "ReLU",
+                "83.80",
+                "1.838"
+              ],
+              [
+                "GeLU",
+                "83.86",
+                "1.838"
+              ],
+              [
+                "Swish",
+                "83.60",
+                "1.847"
+              ],
+              [
+                "GLU (sigmoid gate)",
+                "84.20",
+                "1.814"
+              ],
+              [
+                "ReGLU",
+                "<strong>84.67</strong>",
+                "1.803"
+              ],
+              [
+                "GeGLU",
+                "84.12",
+                "1.792"
+              ],
+              [
+                "SwiGLU",
+                "84.36",
+                "<strong>1.789</strong>"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "Shazeer's runs differ by about 0.24 from seed to seed, so the order <em>among</em> the gated versions means little, while gated against ungated is consistent. As for why they work, the paper offers no explanation and credits “divine benevolence”.",
           "kind": "insight"
         },
         {
-          "callout": "GLU is helpful, not necessary: GPT-3 (plain GeLU) is fine, and outliers like Nemotron-340B (squared ReLU) and Falcon 2 11B (ungated GeLU) work too. The case for SwiGLU is 'consistent, nearly free gain', not 'required'.",
+          "callout": "A gate is helpful, not required. GPT-3 used a plain GeLU, Falcon 2 11B does too, and Nemotron-4 340B uses a squared ReLU.",
           "kind": "note"
+        },
+        {
+          "h": "Serial or parallel sublayers"
+        },
+        {
+          "p": "A normal block runs attention, then the FFN on the result. GPT-J introduced the parallel form, also used by PaLM, GPT-NeoX, Command R+, Falcon 2 11B and Command A:"
+        },
+        {
+          "math": "y \\;=\\; x + \\mathrm{MLP}(\\mathrm{LN}(x)) + \\mathrm{Attn}(\\mathrm{LN}(x))"
+        },
+        {
+          "p": "Both branches read the same input, so they can share one norm, and their input projections can be fused into one large matmul. PaLM reports about 15% faster training at large scale, with a small loss of quality at 8B and none at 62B. Most recent models still use serial layers."
         }
       ]
     },
@@ -158,7 +253,7 @@ registerLecture({
       "title": "Positional information: from sinusoids to RoPE",
       "blocks": [
         {
-          "p": "Without a mask, self-attention ignores order: permute the input tokens and the outputs are permuted the same way (it is permutation-equivariant). So position must be injected. Four generations: sinusoidal absolute → learned absolute → relative bias → rotary (RoPE), with ALiBi and NoPE as notable alternatives."
+          "p": "Without a mask, attention ignores order: permute the inputs and the outputs are permuted the same way. Position has to be added. There have been four generations:"
         },
         {
           "table": {
@@ -195,101 +290,40 @@ registerLecture({
           "h": "RoPE: rotary position embeddings"
         },
         {
-          "p": "The design goal (Su et al. 2021): an embedding \\(f(x,i)\\) whose attention inner product depends only on the <em>relative</em> offset, \\(\\langle f(x,i), f(y,j)\\rangle = g(x,\\,y,\\,i-j)\\). Absolute schemes fail this — they leave non-relative cross-terms in the inner product. The trick: inner products are invariant under rotation, so encode position \\(i\\) by <em>rotating</em> the query/key vector by an angle proportional to \\(i\\). Pair up coordinates and rotate each 2-D pair by \\(i\\theta_k\\) with \\(\\theta_k=\\mathrm{base}^{-2k/d}\\) (base \\(=10^4\\)):"
+          "p": "The goal (Su et al. 2021) is an embedding \\(f(x,i)\\) of word \\(x\\) at position \\(i\\) whose inner products depend only on the distance: \\(\\langle f(x,i), f(y,j)\\rangle = g(x,y,i-j)\\). Added embeddings fail, because expanding \\(\\langle x+p_i,\\,y+p_j\\rangle\\) leaves terms such as \\(\\langle x, p_j\\rangle\\) that depend on the absolute position. Rotations work, because turning two vectors by the same angle doesn't change their inner product."
+        },
+        {
+          "p": "In the lecture's example, “we know” stands at positions 0 and 1 in “we know that”, and at positions 2 and 3 in “of course we know”. Both sentences should give the pair the same score. The animation uses slightly different words in front:"
+        },
+        {
+          "anim": "ropeturn"
+        },
+        {
+          "p": "In a real head the coordinates are paired up, and pair \\(k\\) turns by \\(i\\theta_k\\) at position \\(i\\), with \\(\\theta_k=10000^{-2k/d}\\). Two dimensions leave no choice about which way to rotate, which is why RoPE works in pairs:"
         },
         {
           "math": "R_{i,k} = \\begin{pmatrix}\\cos i\\theta_k & -\\sin i\\theta_k \\\\ \\sin i\\theta_k & \\cos i\\theta_k\\end{pmatrix}, \\qquad (R_i q)^{\\top}(R_j k) = q^{\\top} R_{j-i}\\, k"
-        },
-        {
-          "p": "The dot product depends only on \\(j-i\\) — exactly the relative property. RoPE is multiplicative (no additive cross-terms) and is reapplied at <em>every</em> attention layer to enforce position invariance."
         },
         {
           "code": "# q, k: (B, H, T, d_head);  cos, sin: (T, d_head/2) from theta_k = base ** (-2k/d)\ndef apply_rope(x, cos, sin):\n    x1, x2 = x[..., 0::2], x[..., 1::2]            # pair up coordinates\n    rot = stack([x1 * cos - x2 * sin,\n                 x1 * sin + x2 * cos], dim=-1)      # rotate each 2-D pair\n    return rot.flatten(-2)                          # re-interleave the pairs",
           "lang": "python"
         },
         {
-          "callout": "RoPE is now the default (GPT-J/PaLM/LLaMA onward). Low frequencies (small \\(\\theta_k\\)) carry long-range position, high frequencies carry local order. The main long-context knob is the set of frequencies: NTK-aware scaling raises the rotary <strong>base</strong>, position interpolation compresses all positions equally, and YaRN slows the low-frequency pairs while leaving the high-frequency pairs alone.",
+          "callout": "RoPE multiplies where older schemes add, so there are no cross terms. It is applied to the queries and keys of <strong>every</strong> attention layer. The values are not rotated, because only the score needs to know the distance.",
           "kind": "insight"
         },
         {
-          "callout": "RoPE does <em>not</em> extrapolate for free — quality degrades past the trained length because the low-frequency pairs reach angles they never saw in training. (High-frequency pairs have already gone through full circles.) For longer contexts, raise the base or interpolate positions, usually with some fine-tuning.",
+          "h": "Rotate only some of the pairs"
+        },
+        {
+          "p": "Gemma 4 uses a variant, <strong>p-RoPE</strong>, in its global layers. It rotates only the fastest pairs, 2 of 8 coordinates in the lecture's figure and a quarter of each head in the released configs. The rest stay unrotated and compare content only, whatever the distance. At the far end is <strong>NoPE</strong>: no position signal at all in some layers, as in Command A. The causal mask still gives such a layer some sense of order."
+        },
+        {
+          "callout": "RoPE does not stretch to longer contexts for free. The slow pairs reach angles they never saw in training, and quality drops. Common fixes raise the base of the frequencies (NTK-aware scaling), compress the positions (interpolation), or slow only the slow pairs (YaRN, which OLMo 3 uses in its full-attention layers).",
           "kind": "pitfall"
         },
         {
           "chart": "ropefix"
-        },
-        {
-          "p": "<strong>ALiBi</strong> (Press et al. 2022) drops embeddings entirely and adds a head-specific linear penalty \\(-m\\,(i-j)\\) to the attention logits — closer tokens score higher. It was built for <em>length extrapolation</em>: train short, test long. <strong>NoPE</strong> (no positional encoding) leans on the causal mask alone to recover order and is surprisingly competitive — recent models interleave it (long-range info via NoPE) with RoPE + sliding-window for short-range (e.g. Cohere Command A)."
-        }
-      ]
-    },
-    {
-      "id": "attention",
-      "title": "Attention variants and the KV-cache problem",
-      "blocks": [
-        {
-          "p": "Multi-head attention (MHA) is largely unchanged since 2017. What changed is driven by <em>inference</em>, not quality: the KV cache. Training and prefill process all positions in parallel — attention is matmul-heavy with high arithmetic intensity, so the GPU stays busy. Autoregressive <em>decoding</em> cannot parallelize over the sequence: you emit one token at a time and must read the entire cached K, V at every step."
-        },
-        {
-          "math": "\\text{KV cache bytes} \\;=\\; 2 \\cdot b \\cdot n_{\\mathrm{layers}} \\cdot n_{kv} \\cdot d_{head} \\cdot T \\cdot (\\text{bytes/elt})"
-        },
-        {
-          "p": "That read is pure data movement: low arithmetic intensity, memory-bandwidth-bound. For incremental MHA decoding over length \\(n\\), width \\(d\\), and batch \\(b\\), arithmetic intensity scales as \\(\\Theta\\big((\\tfrac{n}{d} + \\tfrac{1}{b})^{-1}\\big)\\) — maximized by large batches and short sequences. With MQA (1 KV head across \\(h\\) query heads), it improves to \\(\\Theta\\big((\\tfrac{1}{d} + \\tfrac{n}{dh} + \\tfrac{1}{b})^{-1}\\big)\\), shrinking the \\(n/d\\) cache term by \\(h\\times\\). The KV cache — not FLOPs — caps servable batch size and context length, and the direct lever is \\(n_{kv}\\)."
-        },
-        {
-          "h": "MHA → MQA → GQA"
-        },
-        {
-          "p": "<strong>MQA</strong> (Shazeer 2019): keep all \\(H\\) query heads but share a <em>single</em> K and V head — shrinks the cache by \\(H\\times\\), with a small perplexity hit. <strong>GQA</strong> (Ainslie 2023): interpolate — split \\(H\\) query heads into \\(G\\) groups, each sharing one KV head. \\(G=H\\) is MHA, \\(G=1\\) is MQA; a clean knob trading expressiveness for cache size, with <em>negligible</em> quality loss at e.g. \\(G=8\\) (LLaMA-2 70B)."
-        },
-        {
-          "table": {
-            "head": [
-              "Variant",
-              "Query heads",
-              "KV heads",
-              "KV cache",
-              "Quality"
-            ],
-            "rows": [
-              [
-                "MHA",
-                "H",
-                "H",
-                "1× (largest)",
-                "baseline"
-              ],
-              [
-                "GQA",
-                "H",
-                "G (e.g. 8)",
-                "H/G smaller",
-                "≈ MHA"
-              ],
-              [
-                "MQA",
-                "H",
-                "1",
-                "H× smaller",
-                "small PPL hit"
-              ]
-            ]
-          }
-        },
-        {
-          "code": "# H query heads share n_kv KV heads; each KV head serves g = H // n_kv queries\ndef repeat_kv(k, g):                     # k: (B, n_kv, T, d_head)\n    return k.repeat_interleave(g, dim=1)  # -> (B, H, T, d_head), then attend as MHA",
-          "lang": "python"
-        },
-        {
-          "callout": "GQA wins because the decode bottleneck is memory bandwidth, not arithmetic. Cutting KV heads 8× (e.g., LLaMA-2 70B at \\(T=4096\\), bf16: 1.34 GB vs. 10.7 GB for MHA) barely moves loss while multiplying servable batch/context — pure inference economics. This is why LLaMA-2 70B, LLaMA 3, Mistral 7B and Qwen2 use GQA. DeepSeek-V2/V3 attack the same bottleneck with MLA, which caches a compressed latent instead.",
-          "kind": "insight"
-        },
-        {
-          "p": "<strong>QK-norm</strong>: RMS/LayerNorm the queries and keys <em>before</em> the softmax to stop attention logits from blowing up — a stability trick from vision/multimodal (Dehghani 2023, Chameleon), now in DCLM, OLMo 2, Gemma 3. Separately, <strong>sparse / sliding-window</strong> attention (GPT-3's sparse blocks; Mistral's sliding window) caps the quadratic cost; modern models interleave full and local layers (e.g. every 4th layer full in Command A; also LLaMA 4, Gemma)."
-        },
-        {
-          "callout": "Softmaxes are the usual suspects in training blow-ups (exponentials, near-zero denominators). <strong>QK-norm</strong> stabilizes the <em>attention</em> softmax; <strong>z-loss</strong> (PaLM: add \\(c\\cdot\\log^2 Z\\), \\(c\\approx 10^{-4}\\)) stabilizes the <em>output</em> softmax by anchoring \\(\\log Z \\approx 0\\) so shift-invariant logits cannot drift; and <strong>logit soft-capping</strong> (Gemma 2: \\(c\\cdot\\tanh(\\cdot/c)\\)) hard-bounds logit magnitude.",
-          "kind": "pitfall"
         }
       ]
     },
@@ -298,144 +332,454 @@ registerLecture({
       "title": "Hyperparameters that (don't) matter",
       "blocks": [
         {
-          "p": "The striking empirical fact: most LMs cluster at the <em>same</em> hyperparameters, and the loss surface around them is a broad basin. The binding constraints are systems, not accuracy."
+          "p": "How wide should the FFN be, how many heads, how many layers, how large a vocabulary? Most models give similar answers, and the loss is nearly flat around them. What limits the choice is usually the hardware."
         },
         {
-          "h": "FFN ratio and head dimension"
+          "h": "FFN width"
         },
         {
-          "p": "<strong>FFN ratio:</strong> \\(d_{ff}=4\\,d_{model}\\) (ungated) or \\(\\approx\\tfrac{8}{3}d_{model}\\) (GLU) is nearly universal; Kaplan 2020 finds a broad near-optimal basin from ~1–10×. The bold exception is T5-11B at \\(d_{ff}=65536,\\,d_{model}=1024\\) — a 64× multiplier — but T5 v1.1 reverted to ~2.5× GeGLU, implying 64× was suboptimal. <strong>Head dim:</strong> by convention \\(n_{heads}\\times d_{head}\\approx d_{model}\\) (ratio ~1), with \\(d_{head}\\approx128\\) typical (GPT-3, LLaMA-2). It need not hold, and Bhojanapalli 2020 warned of low-rank bottlenecks, but they don't bite in practice."
-        },
-        {
-          "h": "Aspect ratio, vocab, tying, regularization"
-        },
-        {
-          "p": "<strong>Aspect ratio</strong> \\(d_{model}/n_{layers}\\) sits in a wide 100–200 band (GPT-3/OPT/Mistral/Qwen ~128; LLaMA ~102; BLOOM ~205). Loss is flat across it; the real constraint is systems — very deep models are harder to parallelize and have higher latency (Tay 2021)."
+          "p": "Two rules cover most models: \\(d_{ff}=4\\,d_{model}\\) without a gate, and \\(\\tfrac83 d_{model}\\) with one. The gated models spread out somewhat:"
         },
         {
           "table": {
             "head": [
-              "Hyperparameter",
-              "Typical value",
-              "What actually drives it"
+              "Gated model",
+              "d_ff / d_model"
             ],
             "rows": [
               [
-                "d_ff / d_model",
-                "4 (ungated), 8/3 (GLU)",
-                "parameter budget; flat 1–10× basin"
+                "PaLM, Gemma 3, Gemma 4",
+                "4"
               ],
               [
-                "d_head",
-                "≈128, with n_h·d_head ≈ d_model",
-                "convention; weak validation"
+                "Mistral 7B, LLaMA-2 70B",
+                "3.5"
               ],
               [
-                "d_model / n_layers",
-                "100–200",
-                "parallelism + latency (systems)"
+                "Yi 34B",
+                "2.86"
               ],
               [
-                "Vocab size",
-                "30–50k mono, 100–250k multi",
-                "language coverage"
+                "LLaMA 65B, DeepSeek 67B, OLMo 3 7B",
+                "2.69"
+              ],
+              [
+                "T5 v1.1",
+                "2.5"
               ]
             ]
           }
         },
         {
-          "p": "<strong>Vocab:</strong> monolingual models need only 30–50k (LLaMA 32k, GPT-2/3 50k); multilingual/production systems run 100–250k (PaLM 256k, Qwen 152k, GPT-4 ~100k). <strong>Weight tying</strong> — sharing the input embedding with the output projection (Press &amp; Wolf 2017) — saves \\(|V|\\times d_{model}\\) params; it matters most for small models / large vocab, and many large models <em>untie</em> because the saving is marginal, and Narang et al. 2021 measured a small gain from untying. It is not universal: Gemma 2 ties at every size, including 27B."
+          "p": "Kaplan et al. (2020) scanned the ratio and found a wide basin from about 1 to 10. Two models went further. Gemma 2 27B uses 8. T5-11B used \\(d_{ff}=65{,}536\\) with \\(d_{model}=1{,}024\\), a ratio of <strong>64</strong>, on the argument that accelerators are fastest on large dense matmuls. T5 still worked, so the rules are not laws. But its successor, T5 v1.1, went back to 2.5."
         },
         {
-          "p": "<strong>Regularization &amp; AdamW:</strong> modern pretraining mostly drops dropout (trillions of tokens, single epoch → little memorization risk) but keeps decoupled weight decay (typically \\(\\lambda = 0.1\\), with standard LLM AdamW \\(\\beta_1 = 0.9, \\beta_2 = 0.95, \\epsilon = 10^{-8}\\)). Andriushchenko et al. 2023 show weight decay here isn't preventing overfitting — it shapes optimization dynamics and interacts with the cosine LR schedule."
+          "h": "Heads and head size"
         },
         {
-          "callout": "Treat these as near-flat basins, not sharp optima. Models converge on the defaults because the defaults are <em>fine</em> and the binding constraints (parallelism, latency, KV cache, language coverage) live elsewhere. Spend your tuning budget on data and scale, not on the FFN ratio.",
+          "p": "By convention, \\(n_{heads}\\cdot d_{head} = d_{model}\\), so more heads means smaller ones and the total cost stays the same. GPT-3 (96 × 128 = 12,288) and LLaMA-2 70B (64 × 128 = 8,192) follow it exactly. Exceptions are T5 (128 × 128 against 1,024, ratio 16), LaMDA (2), Qwen 3.5 27B (24 × 256 against 5,120, ratio 1.2) and PaLM (48 × 256 against 18,432, ratio 0.67). There is little evidence that 1 is best, and little that it hurts."
+        },
+        {
+          "h": "Aspect ratio: wide or deep"
+        },
+        {
+          "table": {
+            "head": [
+              "Model",
+              "d_model / n_layers"
+            ],
+            "rows": [
+              [
+                "BLOOM",
+                "205"
+              ],
+              [
+                "PaLM 540B",
+                "156"
+              ],
+              [
+                "GPT-3, OPT, Mistral 7B, OLMo 3 7B",
+                "128"
+              ],
+              [
+                "LLaMA, LLaMA-2",
+                "102"
+              ],
+              [
+                "Gemma 3 27B",
+                "87"
+              ],
+              [
+                "Gemma 4 E4B",
+                "61"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Most models fall between 100 and 200, and Kaplan et al. found similar loss over a wide range. Systems decide the rest. Every layer waits for the one before it, so depth adds latency and can only be spread over machines as a pipeline (Lecture 8). Width can be split inside a layer."
+        },
+        {
+          "h": "Vocabulary"
+        },
+        {
+          "p": "English-only models get by with 30,000 to 50,000 tokens (LLaMA 32,000; GPT-2 and GPT-3 50,257). Multilingual and production systems use 100,000 to 260,000 (GPT-4 100,276; Qwen 152,064; PaLM 256,000; Gemma 4 262,144). A larger vocabulary writes other languages, code and emoji in fewer tokens."
+        },
+        {
+          "h": "Dropout and weight decay"
+        },
+        {
+          "p": "Pretraining sees trillions of tokens, usually once, so overfitting is hardly a risk. Accordingly most newer models dropped dropout (T5 v1.1, PaLM, LLaMA), but many keep weight decay, often 0.1. Andriushchenko et al. (2023) explain why. Whatever the decay strength, training and validation loss stay on the same line, so it does not act as a regularizer. It interacts with the learning-rate schedule: with cosine decay, the runs with strong weight decay start slower and end at a <em>lower training loss</em>."
+        },
+        {
+          "callout": "Copy the defaults: 4 or 8/3 for the FFN, heads that add up to \\(d_{model}\\), an aspect ratio of 100 to 200, no dropout, some weight decay. The basins are wide, so tuning time is better spent on data and scale.",
           "kind": "insight"
         }
       ]
     },
     {
-      "id": "consensus",
-      "title": "The 2025 consensus decoder",
+      "id": "stability",
+      "title": "Stability: keep the softmaxes under control",
       "blocks": [
         {
-          "p": "Stack the winners and you get the modern default — a decoder-only Transformer that is <strong>pre-norm + RMSNorm + SwiGLU + RoPE + GQA</strong>, few or no biases, sometimes with QK-norm / z-loss for stability. LLaMA is the template; Qwen, Mistral, OLMo and DeepSeek (with MLA in place of GQA) are variations on it."
+          "p": "Longer and larger runs made one failure common: the gradient norm starts to spike, and sooner or later the run diverges. The lecture compares two 7B runs. The gradient norm of OLMo 0424 is full of spikes; that of OLMo 2 is smooth. The lecture's advice: don't train models that look like the first curve."
+        },
+        {
+          "p": "The usual suspects are the <strong>softmaxes</strong>, which take exponentials and divide by a sum. A Transformer has two kinds: one at the output, and one in every attention layer."
+        },
+        {
+          "h": "The output softmax: z-loss"
+        },
+        {
+          "p": "Adding the same constant to all logits leaves the probabilities unchanged, so nothing stops the logits from drifting as a group. The z-loss pulls the normalizer \\(Z\\) back toward 1:"
+        },
+        {
+          "math": "\\mathcal{L} \\;=\\; -\\log P(y \\mid x) \\;+\\; \\alpha\\,\\log^2 Z(x), \\qquad Z(x)=\\sum_{v} e^{U_v(x)}"
+        },
+        {
+          "p": "The idea is from Devlin et al. (2014). PaLM used it with \\(\\alpha = 10^{-4}\\), then came Baichuan 2, DCLM, OLMo 2 and OLMo 3 (\\(10^{-5}\\)). For scale: if \\(\\log Z\\) drifts to 20, the penalty with \\(\\alpha=10^{-4}\\) is \\(10^{-4}\\cdot 400 = 0.04\\), small next to a language-model loss of about 2 but enough to push back."
+        },
+        {
+          "h": "The attention softmax: QK-norm"
+        },
+        {
+          "p": "Normalize the queries and keys before their product, and the scores cannot blow up, however large the projections grow. The trick came from vision and multimodal models (Dehghani et al. 2023, Idefics, Chameleon) and is now one of the clearest trends in the survey: DCLM, OLMo 2 and 3, Gemma 3 and 4, and Qwen 3 all use it."
+        },
+        {
+          "math": "\\mathrm{softmax}\\!\\left(\\frac{\\mathrm{Norm}(Q)\\,\\mathrm{Norm}(K)^{\\top}}{\\sqrt{d_{head}}}\\right)V"
+        },
+        {
+          "h": "Soft-capping"
+        },
+        {
+          "p": "Gemma 2 squeezes the logits through \\(c\\cdot\\tanh(\\text{logits}/c)\\), with \\(c=50\\) in attention and 30 at the output, so they never exceed \\(\\pm c\\). Rybakov et al. (2024) compared such fixes on an 830M-parameter model:"
+        },
+        {
+          "table": {
+            "head": [
+              "Variant",
+              "Perplexity (±0.1)"
+            ],
+            "rows": [
+              [
+                "Baseline",
+                "11.19"
+              ],
+              [
+                "Soft cap",
+                "11.24"
+              ],
+              [
+                "QK-norm",
+                "<strong>10.84</strong>"
+              ],
+              [
+                "QK-norm and cap",
+                "11.00"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "In that study both fixes survived higher learning rates than the baseline, but only QK-norm also improved perplexity. The field followed: Gemma 3 replaced the attention cap with QK-norm, and Gemma 4 keeps a cap only on the final logits.",
+          "kind": "insight"
+        },
+        {
+          "callout": "Look at how often “add a norm” is the answer: before the sublayer, after it, and now inside attention. Norms cost little, and they work.",
+          "kind": "note"
+        }
+      ]
+    },
+    {
+      "id": "attention",
+      "title": "Attention heads and the KV cache",
+      "blocks": [
+        {
+          "p": "Most models barely change the attention heads, with two exceptions: sharing keys and values, and looking at a shorter window. Both are about cost, mostly at <em>inference</em>."
+        },
+        {
+          "p": "In training, all positions are processed together, and attention is a large matmul that keeps the GPU busy. When generating text, tokens come one at a time. The model stores the keys and values of all earlier tokens in the <strong>KV cache</strong> and reads the whole cache for every new token:"
+        },
+        {
+          "math": "\\text{KV cache bytes} \\;=\\; 2 \\cdot b \\cdot n_{\\mathrm{layers}} \\cdot n_{kv} \\cdot d_{head} \\cdot T \\cdot (\\text{bytes per value})"
+        },
+        {
+          "anim": "kvshare"
+        },
+        {
+          "h": "Counting FLOPs per value moved"
+        },
+        {
+          "p": "Arithmetic intensity (Lecture 2) says how much work the GPU gets for each value it loads. With batch \\(b\\), length \\(n\\), width \\(d\\), \\(h\\) heads and \\(k=d/h\\), up to constants:"
+        },
+        {
+          "table": {
+            "head": [
+              "Setting",
+              "Intensity",
+              "d = 4,096, h = 32, n = 4,096, b = 32"
+            ],
+            "rows": [
+              [
+                "Training, MHA",
+                "\\(\\big(\\tfrac1k+\\tfrac1{bn}\\big)^{-1}\\)",
+                "about 128"
+              ],
+              [
+                "Decoding, MHA",
+                "\\(\\big(\\tfrac nd+\\tfrac1b\\big)^{-1}\\)",
+                "about 1"
+              ],
+              [
+                "Decoding, MQA",
+                "\\(\\big(\\tfrac1d+\\tfrac n{dh}+\\tfrac1b\\big)^{-1}\\)",
+                "about 16"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "In decoding, the term \\(n/d\\) is the cache. To keep it small, MHA would need short sequences or very wide models. Sharing one KV head divides it by \\(h\\), and then the batch size is the next limit."
+        },
+        {
+          "h": "MQA and GQA"
+        },
+        {
+          "p": "<strong>MQA</strong> (Shazeer 2019) keeps all query heads and gives them a single key and value head. <strong>GQA</strong> (Ainslie et al. 2023) sits in between, with one KV head per group of query heads. The number of groups goes from 1 (MQA) to \\(h\\) (MHA)."
+        },
+        {
+          "table": {
+            "head": [
+              "Model",
+              "Time per sample",
+              "Average score"
+            ],
+            "rows": [
+              [
+                "MHA, T5-XXL",
+                "1.51 s",
+                "47.2"
+              ],
+              [
+                "GQA with 8 groups",
+                "0.28 s",
+                "47.1"
+              ],
+              [
+                "MQA",
+                "0.24 s",
+                "46.6"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "In Ainslie et al., GQA is almost as fast as MQA and almost as good as MHA. Shazeer's own test found a small loss for MQA, a perplexity of 30.2 against 29.9. LLaMA-2 70B has 64 query heads and 8 KV heads, so at 4,096 tokens in bf16 its cache is 1.34 GB per sequence where MHA would need 10.7 GB."
+        },
+        {
+          "code": "# H query heads share n_kv KV heads; each KV head serves g = H // n_kv queries\ndef repeat_kv(k, g):                     # k: (B, n_kv, T, d_head)\n    return k.repeat_interleave(g, dim=1)  # -> (B, H, T, d_head), then attend as MHA",
+          "lang": "python"
+        },
+        {
+          "callout": "DeepSeek's MLA attacks the same bottleneck by caching a compressed vector, and state-space hybrids avoid most of the cache. Both are in Lecture 4.",
+          "kind": "note"
+        },
+        {
+          "h": "Sliding windows, mixed with full attention"
+        },
+        {
+          "p": "Attention to the whole context costs compute quadratic in its length, and a cache that keeps growing. Sparse patterns (Child et al. 2019, GPT-3) and sliding windows limit each token to part of the context. The current standard is to <strong>interleave</strong>: most layers look at a local window, and every few layers one looks at everything."
+        },
+        {
+          "table": {
+            "head": [
+              "Model",
+              "Local layers",
+              "Full layers"
+            ],
+            "rows": [
+              [
+                "Command A",
+                "sliding window, RoPE",
+                "every 4th, NoPE"
+              ],
+              [
+                "OLMo 3",
+                "4,096-token window, RoPE",
+                "every 4th, RoPE with YaRN"
+              ],
+              [
+                "Gemma 4 31B",
+                "1,024-token window, RoPE",
+                "every 6th, p-RoPE"
+              ],
+              [
+                "gpt-oss-120b",
+                "128-token window, RoPE",
+                "every 2nd, RoPE"
+              ],
+              [
+                "Qwen 3.5 27B",
+                "linear attention (Lecture 4)",
+                "every 4th, partial RoPE"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "For OLMo 3 at its full context of 65,536 tokens, a local layer caches 4,096 tokens, 1/16 of a full layer. On average a layer holds \\(\\tfrac14 + \\tfrac34\\cdot\\tfrac1{16} \\approx 0.30\\) of a full cache, a saving of 3.4×. Information from far back still gets through in the full layers."
+        }
+      ]
+    },
+    {
+      "id": "consensus",
+      "title": "The consensus decoder, and where models differ",
+      "blocks": [
+        {
+          "p": "Put the winners together and you have the default: a decoder with <strong>pre-norm, RMSNorm, SwiGLU, RoPE and GQA</strong>, no biases, and more and more often QK-norm."
         },
         {
           "table": {
             "head": [
               "Axis",
               "Old default",
-              "2025 consensus",
+              "Consensus",
               "Why it won"
             ],
             "rows": [
               [
                 "Norm placement",
                 "post-norm",
-                "pre-norm",
-                "clean residual → stable grads, larger LR, less need for warmup"
+                "off the residual path",
+                "stable gradients, larger learning rates"
               ],
               [
                 "Norm type",
                 "LayerNorm",
                 "RMSNorm",
-                "equal quality, fewer params/ops, less memory movement"
+                "equal quality, less memory traffic"
               ],
               [
                 "Activation",
                 "ReLU",
-                "SwiGLU",
-                "small consistent gain, ~free at d_ff = (8/3)·d_model"
+                "SwiGLU or GeGLU",
+                "small, steady gain at equal size"
               ],
               [
-                "Positional",
-                "sinusoidal / learned absolute",
+                "Positions",
+                "added to the input",
                 "RoPE",
-                "depends only on relative offset; context extendable by rescaling"
+                "scores depend only on distance"
               ],
               [
-                "Attention",
-                "MHA",
+                "KV heads",
+                "one per query head",
                 "GQA",
-                "shrinks KV cache → cheaper serving, ≈ no quality loss"
+                "smaller cache, almost no quality loss"
+              ],
+              [
+                "Attention softmax",
+                "unprotected",
+                "QK-norm (trend)",
+                "stable at higher learning rates"
               ],
               [
                 "Biases",
                 "present",
                 "none",
-                "memory + optimization stability, little quality cost"
+                "less memory traffic, more stable"
               ]
             ]
           }
         },
         {
-          "p": "Read the table as a hierarchy of confidence. Pre-norm is a genuine consensus with mechanistic backing. GQA is a hard inference win. RMSNorm and no-bias are cheap, safe efficiency. SwiGLU and the exact FFN ratio are small, partly cargo-culted gains."
+          "p": "Recent models show how much variety is left:"
         },
         {
-          "callout": "Tatsu's meta-point: learn from others' experience, but know <em>which</em> choices are load-bearing. Pre-norm and GQA you should copy with confidence; the precise \\(d_{ff}\\) ratio or aspect ratio you can treat as a wide basin set by systems constraints. Convergence across teams is strong evidence — but some of it is imitation, not independent validation.",
+          "table": {
+            "head": [
+              "Model",
+              "Norms",
+              "FFN",
+              "Attention"
+            ],
+            "rows": [
+              [
+                "Qwen 3 8B",
+                "pre-norm, QK-norm",
+                "SwiGLU, 3×",
+                "full, RoPE"
+              ],
+              [
+                "OLMo 3 7B",
+                "after the sublayer, QK-norm",
+                "SwiGLU, 2.69×",
+                "window and full"
+              ],
+              [
+                "Command A",
+                "pre-norm, LayerNorm",
+                "SwiGLU, parallel to attention",
+                "window and full"
+              ],
+              [
+                "Gemma 4 31B",
+                "before and after, QK-norm",
+                "GeGLU, 4×",
+                "window and full"
+              ],
+              [
+                "Qwen 3.5 27B",
+                "pre-norm, QK-norm",
+                "SwiGLU, 3.4×",
+                "linear and full"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "Know which choices carry weight. A clean residual path and shared KV heads have a mechanism and large effects behind them. The exact FFN width or aspect ratio is one point in a wide basin. Convergence is strong evidence, but part of it is teams copying LLaMA because it is known to work.",
           "kind": "key"
         },
         {
-          "p": "What's still genuinely contested — and where the next deltas will come from — is where models already differ: <strong>position handling</strong> (long-context: RoPE scaling, NoPE interleaving, sliding windows), <strong>activations / sparsity</strong> (MoE, squared-ReLU outliers), and <strong>tokenization</strong>."
+          "p": "The lecture's closing answer to “what are the major differences?” is <strong>position embeddings, activations and tokenization</strong>. Add the mix of attention layers, which is moving fastest and is where Lecture 4 continues."
         }
       ]
     }
   ],
   "takeaways": [
-    "<strong>Pre-norm</strong> is the lone near-universal architectural consensus: keeping an unnormalized residual path stabilizes gradients, enables larger LRs, and reduces warmup sensitivity.",
-    "<strong>RMSNorm</strong> and dropping biases cut memory-bandwidth traffic with no quality loss (FLOPs ≠ runtime: in Ivanov et al. 2020's BERT profile, normalization ops are 0.17% of FLOPs but 25.5% of runtime).",
-    "<strong>SwiGLU</strong> delivers small, consistent parameter-matched gains at \\(d_{ff} = \\tfrac{8}{3}d_{model}\\) (three matrices instead of two).",
-    "<strong>RoPE</strong> rotates \\(Q, K\\) in 2-D pairs at every layer so \\((R_i q)^\\top(R_j k) = q^\\top R_{j-i} k\\) depends only on relative offset; long-context extension requires raising the base or interpolating frequencies (NTK / YaRN).",
-    "<strong>GQA</strong> cuts decode KV-cache size and HBM traffic by \\(H/G\\times\\) (e.g., 8× in LLaMA-2 70B) with negligible quality loss — solving a memory-bandwidth bottleneck, not an accuracy one.",
-    "<strong>Softmax stability</strong>: QK-norm bounds attention logits; z-loss (\\(c\\log^2 Z\\)) anchors output logits; soft-capping bounds logits via \\(c\\tanh(\\cdot/c)\\).",
-    "<strong>Hyperparameter basins</strong>: FFN ratio (1–10×), head dim (\\(n_h d_h \\approx d_{model}\\)), and aspect ratio (100–200) are broad near-flat basins chosen by systems constraints; modern pretraining drops dropout and keeps AdamW weight decay (\\(\\lambda = 0.1\\)) for optimization dynamics."
+    "<strong>Norms off the residual path</strong> are the one near-universal choice. On the direct path, post-norm shrinks the signal at every sublayer; pre-norm passes it on unchanged.",
+    "<strong>FLOPs are not runtime</strong>: normalization is 0.17% of the FLOPs and 25.5% of the runtime in Ivanov et al.'s BERT profile. That is the case for RMSNorm and for dropping biases.",
+    "<strong>SwiGLU and GeGLU</strong> give small, steady gains at equal size, with \\(d_{ff} = \\tfrac{8}{3}d_{model}\\) to pay for the third matrix.",
+    "<strong>RoPE</strong> turns queries and keys in every layer, so \\((R_i q)^\\top(R_j k) = q^\\top R_{j-i} k\\) depends only on the distance.",
+    "<strong>Hyperparameters</strong> sit in wide basins: FFN ratio 1 to 10, heads that add up to \\(d_{model}\\), aspect ratio 100 to 200. Weight decay helps optimization; overfitting is not the issue.",
+    "<strong>Softmaxes</strong> cause much of the instability. The z-loss steadies the output softmax, QK-norm the attention softmax.",
+    "<strong>GQA</strong> cuts the KV cache by the ratio of query heads to KV heads (8× in LLaMA-2 70B) at almost no cost in quality. Mixing window layers with full ones cuts it further."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 3 slides, Spring 2025 (Tatsu Hashimoto)",
-      "url": "https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%203%20-%20architecture.pdf"
+      "label": "CS336 Lecture 3 slides, Spring 2026 (Tatsu Hashimoto)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_03.pdf"
     },
     {
       "label": "Vaswani et al. 2017 — Attention Is All You Need",
@@ -458,10 +802,6 @@ registerLecture({
       "url": "https://arxiv.org/abs/2104.09864"
     },
     {
-      "label": "Press et al. 2022 — ALiBi (Train Short, Test Long)",
-      "url": "https://arxiv.org/abs/2108.12409"
-    },
-    {
       "label": "Ainslie et al. 2023 — GQA",
       "url": "https://arxiv.org/abs/2305.13245"
     },
@@ -476,6 +816,38 @@ registerLecture({
     {
       "label": "Ivanov et al. 2020 — Data Movement Is All You Need",
       "url": "https://arxiv.org/abs/2007.00072"
+    },
+    {
+      "label": "Shazeer 2019 — Fast Transformer Decoding (MQA)",
+      "url": "https://arxiv.org/abs/1911.02150"
+    },
+    {
+      "label": "Chowdhery et al. 2022 — PaLM",
+      "url": "https://arxiv.org/abs/2204.02311"
+    },
+    {
+      "label": "Kaplan et al. 2020 — Scaling Laws for Neural Language Models",
+      "url": "https://arxiv.org/abs/2001.08361"
+    },
+    {
+      "label": "Andriushchenko et al. 2023 — Why Do We Need Weight Decay in Modern Deep Learning?",
+      "url": "https://arxiv.org/abs/2310.04415"
+    },
+    {
+      "label": "Dehghani et al. 2023 — Scaling Vision Transformers to 22 Billion Parameters (QK-norm)",
+      "url": "https://arxiv.org/abs/2302.05442"
+    },
+    {
+      "label": "Rybakov et al. 2024 — Methods of Improving LLM Training Stability",
+      "url": "https://arxiv.org/abs/2410.16682"
+    },
+    {
+      "label": "Peng et al. 2023 — YaRN",
+      "url": "https://arxiv.org/abs/2309.00071"
+    },
+    {
+      "label": "OLMo team 2025 — Olmo 3",
+      "url": "https://arxiv.org/abs/2512.13961"
     }
   ],
   "quiz": [
@@ -490,7 +862,7 @@ registerLecture({
         "Grouped KV heads"
       ],
       "answer": 1,
-      "explain": "The lecture calls pre-norm the one thing everyone agrees on, with OPT-350M as a stray exception. Position embeddings, activations and KV-head counts still vary between models."
+      "explain": "The lecture calls it the one thing everyone agrees on, with OPT-350M as a stray exception. Position embeddings, activations and KV-head counts still vary between models."
     },
     {
       "id": 2,
@@ -555,10 +927,23 @@ registerLecture({
         "Small, steady gains at equal size, with no clear explanation"
       ],
       "answer": 3,
-      "explain": "Shazeer 2020 and Narang et al. 2021 find modest gains in parameter-matched tests, and Shazeer credits “divine benevolence”, not theory. GPT-3 and Nemotron-340B show that a strong model does not need a GLU."
+      "explain": "Shazeer 2020 and Narang et al. 2021 find modest gains in parameter-matched tests, and Shazeer credits “divine benevolence” for them. GPT-3 and Nemotron-4 340B show that a strong model does not need a GLU."
     },
     {
       "id": 7,
+      "section": "Architecture",
+      "q": "A block computes y = x + MLP(LN(x)) + Attn(LN(x)). What is the main benefit of this parallel form at large scale?",
+      "options": [
+        "Faster training, since the input matmuls can be fused",
+        "Faster training, since the MLP reuses attention weights",
+        "Lower memory use, since only one branch is kept",
+        "Lower loss, since the MLP sees the attention output"
+      ],
+      "answer": 0,
+      "explain": "Both branches read the same normalized input, so one large matmul can serve both. PaLM reports about 15% faster training. The MLP no longer sees the attention output of its own block, which may explain the small quality loss at 8B; at 62B it was gone."
+    },
+    {
+      "id": 8,
       "section": "Positions",
       "q": "With RoPE, a query at position 5 and a key at position 3 give some attention score. At which positions would the same two vectors give exactly that score?",
       "options": [
@@ -571,72 +956,20 @@ registerLecture({
       "explain": "The score depends only on the signed offset between query and key, here 2. Swapping the positions flips the sign of the offset, and doubling both positions doubles it."
     },
     {
-      "id": 8,
-      "section": "Positions",
-      "q": "Where does RoPE act in the network?",
-      "options": [
-        "On the queries and keys in every attention layer",
-        "On the queries, keys and values in every attention layer",
-        "On the token embeddings before the first attention layer",
-        "On the attention logits, as a bias in every layer"
-      ],
-      "answer": 0,
-      "explain": "Each layer rotates its queries and keys by angles proportional to position. Values are not rotated: position only needs to affect the query–key inner product. Adding a bias to the logits is what T5 and ALiBi do."
-    },
-    {
       "id": 9,
       "section": "Positions",
-      "q": "Which problem was ALiBi's distance penalty −m·(i−j) designed to solve?",
+      "q": "In its global layers, Gemma 4 applies RoPE to only a quarter of each head's coordinates. What do the other coordinates add to an attention score?",
       "options": [
-        "Serving long prompts without the KV cache growing",
-        "Avoiding quadratic attention cost on long inputs",
-        "Making distant tokens count more in long documents",
-        "Handling inputs longer than any seen in training"
+        "A term that grows with the distance between the tokens",
+        "A term that shrinks with the distance between the tokens",
+        "Nothing, since coordinates without rotation cancel out",
+        "A term that compares content and ignores the distance"
       ],
       "answer": 3,
-      "explain": "The paper's title is “Train Short, Test Long”. The penalty favors nearby tokens at any length. It does not shrink the cache, and every pair of positions is still scored."
+      "explain": "Unrotated coordinates give an ordinary inner product, the same at any distance. The rotated, high-frequency quarter still tells nearby positions apart."
     },
     {
       "id": 10,
-      "section": "Attention",
-      "q": "Which workload lets a GPU use the largest share of its FLOP/s while decoding with a KV cache?",
-      "options": [
-        "Small batches of short sequences",
-        "Small batches of long sequences",
-        "Large batches of short sequences",
-        "Large batches of long sequences"
-      ],
-      "answer": 2,
-      "explain": "A large batch spreads the cost of reading the weights over more tokens, and short sequences leave less cache to read per token. For multi-head attention, FLOPs per byte scale like (n/d + 1/b)⁻¹ with length n, width d and batch b."
-    },
-    {
-      "id": 11,
-      "section": "Attention",
-      "q": "A model with 64 query heads has a 32 GB KV cache under standard multi-head attention. How big is the cache with GQA and 8 KV heads, all else equal?",
-      "options": [
-        "0.5 GB",
-        "4 GB",
-        "8 GB",
-        "32 GB"
-      ],
-      "answer": 1,
-      "explain": "The cache is proportional to the number of KV heads: 32 × 8/64 = 4 GB. 0.5 GB is MQA, with a single KV head. The number of query heads does not affect the cache."
-    },
-    {
-      "id": 12,
-      "section": "Attention",
-      "q": "A run becomes unstable because the logits of the attention softmax grow very large. Which change targets that directly?",
-      "options": [
-        "Penalize log² Z of the output softmax",
-        "Share key and value heads among queries",
-        "Normalize the values before they are averaged",
-        "Normalize queries and keys before their product"
-      ],
-      "answer": 3,
-      "explain": "QK-norm bounds the size of the query–key products before the softmax sees them. The z-loss, log² Z, treats a similar problem in the output softmax, which is a different layer."
-    },
-    {
-      "id": 13,
       "section": "Hyperparameters",
       "q": "T5-11B used d_ff = 64·d_model, while its successor T5 v1.1 went back to about 2.5×. What is the most reasonable conclusion?",
       "options": [
@@ -649,7 +982,7 @@ registerLecture({
       "explain": "T5-11B works, so the usual ratios are not a law, and Kaplan et al. 2020 find a flat region from about 1× to 10×. But 64× lies far outside it, and the same line of models dropped it."
     },
     {
-      "id": 14,
+      "id": 11,
       "section": "Hyperparameters",
       "q": "Within the usual range of d_model / n_layers, what does the lecture give as the main reason to prefer a wider, shallower model?",
       "options": [
@@ -662,30 +995,69 @@ registerLecture({
       "explain": "Loss is nearly flat across the range, so systems constraints decide: layers run one after another, and deep models are harder to parallelize. Matmul cost per parameter is the same for wide and narrow layers."
     },
     {
-      "id": 15,
+      "id": 12,
       "section": "Hyperparameters",
-      "q": "A model has |V| = 32,000 and d_model = 4096. How many parameters does weight tying save?",
+      "q": "Across weight-decay settings, LLM runs keep the same relation between training and validation loss, yet strong decay ends at a lower training loss. What does weight decay do here?",
       "options": [
-        "16.8 million",
-        "65.5 million",
-        "131 million",
-        "262 million"
+        "It helps the optimizer, together with the learning-rate decay",
+        "It narrows the gap between training and validation loss",
+        "It stops the model from memorizing its training documents",
+        "It stands in for the dropout that newer models leave out"
+      ],
+      "answer": 0,
+      "explain": "If weight decay fought overfitting, it would improve validation loss relative to training loss, and that relation does not move. The gain shows up in the training loss itself, and it appears as the learning rate decays (Andriushchenko et al. 2023)."
+    },
+    {
+      "id": 13,
+      "section": "Stability",
+      "q": "A run becomes unstable because the logits of the attention softmax grow very large. Which change targets that directly?",
+      "options": [
+        "Penalize log² Z of the output softmax",
+        "Share key and value heads among queries",
+        "Normalize the values before they are averaged",
+        "Normalize queries and keys before their product"
+      ],
+      "answer": 3,
+      "explain": "QK-norm bounds the size of the query–key products before the softmax sees them. The z-loss, log² Z, treats a similar problem in the output softmax, which is a different layer."
+    },
+    {
+      "id": 14,
+      "section": "Attention",
+      "q": "Which workload lets a GPU use the largest share of its FLOP/s while decoding with a KV cache?",
+      "options": [
+        "Small batches of short sequences",
+        "Small batches of long sequences",
+        "Large batches of short sequences",
+        "Large batches of long sequences"
       ],
       "answer": 2,
-      "explain": "Tying reuses the input embedding as the output projection, which saves one |V| × d_model matrix: 32,000 × 4096 ≈ 131 million. 262 million counts both matrices, but one of them remains."
+      "explain": "A large batch spreads the cost of reading the weights over more tokens, and short sequences leave less cache to read per token. For multi-head attention, FLOPs per byte scale like (n/d + 1/b)⁻¹ with length n, width d and batch b."
+    },
+    {
+      "id": 15,
+      "section": "Attention",
+      "q": "A model with 64 query heads has a 32 GB KV cache under standard multi-head attention. How big is the cache with GQA and 8 KV heads, all else equal?",
+      "options": [
+        "0.5 GB",
+        "4 GB",
+        "8 GB",
+        "32 GB"
+      ],
+      "answer": 1,
+      "explain": "The cache is proportional to the number of KV heads: 32 × 8/64 = 4 GB. 0.5 GB is MQA, with a single KV head. The number of query heads does not affect the cache."
     },
     {
       "id": 16,
-      "section": "Consensus",
-      "q": "A decoder uses pre-norm, LayerNorm, a GeLU FFN, RoPE and GQA. Which two swaps bring it to the lecture's 2025 consensus design?",
+      "section": "Attention",
+      "q": "In a model, every fourth layer attends to a full context of 64,000 tokens. The other layers keep only the last 4,000. How large is the KV cache, compared with full attention in all layers?",
       "options": [
-        "RMSNorm and SwiGLU",
-        "RMSNorm and ALiBi",
-        "Post-norm and SwiGLU",
-        "ALiBi and full MHA"
+        "About 6%",
+        "About 25%",
+        "About 75%",
+        "About 30%"
       ],
-      "answer": 0,
-      "explain": "The consensus stack is pre-norm, RMSNorm, SwiGLU, RoPE and GQA, usually without biases. Pre-norm, RoPE and GQA are already in place, so only the norm type and the activation change."
+      "answer": 3,
+      "explain": "A quarter of the layers hold everything and three quarters hold 4,000/64,000 = 1/16: 0.25 + 0.75/16 ≈ 0.30. Of that, the full layers account for 25 points; 6% would be a model with local layers only."
     }
   ]
 });

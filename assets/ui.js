@@ -112,15 +112,15 @@
     const catalog = C.CATALOG || [];
     const bookZh = C.BOOK_ZH || { titles: {}, kickers: {} };
 
-    // 1. All 17+2 Lectures
+    // 1. Lectures
     catalog.forEach(c => {
       const isGuest = c.type === "guest";
       const href = isGuest ? (c.kbHref || "kb.html#doc=big-picture.md") : ("lecture.html?id=" + c.id);
-      const badge = isGuest ? (c.editionTag || "Guest") : ("L" + String(c.id).padStart(2, "0"));
+      const badge = isGuest ? "Guest" : C.lecCode(c.id);
       const sub = [c.unit, c.by].concat((c.topics || []).slice(0, 3)).filter(Boolean).join(" · ");
       const search = [
-        "lecture", "l" + c.id, "l" + String(c.id).padStart(2, "0"),
-        c.title, c.by, c.unit, c.kicker || "", c.label || "",
+        "lecture", c.extra ? "extra" : "l" + c.id, C.lecCode(c.id),
+        c.title, c.by, c.unit, c.kicker || "",
         (c.topics || []).join(" ")
       ].join(" ").toLowerCase();
       items.push({
@@ -134,7 +134,7 @@
       });
     });
 
-    // 2. All 18 "The Why" chapters
+    // 2. "The Why" chapters
     const parts = C.BOOK_PARTS || [];
     parts.forEach(p => {
       (p.ids || []).forEach(id => {
@@ -142,7 +142,7 @@
         if (!c) return;
         const zhTitle = (bookZh.titles && bookZh.titles[id]) || "";
         const zhKick = (bookZh.kickers && bookZh.kickers[id]) || "";
-        const badge = "Ch " + String(id).padStart(2, "0");
+        const badge = c.extra ? "Extra" : "Ch " + C.lecNum(id);
         const title = c.title;
         const sub = `Part ${p.part}: ${p.name}` + (c.kicker ? ` · ${c.kicker}` : "");
         const search = [
@@ -202,6 +202,18 @@
         });
       });
     }
+
+    (window.CS336.COMICS || []).forEach(b => {
+      b.pages.forEach((p, i) => items.push({
+        kind: "comic",
+        group: "Cartoon Books",
+        badge: "C" + C.lecNum(b.id),
+        title: p.title,
+        sub: i ? b.title : `${b.title} · the whole lecture in one strip`,
+        href: `comics.html?book=${b.id}${i ? "#" + p.name : ""}`,
+        search: ["cartoon", "comic", p.title, b.title, b.gist, p.caption.replace(/<[^>]*>/g, "")].join(" ").toLowerCase(),
+      }));
+    });
 
     return items;
   }
@@ -268,6 +280,7 @@
             <button type="button" class="cmd-filter active" data-kind="all">All</button>
             <button type="button" class="cmd-filter" data-kind="lecture">Lectures</button>
             <button type="button" class="cmd-filter" data-kind="book">The Why</button>
+            <button type="button" class="cmd-filter" data-kind="comic">Cartoons</button>
             <button type="button" class="cmd-filter" data-kind="kb">KB</button>
           </span>
         </div>

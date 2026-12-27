@@ -4,14 +4,14 @@
 
 | Field | Value |
 |---|---|
-| **Lecture** | 11 (`s2025-L11`) |
-| **Title** | Scaling laws (Details) |
+| **Lecture** | 11 (`s2026-L11`) |
+| **Title** | Scaling — Case Study and Details |
 | **Unit** | [Unit 3: Scaling Laws](../units/03-scaling-laws.md) |
 | **Instructor** | Tatsunori Hashimoto |
-| **Editions** | Spring 2025 (2025-05-06, 55-page PDF slides) · Spring 2026 ("Scaling Laws II", 1:17:04, 58-page slides) |
+| **Edition** | Spring 2026 ("Scaling Laws II", 1:17:04, 58-page PDF slides) |
 | **Type** | Slides (non-executable) |
-| **Videos** | [Spring 2025](https://www.youtube.com/watch?v=OSYuUqGBQxw) ([playlist](https://www.youtube.com/playlist?list=PLoROMvodv4rOY23Y0BoGoBGgQ1zmU_MT_)) · [Spring 2026](https://www.youtube.com/watch?v=vTfEyOyzV9E&list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV&index=11) ([playlist](https://www.youtube.com/playlist?list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV)) |
-| **Official Source** | [Lecture 11 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2011%20-%20Scaling%20details.pdf) |
+| **Videos** | [Spring 2026](https://www.youtube.com/watch?v=vTfEyOyzV9E&list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV&index=11) ([playlist](https://www.youtube.com/playlist?list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV)) · [Spring 2025](https://www.youtube.com/watch?v=OSYuUqGBQxw) ([playlist](https://www.youtube.com/playlist?list=PLoROMvodv4rOY23Y0BoGoBGgQ1zmU_MT_)) |
+| **Official Source** | [Lecture 11 slides (Spring 2026)](https://github.com/stanford-cs336/lectures/blob/main/lecture_11.pdf) |
 | **Related Assignments** | [Assignment 3: Scaling](../assignments.md) ([repo](https://github.com/stanford-cs336/assignment3-scaling/tree/spring2025)) |
 
 ---
@@ -19,15 +19,15 @@
 ## 2. Core Thesis & Big Picture
 
 Chinchilla (2022) fixes the compute-optimal $(N, D)$ tradeoff in principle, leaving three operational bottlenecks in practice:
-1. **Architecture hyperparameters:** Setting width, depth, and aspect ratio at target scale.
-2. **Optimizer hyperparameters:** Setting learning rate $\eta$ and batch size $B$, both of which drift with scale under standard parameterization.
+1. **Architecture hyperparameters:** Setting width, depth, aspect ratio, and MoE sparsity at target scale.
+2. **Optimizer & training hyperparameters:** Setting learning rate $\eta$, batch size $B$, weight decay, and optimizer choice — all of which can drift with scale.
 3. **Sweep compute cost:** Training a fresh cosine run for every token budget inflates Chinchilla sweep cost from $n$ to $n^2$ (the slides' shorthand).
 
-Production recipes split into two strategies:
+Production recipes divide into two philosophies:
 - **Enforce width invariance via $\mu$P** (Cerebras-GPT, MiniCPM): rescale initialization and per-layer LRs so $\eta^*$ transfers zero-shot across width.
-- **Fit the drift empirically** (DeepSeek): skip $\mu$P, hold architecture ratios fixed, and extrapolate $B^*(C)$ and $\eta^*(C)$ as power laws from small sweeps.
+- **Fit hyperparameter drift empirically** (DeepSeek, Qwen, StepFun): skip $\mu$P, map the $(B, \eta)$ loss basin at small scale, and extrapolate power laws in $C$ or $(N, D)$.
 
-Both pair naturally with **WSD (warmup–stable–decay)** schedules to reuse a single constant-LR trunk across token budgets, and with two practical corrections from Lecture 9: **data-constrained repetition decay** (Muennighoff et al.) and **inference-aware over-training** (Sardana & Frankle).
+Both pair naturally with **WSD (warmup–stable–decay)** schedules to reuse a single constant-LR trunk across token budgets, require **optimizer scaling hygiene** (checking both compute $C$ and Chinchilla ratio $D/N$, as shown by Wen et al., Marin/Delphi, and Muon/Kimi K2), and combine with two practical Lecture 9 corrections: **data-constrained repetition decay** (Muennighoff et al.) and **inference-aware over-training** (Sardana & Frankle).
 
 ---
 
@@ -35,47 +35,71 @@ Both pair naturally with **WSD (warmup–stable–decay)** schedules to reuse a 
 
 ### 3.1 Real-World Scaling Recipes Compared
 
-| Model / Lab | HP Transfer Strategy | LR Schedule / Sweep Trick | Chinchilla Method & Key Ratio |
+| Model / Lab | HP Transfer Strategy | LR Schedule / Sweep Trick | Scaling Focus & Key Ratio |
 |---|---|---|---|
-| **Cerebras-GPT (2023)** (111M–13B) | $\mu$P on the 111M–2.7B models (`scale_emb=10, lr=6e-3, init_base=0.08`) | Direct Chinchilla formula | Standard Chinchilla (20:1) |
-| **MiniCPM (2024)** (1–2.5B) | $\mu$P (`scale_emb=12, scale_depth=1.4, init_std=0.1, lr=0.01`); ~5× jump from ladder to final | **WSD** (~10% decay) to branch checkpoints cheaply | Method 1 & Method 3 joint fit (**192:1** tokens/param) |
-| **DeepSeek LLM (2024)** (7B, 67B) | No $\mu$P; grid small runs within 0.25% of min loss, fit $B^*(C)$ and $\eta^*(C)$ | Multi-step WSD-style (constant to 80%, drop to 31.6% at 80% and 10% at 90%) | **IsoFLOP** (Method 2) |
-| **Llama 3 (2024)** | Sparse public HP details | — | **IsoFLOP** (**39:1** ratio); sigmoid compute$\to$downstream curve |
-| **Hunyuan-Large (2024)** (MoE) | Sparse public HP details | — | **IsoFLOP** on active params (**96:1** data-to-active-param) |
-| **MiniMax-01 (2025)** | Architecture comparison (linear vs. hybrid vs. softmax) | — | Method 1 (lower envelope) |
+| **Cerebras-GPT (2023)** (111M–13B) | $\mu$P on 111M–2.7B (`scale_emb=10, lr=6e-3, init_base=0.08`) | Direct Chinchilla formula | Standard Chinchilla (20:1); lower curve scatter than SP |
+| **MiniCPM (2024)** (1–2.5B) | $\mu$P (`scale_emb=12, scale_depth=1.4, init_std=0.1, lr=0.01`); ~5× ladder jump; fits $B_{\text{opt}}(L)$ | **WSD** (~10% decay) to branch checkpoints cheaply | Method 1 & Method 3 joint fit (**95.6:1** on Ultratext slide; **192:1** average in paper) |
+| **DeepSeek LLM (2024)** (7B, 67B) | No $\mu$P; grid small runs within 0.25% of min loss, fit $B^*(C)$ and $\eta^*(C)$ | Multi-step WSD (constant to 80%, drop to 31.6% at 80% and 10% at 90%) | **IsoFLOP** (Method 2); accurately predicts 7B & 67B losses |
+| **Qwen 2.5 / 3 (2024–25)** | Empirical $(\eta^*, B^*)$ fits across dense (44M–14B) & MoE (44M–1B active), 0.8B–600B tokens | Multi-stage pretraining schedules | Few public quantitative details; guides MoE parity with dense models |
+| **Llama 3 (2024)** | Sparse public HP details | — | **IsoFLOP** $6\times 10^{18}\text{–}10^{22}$ FLOPs (**39:1** ratio); compute $\to$ NLL $\to$ sigmoid accuracy |
+| **Hunyuan-Large (2024)** (MoE) | Sparse public HP details | — | **IsoFLOP** on active params (**96:1** tokens per active param) |
+| **MiniMax-01 (2025)** | Architecture scaling (70M–7B) | — | Method 1 envelope: Softmax vs. Lightning vs. Hybrid-lightning attention |
+| **Kimi K2 (2025)** (1.04T / 32B MoE) | **MuonClip** (Muon + QK-Clip) on 15.5T tokens | — | **MoE sparsity scaling law**: $s = E/k = 48$ (8/384 active + 1 shared) cuts FLOPs 1.69×/1.39×/1.15× vs. $s = 8, 16, 32$ at loss 1.5 |
 
 ### 3.2 WSD (Warmup–Stable–Decay) Schedules
 Because cosine schedules tie the entire curve to a fixed terminal horizon $T$, early checkpoints from a long cosine run are not valid scaling-law data points. **WSD** breaks the schedule into three phases:
 1. **Warmup:** Linear ramp to peak LR over a fixed step count.
 2. **Stable:** Long plateau at constant peak LR.
-3. **Decay:** Short, rapid cooldown (typically ~10% of steps; MiniCPM/DeepSeek report matching cosine endpoints).
+3. **Decay:** Short, rapid cooldown (typically ~10% of steps; MiniCPM and DeepSeek report matching cosine endpoints).
 
-**Why it cuts sweep cost from $O(n^2)$ toward $O(n)$:** Train *one* long warmup+stable trunk, save checkpoints along the stable phase, and branch short decay tails at each target token budget $D_i$. The decay tail is also a natural slot to anneal in higher-quality data.
+**Why it cuts sweep cost from $O(n^2)$ toward $O(n)$:** Train *one* long warmup+stable trunk, save checkpoints along the plateau, and branch short decay tails at each target token budget $D_i$. The decay tail is also a natural slot to anneal in higher-quality data.
 
-### 3.3 Maximum Update Parameterization ($\mu$P)
-$\mu$P (Yang et al. 2022) enables **$\mu$Transfer** — tuning LR on a cheap narrow proxy model and transferring it zero-shot to a much wider model — by enforcing two width-scaling invariants on $h_l = W_l h_{l-1}$ ($W_l \in \mathbb{R}^{n_l \times n_{l-1}}$):
+### 3.3 Batch Size, Learning Rate, and StepFun's Step Law
+- **Critical batch size (McCandlish et al. 2018):** Larger batches average away gradient noise until signal dominates. As loss falls, true gradients shrink relative to per-example noise, so $B_{\text{crit}}$ grows. MiniCPM fits $\log B_{\text{opt}} = -6.24\log L + 20.91$ across 9M, 30M, and 170M models.
+- **DeepSeek empirical laws (2024):** Collects runs within 0.25% of minimum loss across small grids and fits $B_{\text{opt}}(C)$ and $\eta_{\text{opt}}(C)$ in non-embedding FLOPs. Coarse grid quantization leaves the LR slope noisy ("looks a bit questionable" in the slides).
+- **StepFun "Step Law" (Li et al. 2025, [arXiv:2503.04715](https://arxiv.org/abs/2503.04715)):** High-resolution $(B, \eta)$ grid search across 59M–1B dense models up to 100B tokens:
+  1. **Convexity:** Pretraining loss over $(\log B, \log \eta)$ is smooth and nearly convex along each coordinate, so optima are cleanly identifiable.
+  2. **Separation of variables:** Optimal batch depends primarily on dataset size $D$ ($B^* \propto D^{0.571}$, roughly $D^{1/2}$ across model sizes). Optimal LR decreases with $N$ and rises with $D$ ($\eta^* \propto N^{-0.713} D^{0.307}$) *because* $B^*(D)$ co-scales upward with $D$ under cosine decay; at fixed $B$, longer horizons need smaller LRs, and the slides note this $+D$ trend is fragile under WSD (citing Zhou et al. 2026, InternLM scaling law).
+  3. **Robustness:** Generalizes reasonably across MoE sparsity ratios ($N_a/N = 0.27, 0.58$) and bilingual/code corpora, though data mix shifts the exact minimum.
+
+### 3.4 Optimizer Scaling Hygiene & Muon
+**Why optimizer benchmarks mislead (Wen et al. 2025, [arXiv:2509.02046](https://arxiv.org/abs/2509.02046)):**
+- **Problem 1 — unequal HP tuning:** On 130M models, tuning AdamW's LR from `6e-4` to `8e-3` yields a **2× speedup**, matching Mars and NAdamW. Optimal weight decay differs sharply across optimizers (e.g., Lion peaks at `wd ≈ 0.6` vs. AdamW at `0.1`).
+- **Problem 2 — scale and $D/N$ dependence:** Across 130M–1.2B models and 1×–8× Chinchilla ratios, matrix-based preconditioners (Muon, SOAP, Kron) consistently beat scalar ones (AdamW, Mars, NAdamW), **but** Muon and SOAP's speedup over well-tuned AdamW shrinks from **~1.4× at 130M to ~1.1× at 1.2B** (at 8× Chinchilla). Comparing intermediate pre-decay checkpoints can also flip rankings. Always sweep both compute $C$ and Chinchilla ratio $D/N$.
+- **Problem 2.5 — sudden extrapolation failure (Marin / Delphi, [Held 2026](https://oa.williamheld.com/blog/delphi/)):** Cautious AdamC with $\sqrt{B}$ LR scaling fit seven IsoFLOP buckets cleanly from $3\times 10^{18}$ to $3\times 10^{20}$ FLOPs, then missed by 0.8% at $10^{21}$, missed by 2.5% at $10^{22}$, and **diverged at $10^{23}$ FLOPs**. Adding a token-horizon LR correction and switching to **AdamH** (constraining projection weights to a Frobenius-norm sphere, eliminating weight decay) brought the $10^{23}$ run within 0.2% of prediction.
+
+**Muon (Jordan 2024):**
+- Applies to 2-D matrix parameters (hidden attention/MLP weights); 1-D norm gains/biases, embeddings, and readout head stay on AdamW.
+- Forms momentum $B_t = \mu B_{t-1} + G_t$ and approximately orthogonalizes its spectrum ($B_t = USV^\top \mapsto UV^\top = (B_t B_t^\top)^{-1/2} B_t$) via **5 Newton–Schulz iterations** ($p(s) = 3.4445s - 4.7750s^3 + 2.0315s^5$), using only tensor-core-friendly matrix multiplications (no SVD).
+- Sits in the matrix-preconditioner family alongside **Shampoo** (Kronecker factors $L_t, R_t$ applying $L_t^{-1/4} G_t R_t^{-1/4}$) and **SOAP** (Adam in Shampoo's periodically updated eigenbasis), but drops persistent second-order buffers — costing **142 ms/step** vs. **139 ms** for Adam on the 8×H100 NanoGPT speedrun (vs. 154–179 ms for DistributedShampoo and 301 ms for SOAP).
+- **At scale (Kimi K2):** Pre-trained 1.04T total / 32B active MoE on 15.5T tokens with zero loss spikes using **MuonClip** (Muon + QK-Clip to bound attention logits). Proves Muon is stable and workable at 1T scale, *not* that it beats well-tuned AdamW there (no matched 1T ablation).
+
+### 3.5 Maximum Update Parameterization ($\mu$P)
+$\mu$P (Yang et al. 2022; spectral derivation in Yang, Simon, Bernstein 2023) enables **$\mu$Transfer** — tuning base LR on a cheap narrow proxy and transferring zero-shot to a wide model — by enforcing two width-scaling invariants on $h_l = W_l h_{l-1}$ ($W_l \in \mathbb{R}^{n_l \times n_{l-1}}$):
 - **A1 (Stable init activations):** Each coordinate of $h_l$ stays $\Theta(1)$ at init ($\|h_l\|_2 = \Theta(\sqrt{n_l})$).
 - **A2 (Feature learning):** After one gradient step, each coordinate of $\Delta h_l$ stays $\Theta(1)$ ($\|\Delta h_l\|_2 = \Theta(\sqrt{n_l})$), avoiding the vanishing-update NTK limit.
 
-| Layer / Component (width $n$, fixed $d_{\text{in}}, d_{\text{out}} = O(1)$) | Standard Parameterization (SP) | $\mu$P (Yang et al. 2022 / L11 slides) |
+| Layer / Component (width $n$, fixed $d_{\text{in}}, d_{\text{out}} = O(1)$) | Standard Parameterization (SP) | $\mu$P (Yang et al. 2022 / Lingle 2024) |
 |---|---|---|
 | **General rule** ($n_{l-1} \to n_l$) | $\sigma_l^2 = \Theta(1/n_{l-1})$; $\eta^{\text{SGD}}, \eta^{\text{Adam}} = \Theta(1)$ | $\sigma_l^2 = \Theta\!\big(\frac{1}{n_{l-1}}\min(1, \frac{n_l}{n_{l-1}})\big)$; $\eta^{\text{SGD}} = \Theta(\frac{n_l}{n_{l-1}})$; $\eta^{\text{Adam}} = \Theta(\frac{1}{n_{l-1}})$ |
 | **Input / Embedding** ($O(1) \to n$) | Init var $\Theta(1)$; SGD $\Theta(1)$; Adam $\Theta(1)$ | Init var $\Theta(1)$; SGD $\Theta(n)$; Adam $\Theta(1)$ |
-| **Hidden layers** ($n \to n$) | Init var $\Theta(1/n)$; SGD $\Theta(1)$; Adam $\Theta(1)$ | Init var $\Theta(1/n)$; SGD $\Theta(1)$; Adam $\Theta(1/n)$ |
-| **Output / Unembedding** ($n \to O(1)$) | Init var $\Theta(1/n)$; SGD $\Theta(1)$; Adam $\Theta(1)$ | Init var $\Theta(1/n^2)$; SGD $\Theta(1/n)$; Adam $\Theta(1/n)$ *(equivalent tied form in Yang et al. Table 8 / Cerebras-GPT: keep init var $\Theta(1)$ & Adam LR $\Theta(1)$, multiply logits by $1/n$)* |
-| **Attention logits** (if $d_{\text{head}}$ scales) | $Q K^\top / \sqrt{d_{\text{head}}}$ | $Q K^\top / d_{\text{head}}$ *(identical to SP if $d_{\text{head}}$ is fixed and only $n_{\text{heads}}$ grows)* |
-| **Optimal base LR vs. width** | Drifts downward | $\approx$ constant ($\mu$Transfer) |
+| **Hidden layers (Q/K/V/O, MLP)** ($n \to n$) | Init var $\Theta(1/n)$; SGD $\Theta(1)$; Adam $\Theta(1)$ | Init var $\Theta(1/n)$; SGD $\Theta(1)$; Adam $\Theta(1/n)$ |
+| **Output / Unembedding** ($n \to O(1)$) | Init var $\Theta(1/n)$; SGD $\Theta(1)$; Adam $\Theta(1)$ | Init var $\Theta(1/n^2)$; SGD $\Theta(1/n)$; Adam $\Theta(1/n)$ *(tied equivalent in Cerebras-GPT: init var $\Theta(1)$, Adam LR $\Theta(1)$, logits $\times 1/n$)* |
+| **Attention logits** (if $d_{\text{head}}$ scales) | $Q K^\top / \sqrt{d_{\text{head}}}$ | $Q K^\top / d_{\text{head}}$ *(identical to SP when $d_{\text{head}}$ is fixed)* |
+| **Optimal base LR vs. width** | Drifts as $1/n$ | $\approx$ constant ($\mu$Transfer) |
 
-**Why SP drifts:** SP's $1/\text{fan-in}$ init already satisfies A1. What breaks is A2: Adam moves each weight by about $\eta$, and those moves are aligned with the incoming activations, so $\Delta h$ per coordinate grows like $\eta \cdot \text{width}$. The best LR has to fall as width grows.
+**Why SP drifts:** SP's $1/\text{fan-in}$ init already satisfies A1. What breaks is A2: Adam moves each weight by about $\eta$, aligned with incoming activations, so $\Delta h$ per coordinate sums across the fan-in and grows like $\eta \cdot \text{width}$.
 
-**Empirical stress tests (L11 slides, [Lingle 2024](https://arxiv.org/abs/2404.05728) replication):**
-- **Robust to:** SwiGLU / squared-ReLU nonlinearities, varying batch sizes (though not in original derivation), zero-query init, SP-unembedding tweaks.
-- **NOT robust to / breaks $\mu$P:** **RMSNorm learnable gains** (removable with little loss), **sign-based optimizers** (Lion: the LR tuned on the smallest model did not transfer, though averaging three seeds recovered it), and **strong decoupled weight decay (0.1)** — called "maybe the only significant $\mu$P failure" in the S2025 [Lecture 11 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2011%20-%20Scaling%20details.pdf).
+**Replication & stress tests ([Lingle 2024](https://arxiv.org/abs/2404.05728)):**
+- Across 24-layer transformers from width 128 (2M) to 8,192 (10B), baseline $\mu$P pins the optimal base LR at $2^{-6}$, whereas SP drifts 16-fold from $2^{-6}$ (width 128) to $2^{-8}$ (width 512) to $2^{-10}$ (width 2,048).
+- **Robust to:** SwiGLU / squared-ReLU nonlinearities, projection biases, varying batch sizes, zero-query init, SP-unembedding tweaks.
+- **Breaks $\mu$P:** **learnable RMSNorm gains** (vector or scalar; removable with little loss), **sign-based optimizers** (Lion), and **strong decoupled weight decay (`0.1`)** — called "maybe the only significant $\mu$P failure" in the slides.
 
-### 3.4 Data-Constrained Scaling & Inference-Aware Over-Training
-*(These slides are in the Lecture 9 deck; they are covered here with the other practical corrections to Chinchilla.)*
-- **Data repetition (Muennighoff et al. 2023):** Training on $U_D$ unique tokens for up to **~4 epochs** is nearly as good as fresh tokens. Returns then diminish; by ~40 epochs further passes add almost nothing. Effective data saturates at $D' \le U_D(1 + R_D^*)$.
-- **Inference-aware over-training (Sardana & Frankle 2023):** Minimizing total lifecycle cost $C_{\text{total}} = 6ND + 2ND_{\text{inf}}$ shifts the optimum to **smaller $N$, larger $D$** as expected inference volume $D_{\text{inf}}$ grows. Canonical example: **Llama 3 8B** trained on 15T tokens (**1,875 tokens/param**, ~94× Chinchilla's 20:1) vs. **Llama 3 70B** (~214 tokens/param).
+### 3.6 Data-Constrained Scaling, Over-Training & Post-Training Gap
+*(Data-constrained and inference-aware scaling are introduced in Lecture 9 and grouped here with the operational Chinchilla corrections.)*
+- **Data repetition (Muennighoff et al. 2023):** Up to **~4 epochs** matches ~93% of fresh tokens; by ~40 epochs further passes add almost nothing. Effective data saturates at $D' \le U_D(1 + R_D^*) \approx 16.4\,U_D$, so filtering must loosen as token budgets grow.
+- **Inference-aware over-training (Sardana & Frankle 2023):** Minimizing total lifecycle compute $C_{\text{total}} = 6ND + 2ND_{\text{inf}}$ shifts designs to **smaller $N$, larger $D$** (e.g., **Llama 3 8B** on 15T tokens = **1,875 tokens/param**, ~94× Chinchilla's 20:1, vs. **Llama 3 70B** at ~214).
+- **Post-training scaling gap:** No mature joint scaling law yet allocates compute across pretraining, mid-training, SFT, and RLVR together.
 
 ---
 
@@ -83,41 +107,47 @@ $\mu$P (Yang et al. 2022) enables **$\mu$Transfer** — tuning LR on a cheap nar
 
 1. **$\mu$P Condition A1 (init std via matrix concentration):**
    $$\|W_l\|_* \approx \sigma_l(\sqrt{n_{l-1}} + \sqrt{n_l}), \qquad \sigma_l = \frac{\sqrt{n_l / n_{l-1}}}{\sqrt{n_{l-1}} + \sqrt{n_l}} = \Theta\!\left(\frac{1}{\sqrt{n_{l-1}}}\min\!\left\{1, \sqrt{\frac{n_l}{n_{l-1}}}\right\}\right)$$
-   - *Note from L11 slides (`:278, :338`):* The slide displays the variance/std factor without the square root in one shorthand recap; the dimensionally consistent std gives $\|W_l\|_* \approx \sqrt{n_l/n_{l-1}}$, so $\|h_l\|_2 \approx \|W_l\|_* \|h_{l-1}\|_2 = \Theta(\sqrt{n_l})$.
+   - *Slide erratum note:* The slide recap omits the square root inside $\min(1, n_l/n_{l-1})$ when writing std; the variance is $\sigma_l^2 = \Theta\big(\frac{1}{n_{l-1}}\min(1, \frac{n_l}{n_{l-1}})\big)$, giving $\|W_l\|_* \approx \sqrt{n_l/n_{l-1}}$ and $\|h_l\|_2 = \Theta(\sqrt{n_l})$.
 
 2. **$\mu$P Condition A2 (layerwise LR scaling):**
-   - Rank-1 SGD update $\Delta W_l = -\eta_l (\nabla_{h_l} \ell) h_{l-1}^\top$.
-   - Requiring $\|\Delta W_l h_{l-1}\|_2 = \Theta(\sqrt{n_l})$ yields $\|\Delta W_l\|_* = \Theta(\sqrt{n_l / n_{l-1}})$.
-   - For **SGD** with $\Delta \ell = O(1)$, $\|\nabla_{W_l} \ell\|_* = \Theta(\sqrt{n_{l-1} / n_l})$, so $\eta_l^{\text{SGD}} \|\nabla_{W_l} \ell\|_* = \Theta(\sqrt{n_l/n_{l-1}}) \implies \eta_l^{\text{SGD}} = \Theta(n_l / n_{l-1})$.
-   - For **Adam**, each weight entry moves by $\Theta(\eta_l)$ aligned with the rank-1 direction, giving $\|\Delta W_l\|_* = \Theta(\eta_l \sqrt{n_l n_{l-1}})$; equating to $\Theta(\sqrt{n_l / n_{l-1}})$ yields $\eta_l^{\text{Adam}} = \Theta(1 / n_{l-1})$.
-   - *Worked check:* Doubling model width ($n_l, n_{l-1} \to 2\times$) keeps SGD hidden LR constant, halves Adam hidden LR.
+   - Rank-1 SGD update $\Delta W_l = -\eta_l (\nabla_{h_l} \ell) h_{l-1}^\top$; requiring $\|\Delta W_l h_{l-1}\|_2 = \Theta(\sqrt{n_l})$ yields $\|\Delta W_l\|_* = \Theta(\sqrt{n_l / n_{l-1}})$.
+   - With $\Delta \ell = O(1)$, $\|\nabla_{W_l} \ell\|_* = \Theta(\sqrt{n_{l-1} / n_l})$, giving **$\eta_l^{\text{SGD}} = \Theta(n_l / n_{l-1})$**.
+   - For **Adam**, aligned entrywise moves of size $\Theta(\eta_l)$ give $\|\Delta W_l\|_* = \Theta(\eta_l \sqrt{n_l n_{l-1}})$, yielding **$\eta_l^{\text{Adam}} = \Theta(1 / n_{l-1})$**.
+   - *Worked check:* Widening a layer 16× (width 256 $\to$ 4,096) keeps SGD hidden LR unchanged and divides Adam hidden LR by 16 (`0.008` $\to$ `0.0005`).
 
-3. **Data-constrained effective tokens (Muennighoff et al. 2023):**
-   $$D' = U_D + U_D R_D^* \left(1 - e^{-R_D / R_D^*}\right), \qquad R_D^* \approx 15.4$$
-   - $U_D$: unique tokens; $R_D$: number of repetitions (epochs $- 1$); saturation ceiling: $U_D(1 + R_D^*) \approx 16.4\,U_D$ (~16× unique tokens).
-   - *Worked values:* 4 epochs ($R_D=3$) give $D' \approx 3.73\,U_D$ (93% of fresh), 16 epochs ($R_D=15$) $\approx 10.59\,U_D$ (66%), 40 epochs ($R_D=39$) $\approx 15.18\,U_D$ (38%). Instantaneous marginal value $dD'/dD = e^{-R_D/R_D^*}$ at those points is 82%, 38%, and 8% of a fresh token (~80%, ~37%, and ~8% integrated over the next full epoch).
+3. **Critical batch size** (McCandlish et al. 2018):
+   $$\left(\frac{S}{S_{\min}} - 1\right)\!\left(\frac{E}{E_{\min}} - 1\right) = 1, \qquad B_{\text{crit}} = \frac{E_{\min}}{S_{\min}}$$
+   - At $B = B_{\text{crit}}$, both cost twice their minimum: $S = 2S_{\min}$ and $E = 2E_{\min}$.
 
-4. **Total lifecycle compute (Sardana & Frankle 2023):**
-   $$C_{\text{total}} \approx \underbrace{6ND}_{\text{train}} + \underbrace{2ND_{\text{inf}}}_{\text{inference}}$$
-   - *Worked example:* For **Llama 3 8B** ($N=8\text{B}, D=15\text{T}$), $D/N = 15\text{T}/8\text{B} = \mathbf{1{,}875}$ tokens/param (93.75× Chinchilla's 20:1).
-
-5. **DeepSeek LLM's fitted batch/LR laws** ([arXiv:2401.02954](https://arxiv.org/abs/2401.02954), Eq. 1), with $C$ in FLOPs and $B_{\text{opt}}$ in tokens:
+4. **DeepSeek LLM's fitted batch/LR laws** ([arXiv:2401.02954](https://arxiv.org/abs/2401.02954), Eq. 1; $C$ in non-embedding FLOPs, $B_{\text{opt}}$ in tokens):
    $$\eta_{\text{opt}} = 0.3118\,C^{-0.1250}, \qquad B_{\text{opt}} = 0.2920\,C^{0.3271}$$
 
-6. **Critical batch size** (McCandlish et al. 2018): $(S/S_{\min} - 1)(E/E_{\min} - 1) = 1$ and $B_{\text{crit}} = E_{\min}/S_{\min}$. At $B = B_{\text{crit}}$, both cost twice their minimum: $S = 2S_{\min}$, $E = 2E_{\min}$.
-
-7. **Spring 2026 empirical hyperparameter scaling laws (StepFun "Step Law", Li et al. 2025, [arXiv:2503.04715](https://arxiv.org/abs/2503.04715)):**
+5. **StepFun "Step Law" empirical HP scaling** (Li et al. 2025, [arXiv:2503.04715](https://arxiv.org/abs/2503.04715)):
    $$B^*(D) = 0.58\,D^{0.571} \approx k_B D^{1/2}, \qquad \eta^*(N, D) = 1.79\,N^{-0.713}\,D^{0.307}$$
-   - Note why $D$ carries a *positive* exponent ($+0.307$) in $\eta^*(N, D)$: this law is evaluated along the optimal batch trajectory $B^*(D) \propto D^{0.571}$, where larger batches permit higher LRs (whereas at *fixed* $B$, longer horizons require smaller LRs).
+   - Positive $D$ exponent reflects co-scaled $B^*(D)$ under cosine decay; fragile when switching to WSD.
+
+6. **Muon orthogonalization** (Jordan 2024):
+   $$B_t = \mu B_{t-1} + G_t = USV^\top, \qquad O_t = \mathrm{NewtonSchulz}_5(B_t) \approx UV^\top, \qquad \theta_t = \theta_{t-1} - \eta O_t$$
+   - Standard 5-iteration odd polynomial: $p(s) = 3.4445s - 4.7750s^3 + 2.0315s^5$ applied to $B_t / \|B_t\|_F$.
+
+7. **Data-constrained effective tokens** (Muennighoff et al. 2023):
+   $$D' = U_D + U_D R_D^* \left(1 - e^{-R_D / R_D^*}\right), \qquad R_D^* \approx 15.4$$
+   - $U_D$: unique tokens; $R_D = \text{epochs} - 1$; saturation ceiling $U_D(1 + R_D^*) \approx 16.4\,U_D$.
+   - *Worked values:* 4 epochs ($R_D=3$) $\Rightarrow 3.73\,U_D$ (93% fresh, marginal 82%); 16 epochs ($R_D=15$) $\Rightarrow 10.59\,U_D$ (66% fresh, marginal 38%); 40 epochs ($R_D=39$) $\Rightarrow 15.18\,U_D$ (38% fresh, marginal 8%).
+
+8. **Total lifecycle compute** (Sardana & Frankle 2023):
+   $$C_{\text{total}} \approx \underbrace{6ND}_{\text{train}} + \underbrace{2ND_{\text{inf}}}_{\text{inference}}$$
+   - *Worked check:* Llama 3 8B ($N=8\text{B}, D=15\text{T}$) $\Rightarrow D/N = \mathbf{1{,}875}$ tokens/param (93.75× Chinchilla's 20:1).
 
 ---
 
 ## 5. Code & Implementation Patterns
 
-*Lecture 11 is a slide deck with no official code. The WSD schedule below is **illustrative**, following the MiniCPM/DeepSeek schedule described in [Lecture 11 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2011%20-%20Scaling%20details.pdf).*
+*Lecture 11 is a slide deck with no official executable code. Both snippets below are **illustrative**, matching the WSD schedule (MiniCPM / DeepSeek) and Muon pseudocode on the slides.*
 
 ```python
 import math
+import torch
 
 def wsd_lr(step: int, warmup: int, stable_end: int, total: int, peak_lr: float, min_lr: float = 0.0, decay: str = "linear") -> float:
     """Illustrative Warmup-Stable-Decay (WSD) schedule.
@@ -131,59 +161,78 @@ def wsd_lr(step: int, warmup: int, stable_end: int, total: int, peak_lr: float, 
     if decay == "cosine":
         return min_lr + 0.5 * (peak_lr - min_lr) * (1.0 + math.cos(math.pi * frac))
     return min_lr + (peak_lr - min_lr) * (1.0 - frac)
+
+def newton_schulz_5(G: torch.Tensor, eps: float = 1e-7) -> torch.Tensor:
+    """Illustrative 5-step Newton-Schulz orthogonalization used in Muon for 2-D weights."""
+    a, b, c = 3.4445, -4.7750, 2.0315
+    X = G.bfloat16()
+    transposed = X.size(0) > X.size(1)
+    if transposed:
+        X = X.T
+    X = X / (X.norm() + eps)
+    for _ in range(5):
+        A = X @ X.T
+        B = b * A + c * (A @ A)
+        X = a * X + B @ X
+    return X.T if transposed else X
 ```
 
 ---
 
-## 6. Spring 2025 -> Spring 2026 Delta
+## 6. Common Pitfalls, Gotchas & Subtle Facts
 
-From [narain1's notes](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-11.md) (S2026 slides expand from 55 to 58 pages):
-- **New optimizer scaling section — Muon (and matrix preconditioners):** S2026 adds **Muon** (orthogonalizing the momentum matrix, $B_t = USV^\top \mapsto UV^\top = (B_t B_t^\top)^{-1/2} B_t$, approximately via ~5 Newton–Schulz matrix-multiply iterations; applied to 2-D hidden weights, with AdamW for embeddings, output layer, norm gains, and biases). Muon sits in the matrix-preconditioner lineage alongside **Shampoo** (maintains Kronecker factors $L_t, R_t$ to apply $L_t^{-1/4} G_t R_t^{-1/4}$) and **SOAP** (runs Adam in Shampoo's periodically updated eigenbasis), but drops their persistent second-order buffers for lower memory and matmul-friendly GPU throughput. Emphasizes optimizer comparison hygiene: tune LR and weight decay independently per optimizer, and compare across *both* compute scale $C$ and Chinchilla ratio $D/N$. Notes Kimi K2 trained with Muon, proving workability at scale without a matched AdamW ablation.
-- **StepFun empirical HP study (Step Law):** Adds $B^*(D) = 0.58\,D^{0.571}$ and $\eta^*(N, D) = 1.79\,N^{-0.713}\,D^{0.307}$.
-- **Kimi K2 MoE sparsity scaling:** Selects sparsity ratio $s = E/k = 48$ near the bend of the loss-vs-FLOPs curve.
-- **Cautious AdamC / Marin-Delphi failure case:** Illustrates sudden blow-up after orders of magnitude of clean linear scaling.
-- **Post-training scaling gap:** Explicitly notes there is still no mature joint scaling law integrating pretraining, SFT, and RLVR.
-
----
-
-## 7. Common Pitfalls, Gotchas & Subtle Facts
-
-- **Confusing LR transfer with batch-size invariance:** $\mu$P stabilizes the optimal *base LR* across width, NOT the critical batch size (which still grows as target loss decreases).
-- **Applying $\mu$P blindly with strong weight decay or RMSNorm gains:** Strong decoupled weight decay (0.1) and learnable RMSNorm gains break $\mu$P transfer. Validate at one intermediate width before committing the final run.
-- **Ignoring grid quantization error in DeepSeek-style sweeps:** Coarse $(\eta, B)$ grids produce noisy optima and questionable fitted slopes (explicitly flagged in [Lecture 11 slides](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2011%20-%20Scaling%20details.pdf): "Learning rate fit looks a bit questionable").
-- **Assuming 20:1 is a universal law:** Public studies span 20:1 (Chinchilla), 39:1 (Llama 3 IsoFLOP), 96:1 (Hunyuan active params), and 192:1 (MiniCPM joint fit). Optimal ratio depends on architecture, data quality, and inference objective.
-- **Confusing MiniCPM's 192:1 with DeepSeek:** 192:1 is MiniCPM's fitted tokens-per-parameter ratio, not DeepSeek's.
+- **Confusing LR transfer with batch-size invariance:** $\mu$P stabilizes the optimal *base LR* across width, not the critical batch size (which still grows as target loss falls).
+- **Applying $\mu$P blindly with strong weight decay or RMSNorm gains:** Strong decoupled weight decay (`0.1`), learnable RMSNorm gains, and sign-based optimizers (Lion) break $\mu$P transfer. Validate at one intermediate width before the final run.
+- **Misreading Step Law's $+0.307$ exponent on $D$:** $\eta^*(N, D) = 1.79\,N^{-0.713}D^{0.307}$ rises with $D$ only because $B^*(D) \propto D^{0.571}$ grows alongside it under cosine decay; at fixed $B$, longer horizons need smaller LRs, and the $+D$ sign is fragile under WSD.
+- **Unfair optimizer comparisons:** Comparing a newly tuned optimizer against an under-tuned AdamW baseline or sharing one weight decay exaggerates gains; even fair matrix-preconditioner speedups shrink from ~1.4× (130M) to ~1.1× (1.2B).
+- **Over-interpreting a single frontier run:** Kimi K2's clean 1T MuonClip run proves *workability* at scale, not superiority over a matched AdamW run.
+- **Trusting linear extrapolation indefinitely:** Marin/Delphi's Cautious AdamC + $\sqrt{B}$ LR recipe fit cleanly from $3\times 10^{18}$ to $3\times 10^{20}$ FLOPs and still diverged at $10^{23}$ FLOPs.
+- **Assuming 20:1 is universal:** Published training-compute optima span 20:1 (Chinchilla), 39:1 (Llama 3), 96:1 (Hunyuan active params), and 96–192:1 (MiniCPM); inference-aware deployment ratios go far higher.
 
 ---
 
-## 8. Cross-Lecture Connections & Assignments
+## 7. Cross-Lecture Connections & Assignments
 
 - **Predecessor:** [Lecture 9: Scaling Laws — Basics](09-scaling-laws-basics.md) (power laws, Kaplan vs. Chinchilla, 3 fitting methods).
 - **Unit synthesis:** [Unit 3: Scaling Laws](../units/03-scaling-laws.md).
-- **FLOPs & optimizer accounting:** [Lecture 2: PyTorch & Resource Accounting](02-pytorch-resource-accounting.md) ($C \approx 6ND$, memory footprint of Adam vs. Muon/StepFun-style optimizers).
-- **Why over-training pays off:** [Lecture 10: Inference](10-inference.md) (memory-bound decoding, lifetime serving cost); see also [Lecture 18: Full-Stack Inference (S2026)](18-guest-dan-fu-inference-2026.md).
-- **Architecture & MoE knobs:** [Lecture 3: Architectures & Hyperparameters](03-architectures-hyperparameters.md), [Lecture 4: Mixture of Experts](04-mixture-of-experts.md).
-- **Evaluation & data-constrained scaling:** [Lecture 12: Evaluation](12-evaluation.md) (perplexity vs. downstream metrics); [Lecture 13: Data Curation](13-data-curation.md) and [Lecture 14: Data Processing](14-data-processing.md) (unique token budgets, repetition, RegMix, simulated epoching).
+- **FLOPs & optimizer memory:** [Lecture 2: PyTorch & Resource Accounting](02-pytorch-resource-accounting.md) ($C \approx 6ND$, memory footprint of AdamW vs. Muon).
+- **Why over-training pays off:** [Lecture 10: Inference](10-inference.md) (memory-bound decoding, lifetime serving cost); see also [Lecture 18: Full-Stack Inference](18-guest-dan-fu-inference-2026.md).
+- **Architecture & MoE knobs:** [Lecture 3: Architectures & Hyperparameters](03-architectures-hyperparameters.md), [Lecture 4: Attention Alternatives & MoE](04-attention-alternatives-moe.md).
+- **Evaluation, data & post-training:** [Lecture 12: Evaluation](12-evaluation.md) (loss-to-downstream sigmoids); [Lecture 13: Data I](13-data-curation.md) and [Lecture 14: Data II](14-data-processing.md) (unique token budgets, repetition, filtering); [Lecture 15: SFT & RLHF](15-alignment-sft-rlhf.md) and [Lecture 16: RLVR](16-alignment-rlvr.md) (unresolved joint pretraining + post-training scaling).
 - **Assignment:** [Assignment 3: Scaling](../assignments.md).
 - **Course maps & references:** [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md) · [2025 vs. 2026](../editions-2025-vs-2026.md).
 
 ---
 
-## 9. Sources & References
+## 8. Sources & References
 
-- **Spring 2025 lecture:** [slides (PDF)](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2011%20-%20Scaling%20details.pdf)
-- **Spring 2026 lecture:** [slides (PDF)](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_11.pdf)
-- **Community notes:** [Qihong Ruan, Spring 2025](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec11.md), [narain1, Spring 2026](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-11.md)
+- **Official slides:** [Spring 2026 Lecture 11 slides (PDF)](https://github.com/stanford-cs336/lectures/blob/main/lecture_11.pdf) · [Spring 2025 archive](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/nonexecutable/2025%20Lecture%2011%20-%20Scaling%20details.pdf)
+- **Community notes:** [narain1 (Spring 2026)](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-11.md) · [Qihong Ruan (Spring 2025)](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec11.md)
 - **Companion lesson and quiz:** [Lecture 11](https://tongbaojia.github.io/cs336-quiz/lecture.html?id=11)
-- **Key Papers:**
-  - McCandlish et al. (2018) — *An Empirical Model of Large-Batch Training* ([arXiv:1812.06162](https://arxiv.org/abs/1812.06162))
-  - Lingle (2024) — *An Empirical Study of $\mu$P Learning Rate Transfer* ([arXiv:2404.05728](https://arxiv.org/abs/2404.05728))
+- **Key Papers & Posts:**
+  - Hu et al. (2024) — *MiniCPM* ([arXiv:2404.06395](https://arxiv.org/abs/2404.06395))
+  - DeepSeek-AI (2024) — *DeepSeek LLM* ([arXiv:2401.02954](https://arxiv.org/abs/2401.02954))
+  - Li et al. (2025) — *Predictable Scale: Part I, Step Law* ([arXiv:2503.04715](https://arxiv.org/abs/2503.04715))
+  - Wen et al. (2025) — *Fantastic Pretraining Optimizers and Where to Find Them* ([arXiv:2509.02046](https://arxiv.org/abs/2509.02046))
+  - Jordan (2024) — *Muon: An optimizer for hidden layers in neural networks* ([blog post](https://kellerjordan.github.io/posts/muon/))
+  - Kimi Team (2025) — *Kimi K2: Open Agentic Intelligence* ([arXiv:2507.20534](https://arxiv.org/abs/2507.20534))
+  - Held (2026) — *Scaling Laws That Extrapolate 300× past the Fit* ([Marin / Delphi blog](https://oa.williamheld.com/blog/delphi/))
   - Yang et al. (2022) — *Tensor Programs V: $\mu$Transfer* ([arXiv:2203.03466](https://arxiv.org/abs/2203.03466))
+  - Yang, Simon & Bernstein (2023) — *A Spectral Condition for Feature Learning* ([arXiv:2310.17813](https://arxiv.org/abs/2310.17813))
+  - Lingle (2024) — *An Empirical Study of $\mu$P Learning Rate Transfer* ([arXiv:2404.05728](https://arxiv.org/abs/2404.05728))
   - Dey et al. (2023) — *Cerebras-GPT* ([arXiv:2304.03208](https://arxiv.org/abs/2304.03208))
+  - McCandlish et al. (2018) — *An Empirical Model of Large-Batch Training* ([arXiv:1812.06162](https://arxiv.org/abs/1812.06162))
   - Muennighoff et al. (2023) — *Scaling Data-Constrained Language Models* ([arXiv:2305.16264](https://arxiv.org/abs/2305.16264))
   - Sardana & Frankle (2023) — *Beyond Chinchilla-Optimal* ([arXiv:2401.00448](https://arxiv.org/abs/2401.00448))
-  - DeepSeek-AI (2024) — *DeepSeek LLM* ([arXiv:2401.02954](https://arxiv.org/abs/2401.02954))
-  - Hu et al. (2024) — *MiniCPM* ([arXiv:2404.06395](https://arxiv.org/abs/2404.06395))
   - Llama 3 Team (2024) — *The Llama 3 Herd of Models* ([arXiv:2407.21783](https://arxiv.org/abs/2407.21783))
   - Hunyuan-Large (2024) — ([arXiv:2411.02265](https://arxiv.org/abs/2411.02265))
-  - Muon Optimizer — [Keller Jordan blog post](https://kellerjordan.github.io/posts/muon/)
+
+---
+
+## 9. What Changed from 2025
+
+Spring 2026 expanded the slide deck from 55 to 58 pages, keeping the MiniCPM, DeepSeek, WSD, and $\mu$P core while adding a substantial middle block on modern recipes and optimizer scaling:
+- **Recent model reports:** Added Qwen 2.5 / Qwen 3 HP scaling summaries and Kimi K2's MoE sparsity scaling law ($s = E/k = 48$, 8/384 active experts).
+- **StepFun Step Law:** Added high-resolution empirical $(B, \eta)$ grid results ($B^*(D) = 0.58\,D^{0.571}$, $\eta^*(N, D) = 1.79\,N^{-0.713}D^{0.307}$), convex loss basin evidence, MoE/corpus transfer, and the InternLM (Zhou+ 2026) WSD caveat.
+- **Optimizer scaling & Muon:** Added Wen et al.'s fair-tuning and scale-decay findings (~1.4× at 130M $\to$ ~1.1× at 1.2B), Marin/Delphi's $10^{23}$-FLOP divergence case study (Cautious AdamC $\to$ AdamH), the Muon algorithm (5 Newton–Schulz iterations on 2-D matrices), and Kimi K2's 1T MuonClip run.
+- **Open gap:** Explicitly noted that no mature joint scaling law yet integrates pretraining, SFT, and RLVR.

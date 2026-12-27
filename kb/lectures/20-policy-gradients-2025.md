@@ -1,18 +1,16 @@
-# Lecture 17: Alignment — RL (Policy Gradients)
+# Extra Lecture: Policy Gradients from Scratch (Spring 2025)
 
 ## 1. Header & Metadata
 
 | Field | Value |
 |---|---|
-| **Lecture #** | 17 (`s2025-L17`) |
-| **Title** | Alignment — RL (Policy Gradients) *(Note: Spring 2026 Lecture 17 replaced this slot with **Multimodal Models** — see §6)* |
+| **Lecture #** | Extra (Spring 2025 Lecture 17; kept alongside Lecture 16 and Assignment 5) |
+| **Title** | Policy Gradients from Scratch |
 | **Unit** | Unit 5: Alignment |
 | **Instructor** | Percy Liang |
-| **Date (Spring 2025)** | 2025-05-27 |
-| **Type** | Executable Python (`executable`) |
-| **Editions** | Spring 2025 (Policy Gradients); Spring 2026 (Multimodal Models) |
-| **Spring 2025 Video** | [YouTube (`JdGFdViaOJk`)](https://www.youtube.com/watch?v=JdGFdViaOJk) |
-| **Spring 2026 Video** | [YouTube (`26FtD08ZpOU`, 1:17:40 — Multimodal Models)](https://www.youtube.com/watch?v=26FtD08ZpOU&list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV&index=17) |
+| **Date** | 2025-05-27 (Spring 2025) |
+| **Type** | Executable Python (`lecture_17.py`) |
+| **Video** | [YouTube (`JdGFdViaOJk`)](https://www.youtube.com/watch?v=JdGFdViaOJk) |
 | **Assignment** | [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`) |
 
 ---
@@ -21,7 +19,7 @@
 
 > *"If you can measure it, you can optimize it."* — Percy Liang (`lecture_17.py:27`)
 
-Following [Lecture 16](16-alignment-rlvr.md)'s overview of RLVR, Spring 2025 Lecture 17 builds **policy gradients and GRPO from scratch in PyTorch** on a minimal sorting task:
+Following [Lecture 16](16-alignment-rlvr.md)'s overview of RLVR, this extra lecture (Spring 2025 `lecture_17.py`) builds **policy gradients and GRPO from scratch in PyTorch** on a minimal sorting task:
 - Formulate autoregressive LM generation as a deterministic-transition MDP with terminal outcome rewards.
 - Derive REINFORCE via the score-function identity $\nabla_\theta\pi_\theta = \pi_\theta\nabla_\theta\log\pi_\theta$.
 - Prove why state-dependent baselines reduce variance without bias, and separate the variance-optimal baseline $b^*(s)$ from the practical heuristic $V(s)$.
@@ -231,16 +229,9 @@ def compute_kl_penalty(log_probs: torch.Tensor, ref_log_probs: torch.Tensor) -> 
 
 ---
 
-## 6. Spring 2025 → Spring 2026 Delta
+## 6. What Changed from 2025
 
-**Major curriculum swap:** Spring 2026 replaced Lecture 17 entirely!
-
-| Edition | Topic | Primary Source | Key Content |
-|---|---|---|---|
-| **Spring 2025 L17** | Alignment — RL (Policy Gradients) | [`lecture_17.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_17.py) | MDP setup, REINFORCE, baselines, GRPO toy sorting walkthrough, clipping, k3 KL |
-| **Spring 2026 L17** | **Multimodal Models** (`26FtD08ZpOU`) | [`lecture_17.py`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_17.py) | Omni models, **CLIP** (400M pairs, ViT-L/14@336px), **SigLIP** (sigmoid pairwise loss, blockwise rotation, 5d on 32 TPUv4 vs. CLIP 10d on 256 TPUv3), **LLaVA** (158K GPT-4 COCO data), **LLaVA-OneVision** (AnyRes, modality token budget), **Qwen-VL / Qwen2-VL** (dynamic res, MRoPE) / **Qwen3-VL** (SigLIP-2, interleaved MRoPE, DeepStack, 256K ctx, sqrt-normalized loss), **Chameleon** (VQ-VAE 512×512 → 1,024 discrete tokens, codebook 8,192, QK-norm + z-loss) |
-
-*(S2026 Multimodal Models is not part of Unit 5 Alignment mathematically, but is documented here because it took over the Lecture 17 slot.)*
+In Spring 2026, the Lecture 17 slot moved to [Lecture 17: Multimodal Models](17-multimodal.md) (CLIP, SigLIP, LLaVA, Qwen2/3-VL, Chameleon), while policy-gradient fundamentals remain essential for [Lecture 16](16-alignment-rlvr.md) and Assignment 5. This note preserves the Spring 2025 policy-gradients walkthrough (`lecture_17.py`) as an unnumbered extra lecture.
 
 ---
 
@@ -261,7 +252,7 @@ def compute_kl_penalty(log_probs: torch.Tensor, ref_log_probs: torch.Tensor) -> 
 - **Unit synthesis:** [Unit 5: Alignment](../units/05-alignment.md).
 - **PyTorch & systems underpinnings:** [Lecture 2: PyTorch & Resource Accounting](02-pytorch-resource-accounting.md) (tensor memory, autograd & `no_grad` freezing); [Lecture 10: Inference](10-inference.md) (on-policy rollout generation cost).
 - **Evaluation & data pipelines:** [Lecture 12: Evaluation](12-evaluation.md) (reward/metric tracking & verifiable checks) and [Lecture 14: Data Processing](14-data-processing.md) (prompt & synthetic reasoning datasets).
-- **Edition note:** Spring 2026 replaced the L17 slot with Multimodal Models — see [2025 vs. 2026](../editions-2025-vs-2026.md).
+- **Current Lecture 17:** [Lecture 17: Multimodal Models](17-multimodal.md) (see also [2025 vs. 2026](../editions-2025-vs-2026.md)).
 - **Assignment:** [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`).
 - **Course maps & references:** [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md).
 
@@ -278,10 +269,8 @@ def compute_kl_penalty(log_probs: torch.Tensor, ref_log_probs: torch.Tensor) -> 
 
 ## 10. Sources & References
 
-- **Spring 2025 lecture:** [`lecture_17.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_17.py)
-- **Spring 2026 lecture:** [`lecture_17.py`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_17.py)
-- **Community notes:** [Qihong Ruan, Spring 2025](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec17.md), [narain1, Spring 2026](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-17.md)
-- **Spring 2026 transcript:** [hqhq1025/ai-course-notes](https://github.com/hqhq1025/ai-course-notes/tree/main/cs336-2026/lecture17)
-- **Companion lesson and quiz:** [Lecture 17](https://tongbaojia.github.io/cs336-quiz/lecture.html?id=17)
-- **CS224R Reference linked in L17:** [Policy Gradients Slides](https://cs224r.stanford.edu/slides/03_cs224r_policy_gradients_2025.pdf)
+- **Official script (Spring 2025):** [`lecture_17.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_17.py) · [Video (`JdGFdViaOJk`)](https://www.youtube.com/watch?v=JdGFdViaOJk)
+- **Community notes:** [Qihong Ruan, Spring 2025](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec17.md)
+- **Companion lesson and quiz:** [Extra lecture: Policy Gradients](https://tongbaojia.github.io/cs336-quiz/lecture.html?id=20)
+- **CS224R Reference linked in script:** [Policy Gradients Slides](https://cs224r.stanford.edu/slides/03_cs224r_policy_gradients_2025.pdf)
 - **Key Papers Cited:** PPO ([arXiv:1707.06347](https://arxiv.org/abs/1707.06347)), GRPO / DeepSeekMath ([arXiv:2402.03300](https://arxiv.org/abs/2402.03300)), Dr. GRPO ([arXiv:2503.20783](https://arxiv.org/abs/2503.20783))

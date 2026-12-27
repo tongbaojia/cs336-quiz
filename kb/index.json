@@ -11,7 +11,7 @@
       "key_topics": [
         "Start Here",
         "Reading Paths",
-        "Complete Catalog: 5 Units & 19 Lecture Pages",
+        "Complete Catalog: 5 Units & 20 Lecture Pages",
         "How to Read the Citations",
         "Editing",
         "Credits & License"
@@ -126,15 +126,15 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
-        "Sources & References"
+        "Sources & References",
+        "What changed from 2025"
       ]
     },
     {
       "path": "lectures/02-pytorch-resource-accounting.md",
-      "title": "Lecture 02: PyTorch, Resource Accounting",
+      "title": "Lecture 02: PyTorch & Resource Accounting",
       "type": "lecture",
       "unit": "01-basics",
       "lecture_id": 2,
@@ -144,16 +144,17 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
+        "Worked Example: One Training Step",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
         "Errata in the Official Materials",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
       "path": "lectures/03-architectures-hyperparameters.md",
-      "title": "Lecture 03: Architectures, Hyperparameters",
+      "title": "Lecture 03: Architectures and Hyperparameters",
       "type": "lecture",
       "unit": "01-basics",
       "lecture_id": 3,
@@ -163,16 +164,16 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
+        "Sources & References",
         "Errata in the Official Materials",
-        "Sources & References"
+        "What Changed from 2025"
       ]
     },
     {
-      "path": "lectures/04-mixture-of-experts.md",
-      "title": "Lecture 04: Mixture of Experts",
+      "path": "lectures/04-attention-alternatives-moe.md",
+      "title": "Lecture 04: Attention Alternatives and Mixture of Experts",
       "type": "lecture",
       "unit": "01-basics",
       "lecture_id": 4,
@@ -182,7 +183,7 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
+        "What Changed from 2025",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
         "Errata in the Official Materials",
@@ -191,7 +192,7 @@
     },
     {
       "path": "lectures/05-gpus.md",
-      "title": "Lecture 5: GPUs (Spring 2026: GPUs, TPUs)",
+      "title": "Lecture 5: GPUs and TPUs",
       "type": "lecture",
       "unit": "02-systems",
       "lecture_id": 5,
@@ -200,15 +201,16 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
+        "Errata in the Official Materials",
         "Cross-Lecture Connections & Assignments",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
       "path": "lectures/06-kernels-triton.md",
-      "title": "Lecture 6: Kernels, Triton",
+      "title": "Lecture 06: Kernels & Triton",
       "type": "lecture",
       "unit": "02-systems",
       "lecture_id": 6,
@@ -217,15 +219,16 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
+        "Errata in the Official Materials",
         "Cross-Lecture Connections & Assignments",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
-      "path": "lectures/07-parallelism-basics.md",
-      "title": "Lecture 7: Parallelism (Basics) *(Spring 2026: Parallelism I — Executable)*",
+      "path": "lectures/07-parallelism-in-code.md",
+      "title": "Lecture 7: Parallelism in Code",
       "type": "lecture",
       "unit": "02-systems",
       "lecture_id": 7,
@@ -234,15 +237,16 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
+        "Errata & Script Notes",
         "Cross-Lecture Connections & Assignments",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
-      "path": "lectures/08-parallelism-implementation.md",
-      "title": "Lecture 8: Parallelism (Implementation) *(Spring 2026: Parallelism II — Slides)*",
+      "path": "lectures/08-parallelism-at-scale.md",
+      "title": "Lecture 8: Parallelism at Scale",
       "type": "lecture",
       "unit": "02-systems",
       "lecture_id": 8,
@@ -250,12 +254,10 @@
         "Core Thesis & Big Picture",
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
-        "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
-        "Errata in the Official Materials",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
@@ -270,9 +272,9 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 -> Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
+        "What Changed from 2025",
         "Sources & References"
       ]
     },
@@ -288,10 +290,10 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 -> Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
@@ -306,10 +308,10 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 -> Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
@@ -324,16 +326,16 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
+        "What Changed from 2025",
         "Errata in the Official Materials",
         "Sources & References"
       ]
     },
     {
       "path": "lectures/13-data-curation.md",
-      "title": "Lecture 13 — Data I: Curation, Sources & Copyright",
+      "title": "Lecture 13 — Data I: Sources & Datasets",
       "type": "lecture",
       "unit": "04-data",
       "lecture_id": 13,
@@ -343,9 +345,9 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
+        "What Changed from 2025",
         "Errata in the Official Materials",
         "Sources & References"
       ]
@@ -362,16 +364,16 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
+        "Sources & References",
         "Errata in the Official Materials",
-        "Sources & References"
+        "What Changed from 2025"
       ]
     },
     {
       "path": "lectures/15-alignment-sft-rlhf.md",
-      "title": "Lecture 15: Alignment — SFT and RLHF",
+      "title": "Lecture 15: Mid- & Post-Training — SFT and RLHF",
       "type": "lecture",
       "unit": "05-alignment",
       "lecture_id": 15,
@@ -381,7 +383,7 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
+        "What Changed from 2025",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
         "Sources & References"
@@ -399,15 +401,15 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
-        "Sources & References"
+        "Sources & References",
+        "What Changed from 2025"
       ]
     },
     {
-      "path": "lectures/17-alignment-policy-gradients.md",
-      "title": "Lecture 17: Alignment — RL (Policy Gradients)",
+      "path": "lectures/17-multimodal.md",
+      "title": "Lecture 17: Multimodal Models",
       "type": "lecture",
       "unit": "05-alignment",
       "lecture_id": 17,
@@ -417,10 +419,9 @@
         "Key Concepts & Mechanics",
         "Equations & Back-of-the-Envelope Rules",
         "Code & Implementation Patterns",
-        "Spring 2025 → Spring 2026 Delta",
+        "What Changed from 2025",
         "Common Pitfalls, Gotchas & Subtle Facts",
         "Cross-Lecture Connections & Assignments",
-        "Errata in the Official Materials",
         "Sources & References"
       ]
     },
@@ -443,7 +444,7 @@
       ]
     },
     {
-      "path": "lectures/19-guest-qwen-llama-status.md",
+      "path": "lectures/19-guests-without-recordings.md",
       "title": "Spring 2025 Guest Lectures: Qwen (L18) & Llama (L19)",
       "type": "lecture",
       "unit": null,
@@ -451,6 +452,25 @@
       "key_topics": [
         "Spring 2026 Disambiguation",
         "Related Pages"
+      ]
+    },
+    {
+      "path": "lectures/20-policy-gradients-2025.md",
+      "title": "Extra Lecture: Policy Gradients from Scratch (Spring 2025)",
+      "type": "lecture",
+      "unit": "05-alignment",
+      "lecture_id": 20,
+      "key_topics": [
+        "Header & Metadata",
+        "Core Thesis & Big Picture",
+        "Key Concepts & Mechanics",
+        "Equations & Back-of-the-Envelope Rules",
+        "Code & Implementation Patterns",
+        "What Changed from 2025",
+        "Common Pitfalls, Gotchas & Subtle Facts",
+        "Cross-Lecture Connections & Assignments",
+        "Errata in the Official Materials",
+        "Sources & References"
       ]
     },
     {
@@ -511,7 +531,7 @@
     },
     {
       "path": "units/05-alignment.md",
-      "title": "Unit 5: Alignment — SFT, RLHF, DPO, RLVR & Policy Gradients (Lectures 15–17)",
+      "title": "Unit 5: Alignment & Multimodality — SFT, RLHF, RLVR, Multimodal & Policy Gradients (Lectures 15–17 + Extra)",
       "type": "unit",
       "unit": "05-alignment",
       "lecture_id": null,
@@ -519,7 +539,7 @@
         "Lectures in This Unit",
         "The Unifying Progression",
         "Algorithm Comparison Matrix",
-        "Two Roles & Directions of KL Divergence (L15–L17)",
+        "Two Roles & Directions of KL Divergence (L15–L16, Extra)",
         "Key Equations & Frontier RLVR Reference",
         "Five Core Principles to Remember",
         "Spring 2025 → Spring 2026 Delta & Official Errata",

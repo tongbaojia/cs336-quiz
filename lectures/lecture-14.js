@@ -1,202 +1,249 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 14,
-  "estMinutes": 21,
+  "estMinutes": 23,
   "topics": [
+    "text extraction",
     "filtering",
     "deduplication",
     "MinHash / LSH",
-    "Bloom filters",
-    "data mixing"
+    "data mixing",
+    "synthetic data"
   ],
-  "overview": "Lecture 13 surveyed <em>where</em> data originates; Lecture 14 covers the algorithms that turn raw web dumps into training tokens. Two core stages do the heavy lifting: <strong>filtering</strong> (language ID, quality, toxicity — all instances of selecting raw documents matching a small target distribution) and <strong>deduplication</strong> (exact and near-duplicate removal scaled to linear time via hashing, Bloom filters, and MinHash LSH). We close on <strong>data mixing</strong> — allocating domain weights without silently overfitting scarce sources.",
+  "overview": "Lecture 13 asked <em>where</em> training data comes from. This one follows a crawl through the pipeline that turns it into tokens: <strong>transformation</strong> (HTML and PDF to text), <strong>filtering</strong> (keep what looks like a small target set), <strong>deduplication</strong> (hashing that finds near-copies in linear time) and <strong>mixing</strong> (how often to sample each source without rereading the small ones). It ends with <strong>synthetic post-training data</strong>, where environments, tasks and a teacher model replace the crawl.",
   "sections": [
+    {
+      "id": "transformation",
+      "title": "Getting text out of HTML and PDF",
+      "blocks": [
+        {
+          "p": "Raw data does not arrive as text. A crawl is HTML with some PDFs, and a GitHub dump is directories of files. A language model needs one sequence of tokens, so something has to flatten a page that was laid out in two dimensions."
+        },
+        {
+          "h": "HTML"
+        },
+        {
+          "p": "An extractor drops the boilerplate (navigation, ads, footers) and keeps the main content. The step is lossy. Whether a menu counts as content is a judgment call, a simple table can become Markdown, and a nested table has no good linear form. The usual tools (<code>trafilatura</code>, <code>resiliparse</code>, <code>jusText</code>, <code>lynx</code>) are <strong>rule-based</strong> because rules are fast enough to run on every page of a crawl. They also fail on some share of the pages, which is easy to see once you read samples."
+        },
+        {
+          "p": "The choice matters downstream. DCLM trained the same model on the same crawl with different extractors: text from resiliparse gave the best accuracy, trafilatura came next, and Common Crawl's own WET text was clearly behind."
+        },
+        {
+          "h": "PDF"
+        },
+        {
+          "p": "A PDF is a list of drawing commands: put this glyph at these coordinates. Nothing in it says \"heading\" or \"table cell\". The effort still pays, because PDFs hold papers, reports and government documents that never appear as web pages. <strong>FinePDFs</strong> (Hugging Face, 2025) got more than 3T tokens out of files that make up only about 0.6% of Common Crawl. Its numbers show where the work goes:"
+        },
+        {
+          "list": [
+            "<strong>Refetch.</strong> Common Crawl cut files off at 1 MB (5 MB since 2025). In one 2023 crawl that truncated about 2% of the HTML pages and 25.6% of the PDFs, and a truncated PDF usually cannot be opened. Of 303M candidates to refetch, 162M could still be downloaded and 137M were really PDFs.",
+            "<strong>Route.</strong> A small XGBoost classifier predicts whether a file is a scan. Scans go to <strong>RolmOCR</strong>, a vision-language model that reads about 5 pages per second on an H100. Files with embedded text go to <strong>Docling</strong>, which runs on CPUs at 1.4 seconds per page after quantization.",
+            "<strong>Clean up.</strong> Then come boilerplate removal, language ID, exact deduplication (which removed about half of the files), a model-based filter and near-duplicate removal."
+          ],
+          "ordered": true
+        },
+        {
+          "callout": "The order of the last steps is a cost decision. FinePDFs runs cheap exact dedup first, so the expensive model-based filter sees half as many documents, and runs fuzzy dedup after the filter.",
+          "kind": "note"
+        }
+      ]
+    },
     {
       "id": "filtering-framework",
       "title": "Filtering is one problem in three disguises",
       "blocks": [
         {
-          "p": "Almost every filter is the same task: given a small <strong>target</strong> set \\(T\\) (what you want — say, Wikipedia-like text) and a huge <strong>raw</strong> set \\(R\\), find the subset \\(T' \\subseteq R\\) that looks like \\(T\\). Two desiderata pull against each other:"
+          "p": "Language identification, quality filtering and toxicity filtering are the same task. Given a small <strong>target</strong> set \\(T\\) that shows what you want and a huge <strong>raw</strong> set \\(R\\), find the subset \\(T' \\subseteq R\\) that looks like \\(T\\). The algorithm has to do two things:"
         },
         {
           "list": [
-            "<strong>Generalize</strong> from \\(T\\): you want \\(T'\\) broader than \\(T\\), not a memorized copy of it.",
-            "<strong>Be extremely fast</strong>: the scorer runs over all of \\(R\\), which is enormous — so it must be a cheap proxy, not a transformer."
+            "<strong>Generalize.</strong> You already have \\(T\\). The point of \\(T'\\) is to be much bigger and more varied.",
+            "<strong>Be extremely fast.</strong> It scores all of \\(R\\), which can be on the order of 100T tokens. A filter that costs as much per token as the model you are training would eat the training budget."
           ]
         },
         {
-          "p": "The three classic implementations (KenLM, fastText, DSIR) differ <em>only</em> in the scoring function and the keep rule:"
+          "p": "The recipe has two steps. Fit a model on \\(T\\) and \\(R\\) and derive a score from it, then keep documents according to that score, with a hard threshold or at random with a probability that rises with the score. Two scorers cover most of practice:"
         },
         {
           "table": {
             "head": [
-              "Method",
-              "Type",
-              "Score(x)",
-              "Keep rule"
+              "Tool",
+              "Model",
+              "Score \\(x\\) by",
+              "Needs negatives?"
             ],
             "rows": [
               [
                 "KenLM",
-                "generative model of \\(T\\)",
-                "\\(p_T(x)\\)",
-                "score ≥ threshold (stochastic)"
+                "5-gram model of \\(T\\)",
+                "\\(p_T(x)\\), usually as perplexity",
+                "No"
               ],
               [
                 "fastText",
-                "discriminative classifier",
+                "linear classifier",
                 "\\(p(T \\mid x)\\)",
-                "score ≥ threshold (stochastic)"
-              ],
-              [
-                "DSIR",
-                "importance resampling",
-                "\\(p_T(x)/p_R(x)\\)",
-                "resample ∝ score"
+                "Yes, a random sample of \\(R\\)"
               ]
             ]
           }
         },
         {
-          "math": "\\text{score}_{\\mathrm{DSIR}}(x) = \\frac{p_T(x)}{p_R(x)}"
+          "p": "Some corpora avoid trained filters on purpose and use only hand-written rules: C4, Gopher, RefinedWeb, FineWeb and Dolma. Their worry is that a classifier brings its own bias. GPT-3, LLaMA and DCLM filter with a model, and that has become the norm."
         },
         {
-          "callout": "The filter need not be a good language model — it must be a fast, cheap proxy that <em>separates</em> \\(T\\) from \\(R\\). That is exactly why a linear fastText or a 5-gram KenLM, not a 7B transformer, does the heavy lifting at web scale. Quality is bought with throughput here, not parameters.",
+          "callout": "How hard you filter depends on your compute. With unlimited compute and a giant model you could train on nearly everything. Everyone else spends a limited number of FLOPs, and filtering decides which tokens get them. DCLM keeps about 10% of its pool.",
           "kind": "insight"
         }
       ]
     },
     {
       "id": "classifiers",
-      "title": "The algorithmic building blocks",
+      "title": "KenLM, fastText and labels from a stronger model",
       "blocks": [
         {
-          "p": "Three reusable scorers underlie every filtering application below."
+          "h": "KenLM: how surprised is a model of the target?"
         },
         {
-          "h": "KenLM: n-gram model + Kneser-Ney"
-        },
-        {
-          "p": "Maximum-likelihood n-gram probabilities are just normalized counts; the problem is sparsity (most long n-grams have count 0), which Kneser-Ney smoothing fixes by backing off to lower orders. It is crude but blazing fast — count and normalize. Documents are scored by <strong>perplexity</strong>, normalized by length so short documents aren't favored."
+          "p": "An n-gram model is counting plus division:"
         },
         {
           "math": "p(\\text{in} \\mid \\text{the cat}) = \\frac{\\mathrm{count}(\\text{the cat in})}{\\mathrm{count}(\\text{the cat})}"
         },
         {
+          "p": "Most long n-grams never occur in training, so KenLM uses Kneser-Ney smoothing, which falls back on shorter n-grams. Longer documents always have lower probability, so the score is <strong>perplexity</strong>, which divides by the number of tokens:"
+        },
+        {
           "math": "\\mathrm{perplexity}(x) = \\exp\\!\\left(-\\frac{\\ln p(x)}{N_{\\text{tok}}}\\right)"
         },
         {
-          "code": "import math, kenlm\nmodel = kenlm.Model('en.arpa.bin')   # 5-gram KenLM trained on Wikipedia\n\ndef perplexity(content):\n    content = content.replace(',', ' ,').replace('.', ' .')   # crude tokenization\n    score = model.score(content)                  # log10 p(content); adds <s>, </s> itself\n    n = len(list(model.full_scores(content)))     # number of tokens, counting </s>\n    return 10 ** (-score / n)                     # base 10; same as model.perplexity(content)\n\n# Fluent Wikipedia-like text -> low perplexity; 'asdf asdf asdf' -> high",
-          "lang": "python"
+          "p": "A 100-token page with \\(\\ln p(x) = -500\\) has perplexity \\(e^{5} \\approx 148\\): at each token the model was about as unsure as if it were choosing among 148 equally likely words. Low perplexity means \"reads like \\(T\\)\". One trap: <code>kenlm</code>'s <code>score()</code> returns \\(\\log_{10} p\\), so compute <code>10 ** (-score / n)</code>."
         },
         {
-          "p": "<strong>CCNet</strong> applies exactly this. It scores each web page with a 5-gram KenLM trained on Wikipedia in the same language, then splits the pages of each language into three equal parts by perplexity: head, middle and tail. The <strong>head</strong>, the lowest-perplexity third, looks most like Wikipedia. The lecture's version is \"sort paragraphs, keep the top third\"; in the paper, paragraphs are the unit for deduplication and the perplexity split is per page. LLaMA's Common Crawl data went through the CCNet pipeline."
+          "h": "fastText: a linear classifier on averaged embeddings"
         },
         {
-          "h": "fastText: bag of word embeddings"
+          "p": "fastText looks up a vector for each word, averages them and applies one linear layer. Word n-grams such as \"not good\" are added as extra features, and since there is no limit to how many n-grams exist, each one is hashed into a fixed table of about 10M bins. Some unrelated n-grams end up sharing a bin, and training tolerates the noise. It runs on CPUs, which is why most quality filters in this unit are fastText models."
         },
         {
-          "p": "fastText is a linear classifier over <em>averaged word embeddings</em>. The trick is to embed-then-average: parameters are \\(H(V{+}K)\\) instead of the \\(V\\cdot K\\) of a bag-of-words softmax. In the lecture's example (\\(V{=}8192\\), \\(H{=}16\\), \\(K{=}64\\)) that is 132,096 against 524,288, about 4× fewer. The saving needs many classes, roughly \\(K > H\\). For quality filtering \\(K{=}2\\) (good vs bad), so there is nothing to save and fastText is just a fast linear classifier. n-gram features would blow up the vocabulary, so each n-gram is hashed into one of ~10M fixed bins."
+          "callout": "Neither tool is a good language model, and neither needs to be. The filter only has to <em>separate</em> \\(T\\) from \\(R\\) at a cost that is small next to training. If you can afford it, a BERT-size classifier fits the same recipe.",
+          "kind": "insight"
         },
         {
-          "code": "# fastText = bag of word *embeddings* (not bag of words):\nV, H, K = 8192, 16, 64              # vocab, hidden, classes\nW = nn.Embedding(V, H)              # V x H  (embeddings shared across classes)\nU = nn.Linear(H, K)                 # H x K\n# y = softmax(U(W(x).mean(dim=0)))  -> H*(V + K) = 132,096 params, not V*K = 524,288\n\n# n-gram features are unbounded -> hash them into a fixed number of bins:\nnum_bins = 10_000_000\nhashed = [mmh3.hash(ngram) % num_bins for ngram in ngrams]",
-          "lang": "python"
+          "h": "Where the target set comes from"
         },
         {
-          "h": "DSIR: importance resampling"
-        },
-        {
-          "p": "DSIR models <em>both</em> the target and raw distributions (as hashed-n-gram models) and resamples raw data with weight \\(p_T/p_R\\). This is importance resampling: the raw data is a sample from the proposal \\(q = p_R\\), and weighting by \\(p/q\\) moves it toward the target \\(p = p_T\\). In the paper it beats fastText-style classification slightly on GLUE at similar compute. It is also more principled about diversity, because it matches the target distribution instead of keeping only the most target-like documents."
-        },
-        {
-          "code": "# DSIR: importance resampling toward target p using proposal q\nvocabulary, p, q, n = [0, 1, 2, 3], [.1, .2, .3, .4], [.4, .3, .2, .1], 100\n\nsamples = np.random.choice(vocabulary, p=q, size=n)   # 1. sample from q\nw = [p[x] / q[x] for x in samples]                    # 2. weight by p/q\nw = [wi / sum(w) for wi in w]                          #    normalize\nsamples = np.random.choice(samples, p=w, size=n)      # 3. resample -> ~ p\n# (toy version, with replacement; the DSIR paper resamples documents without replacement)",
-          "lang": "python"
-        },
-        {
-          "callout": "All three fit one template — estimate a model from \\(T\\) (and maybe \\(R\\)), derive a score, keep by score. Generative (\\(p_T\\)), discriminative (\\(p(T\\mid x)\\)), and ratio (\\(p_T/p_R\\)) are the same idea at different angles; you can swap fastText for BERT or Llama if you can afford the FLOPs.",
-          "kind": "connection"
-        }
-      ]
-    },
-    {
-      "id": "filtering-applications",
-      "title": "Three jobs, one machine: language, quality, toxicity",
-      "blocks": [
-        {
-          "p": "The same scorers drive three distinct filtering tasks."
+          "p": "There are two ways to say what good looks like. You can name an existing dataset, such as Wikipedia. Or you can write a prompt: ask a strong language model to judge a small sample of \\(R\\), use its verdicts as labels, and train a cheap classifier on them to cover the rest. <strong>phi-1</strong> did the second. GPT-4 rated about 100K files from the Python part of The Stack for \"educational value for a student whose goal is to learn basic coding concepts\", and a random forest on code-model embeddings extended those labels to the whole set."
         },
         {
           "table": {
             "head": [
-              "Application",
-              "Tool",
-              "Target / positives",
-              "Decision"
+              "phi-1's 350M model trained on",
+              "Steps",
+              "HumanEval"
             ],
             "rows": [
               [
-                "Language ID",
-                "fastText lid.176 (176 langs)",
-                "Wikipedia / Tatoeba / SETimes",
-                "keep \\(p(\\text{English}) \\ge 0.5\\) (Dolma)"
+                "Python from The Stack, unfiltered",
+                "96K",
+                "12.19%"
               ],
               [
-                "Quality (GPT-3)",
-                "linear classifier",
-                "Wikipedia, WebText2, Books1/2",
-                "stochastic (Pareto) keep"
-              ],
-              [
-                "Quality (LLaMA)",
-                "fastText",
-                "pages <em>referenced</em> by Wikipedia",
-                "keep positives (cutoff not stated)"
-              ],
-              [
-                "Quality (DCLM)",
-                "fastText",
-                "OpenHermes-2.5 + ELI5",
-                "top-scoring fraction"
-              ],
-              [
-                "Toxicity (Dolma)",
-                "fastText",
-                "Jigsaw toxic-comment labels",
-                "remove sentences scored as hate / NSFW"
+                "the filtered subset",
+                "36K",
+                "17.68%"
               ]
             ]
           }
         },
         {
-          "h": "Language identification"
+          "p": "The filtered data gave a better model in about a third of the steps. (The lecture calls these 1.3B models; the paper reports this comparison at 350M.)"
+        }
+      ]
+    },
+    {
+      "id": "filtering-applications",
+      "title": "Filters in use, and why no cutoff is best",
+      "blocks": [
+        {
+          "table": {
+            "head": [
+              "Filter",
+              "Tool",
+              "Positives",
+              "Keep rule"
+            ],
+            "rows": [
+              [
+                "Language ID (Dolma)",
+                "fastText, 176 languages",
+                "Wikipedia, Tatoeba, SETimes",
+                "\\(p(\\text{English}) \\ge 0.5\\)"
+              ],
+              [
+                "Math (OpenWebMath)",
+                "rules, KenLM, fastText",
+                "ProofPile for the KenLM",
+                "perplexity < 15,000, then a threshold"
+              ],
+              [
+                "Quality (GPT-3)",
+                "linear classifier",
+                "Wikipedia, WebText2, Books1, Books2",
+                "at random, by score"
+              ],
+              [
+                "Quality (LLaMA)",
+                "linear classifier",
+                "pages <em>referenced</em> by Wikipedia",
+                "classified positive"
+              ],
+              [
+                "Quality (DCLM)",
+                "fastText",
+                "OpenHermes-2.5 and ELI5",
+                "top 10% or so"
+              ],
+              [
+                "Toxicity (Dolma)",
+                "fastText",
+                "Jigsaw toxic comments",
+                "remove flagged sentences"
+              ]
+            ]
+          }
         },
         {
-          "p": "fastText's off-the-shelf <code>lid.176</code> covers 176 languages. The multilinguality tradeoff is real: English was only 30% of BLOOM's data and English performance suffered, whereas frontier models go heavily multilingual because they have enough compute to train every language sufficiently."
+          "p": "<strong>Language ID</strong> is close to solved for long text. It still fails on short text, dialects, similar languages (Malay and Indonesian) and <strong>code-switching</strong>, where one sentence mixes two languages and the label itself is ill-defined."
         },
         {
-          "list": [
-            "Hard for <strong>short sequences</strong> and low-resource languages.",
-            "Can wrongly drop <strong>dialects</strong> of English.",
-            "Confuses similar languages (Malay vs Indonesian).",
-            "Ill-defined under <strong>code-switching</strong> (Spanish + English in one line)."
-          ]
+          "p": "<strong>OpenWebMath</strong> stacks filters from cheap to careful. Rules look for LaTeX and other math markup, a KenLM trained on ProofPile drops pages with perplexity above 15,000, and a fastText classifier makes the final call. Its threshold is 0.17 for a page with math markup and 0.8 for one without: a page that already shows evidence of math needs less convincing. The result is 14.7B tokens, and models of 1.4B parameters trained on it beat models trained on 20 times as much general text at math."
         },
         {
-          "h": "Quality filtering: model-based or not"
+          "p": "<strong>GPT-3</strong> draws a random number for each document, so a low score lowers the odds without closing the door:"
         },
         {
-          "p": "Two camps. Some corpora deliberately <em>avoid</em> model-based quality filtering (C4, Gopher, RefinedWeb, FineWeb, Dolma) and use hand-written <strong>heuristic rules</strong> — e.g. C4 keeps only lines ending in punctuation with ≥ 5 words and drops pages with bad words or a '<code>{</code>'; Gopher requires ~80% of words to contain an alphabetic character and bounds mean word length, symbol-to-word ratio, and bullet/ellipsis fractions. Others embrace classifiers (GPT-3, LLaMA, DCLM and FineWeb-Edu, a classifier-filtered subset of FineWeb); this is now the norm. GPT-3 keeps documents <strong>stochastically</strong> rather than thresholding, so that some lower-scoring text survives:"
-        },
-        {
-          "code": "# GPT-3 quality filter: keep stochastically (not a hard threshold) to keep diversity\ndef keep_document(score):          # score = classifier P(high-quality | doc)\n    return np.random.pareto(9) > 1 - score\n\n# P(keep) = (2 - score) ** -9:  score 1.0 -> 1.00,  0.9 -> 0.42,  0.5 -> 0.026,  0.0 -> 0.002",
+          "code": "def keep_document(score):          # score = classifier P(high quality | doc)\n    return np.random.pareto(9) > 1 - score\n\n# P(keep) = (2 - score) ** -9:  score 1.0 -> 1.00,  0.9 -> 0.42,  0.5 -> 0.026,  0.0 -> 0.002",
           "lang": "python"
         },
         {
-          "callout": "A 'quality' classifier has no intrinsic notion of quality — it is trained to make raw data <em>look like a chosen reference</em> (Wikipedia, OpenWebText, instruction data). 'Quality' is therefore a <strong>policy choice</strong> baked into the positive set, and it silently imports that set's biases and blind spots.",
+          "p": "<strong>Toxicity</strong> filters in Dolma learn from Wikipedia talk-page comments that people labeled in six categories (toxic, severe toxic, obscene, threat, insult, identity hate)."
+        },
+        {
+          "callout": "A quality classifier has no idea of quality. It learns to tell its positives from its negatives, so the positive set <strong>is</strong> the definition. LLaMA picked pages that Wikipedia cites, DCLM picked instruction-style answers, and each filter passes on the blind spots of its choice.",
           "kind": "insight"
         },
         {
-          "callout": "<strong>Over-filtering is a real failure mode.</strong> Nemotron-CC found FineWeb-Edu/DCLM discard ~90% of tokens, and GPT-3 keeps documents stochastically to retain some that its classifier did not like. Aggressive quality filters trade coverage for polish and can erase whole dialects or domains — tune the threshold, don't max it.",
+          "h": "The right cutoff depends on how long you train"
+        },
+        {
+          "p": "A classifier gives scores, and no score is the right place to cut in general. The lecture shows a preliminary experiment with a 157M-parameter model and a pool of only 100 crawl files (WARCs). Trained on the DCLM-filtered part, the loss falls fast. But that part is small, so the run soon reads it a second and third time, and in the end it overfits. Trained on all the extracted text, the loss starts out much worse, keeps falling, and finishes <em>lower</em> than the filtered run ever got."
+        },
+        {
+          "p": "Suppose the full pool has 100B tokens and the filter keeps 10B. A 10B-token run reads the filtered pool once, so strict filtering wins. A 200B-token run would read it 20 times, or the full pool twice. The longer you train, the more lower-quality text you should let in."
+        },
+        {
+          "callout": "Over-filtering is a real failure. Nemotron-CC pointed out that FineWeb-Edu and DCLM discard about 90% of their input, which starves long runs. A threshold tuned in a short experiment will usually be too strict for the final run.",
           "kind": "pitfall"
         }
       ]
@@ -206,76 +253,31 @@ registerLecture({
       "title": "Deduplication: why, and the design space",
       "blocks": [
         {
-          "p": "Lee et al. (2021) found that deduplicated training data gives language models that emit about 10× less memorized text, with the same or better accuracy in fewer training steps. The lecture gives the first two reasons below; the paper adds the third:"
+          "p": "The web is full of copies. <strong>Exact duplicates</strong> come from mirror sites and GitHub forks. <strong>Near-duplicates</strong> differ by a few tokens: licenses and terms of service, pages filled in from a template (the same travel ad with \"Canada\" swapped for \"USA\"), or a copy-paste that lost its commas. One 61-word product description appears <strong>61,036 times</strong> in C4."
+        },
+        {
+          "p": "Lee et al. (2021) measured what removing them does:"
         },
         {
           "list": [
-            "<strong>Wasted compute</strong>: you pay FLOPs to relearn the same tokens; fewer tokens trains faster.",
-            "<strong>Memorization</strong>: repeated strings get regurgitated verbatim — a copyright and privacy hazard.",
-            "<strong>Train/test leakage</strong>: held-out text that also sits in the training set inflates evaluation. In C4, 4.6% of validation documents have a near-duplicate in the training set."
+            "<strong>Less wasted compute.</strong> The model reaches the same or better accuracy in fewer steps.",
+            "<strong>Less memorization.</strong> Repeated strings come back verbatim, a copyright and privacy risk. Models trained on deduplicated data emitted about 10 times less memorized text.",
+            "<strong>Less leakage.</strong> In C4, 4.6% of the validation documents had a near-duplicate in the training set, which flatters the evaluation."
           ]
         },
         {
-          "callout": "Scale of the problem: a single 61-word product description appears <strong>61,036 times</strong> in C4. Near-duplicates are everywhere too — terms-of-service text, the MIT license, and templated/auto-generated pages that differ by a few tokens.",
-          "kind": "key"
-        },
-        {
-          "h": "The design space"
-        },
-        {
-          "p": "Every dedup method is three independent choices:"
+          "p": "Every method answers three questions:"
         },
         {
           "list": [
-            "<strong>What is an item?</strong> a sentence, a paragraph, or a whole document.",
-            "<strong>How to match?</strong> exact match, sharing some sub-item, or sharing a fraction of sub-items.",
-            "<strong>What action?</strong> remove all copies, or remove all but one."
+            "<strong>What is an item?</strong> A sentence, a paragraph or a document.",
+            "<strong>What counts as a match?</strong> Exact equality, one shared piece, or a large fraction of shared pieces.",
+            "<strong>What happens then?</strong> Remove all copies, or all but one."
           ],
           "ordered": true
         },
         {
-          "p": "The hard constraint: dedup compares every item against every other item — naively quadratic. Everything below is a trick to make it <strong>linear via hashing</strong>."
-        },
-        {
-          "table": {
-            "head": [
-              "Method",
-              "Granularity",
-              "Matches",
-              "Error",
-              "Scales via"
-            ],
-            "rows": [
-              [
-                "Exact hashing",
-                "any item",
-                "exact",
-                "none (modulo collisions)",
-                "group-by hash (MapReduce)"
-              ],
-              [
-                "Bloom filter",
-                "any item",
-                "exact membership",
-                "one-sided false positives",
-                "bit array + k hashes"
-              ],
-              [
-                "Suffix array",
-                "substrings",
-                "exact long substrings",
-                "none",
-                "linear-time substring search"
-              ],
-              [
-                "MinHash + LSH",
-                "set of n-grams",
-                "Jaccard ≥ threshold",
-                "two-sided (approximate)",
-                "banded MinHash signatures"
-              ]
-            ]
-          }
+          "p": "Filtering looks at one document at a time. Dedup compares documents with <em>each other</em>, and a billion documents make about \\(5 \\times 10^{17}\\) pairs. Everything below avoids the pairs with <strong>hashing</strong>, so the work grows linearly. It also runs across sources, since the same page can sit in two crawls and a curated set."
         }
       ]
     },
@@ -284,47 +286,33 @@ registerLecture({
       "title": "Exact dedup and Bloom filters",
       "blocks": [
         {
-          "p": "Exact dedup is the simplest: hash every item, group by hash value, keep one representative per group. MurmurHash (fast, not collision-resistant) is fine here — and the whole thing is embarrassingly parallel / MapReduce-shaped."
+          "p": "Hash each item, group by the hash value, and keep one item per group. The hash can be a fast one such as MurmurHash. SHA-256 makes collisions practically impossible to find, which matters for security, but it is slower, and here a rare collision costs one document."
         },
         {
-          "code": "items = ['Hello!', 'hello', 'hello there', 'hello', 'hi', 'bye']\n# group by hash, keep one representative per group (MapReduce-friendly)\ngroups = itertools.groupby(sorted(items, key=mmh3.hash), key=mmh3.hash)\ndeduped = [next(g) for _, g in groups]   # -> one item per distinct hash",
+          "code": "items = ['Hello!', 'hello', 'hello there', 'hello', 'hi', 'bye']\ngroups = itertools.groupby(sorted(items, key=mmh3.hash), key=mmh3.hash)\ndeduped = [next(g) for _, g in groups]   # 5 items left: 'hello' appears once, 'Hello!' stays",
           "lang": "python"
         },
         {
-          "p": "C4 applies exact dedup at <strong>3-sentence-span</strong> granularity, removing all but one copy of each span."
+          "p": "Sorting and grouping by key is what MapReduce does, so this scales to any number of machines. It is precise and easy to reason about, and it misses every near-duplicate: <code>'Hello!'</code> survives next to <code>'hello'</code>."
         },
         {
-          "callout": "<strong>Granularity is a quality knob, not a detail.</strong> Excising a 3-sentence span from the <em>middle</em> of a document can leave the document incoherent. Too coarse (whole-document) misses pervasive near-dups; too fine (per-sentence) shreds prose. There is no free granularity — pick it deliberately.",
+          "callout": "The size of the item matters. C4 removes repeated <strong>three-sentence spans</strong>, which finds copied passages inside otherwise different pages. It can also cut a hole in the middle of an article that then stops making sense. Whole-document matching never does that, but it misses the passages.",
           "kind": "pitfall"
         },
         {
-          "h": "Bloom filters: approximate set membership"
+          "h": "Bloom filters: remember what you have seen in a few bits"
         },
         {
-          "p": "A Bloom filter is a bit array plus \\(k\\) hash functions: to insert, set the \\(k\\) bits; to query, AND the \\(k\\) bits. The error is <strong>one-sided</strong> — a 'no' is definite, a 'yes' may be a false positive — and you can insert but never delete. It is dramatically more memory-efficient than storing every item."
+          "p": "If documents arrive as a stream, you need to ask \"have I seen this one?\" without storing them all. A <strong>Bloom filter</strong> is an array of \\(m\\) bits and \\(k\\) hash functions. Inserting an item sets its \\(k\\) bits; a query says \"seen\" if all \\(k\\) are set. A \"no\" is always right. A \"yes\" can be wrong, because other items may have set those bits. After \\(n\\) inserts the false-positive rate is"
         },
         {
-          "code": "def build_table(items, m, k):              # m bins, k hash functions\n    table = bitarray(m); table.setall(0)\n    for item in items:\n        for seed in range(k):\n            table[mmh3.hash(item, seed) % m] = 1\n    return table\n\ndef query(table, item, m, k):              # 'yes' iff all k bits are set\n    return all(table[mmh3.hash(item, seed) % m] for seed in range(k))",
-          "lang": "python"
+          "math": "f \\approx \\left(1 - e^{-kn/m}\\right)^{k}, \\qquad k^{\\star} = \\frac{m}{n}\\,\\ln 2"
         },
         {
-          "p": "Insert \\(n\\) items into \\(m\\) bins with \\(k\\) hashes; the false-positive rate (assuming independence) is"
-        },
-        {
-          "math": "f = \\left(1 - \\left(1 - \\frac{1}{m}\\right)^{kn}\\right)^{k} \\approx \\left(1 - e^{-kn/m}\\right)^{k}"
-        },
-        {
-          "p": "Minimizing the asymptotic form over \\(k\\) for a fixed memory ratio \\(m/n\\) sets the bit fill fraction to \\(1/2\\) and gives the optimum"
-        },
-        {
-          "math": "k^{\\star} = \\frac{m}{n}\\,\\ln 2 \\qquad\\Longrightarrow\\qquad f^{\\star} \\approx \\left(\\tfrac{1}{2}\\right)^{k^{\\star}}"
+          "p": "At \\(k^{\\star}\\) half of the bits are set and \\(f \\approx 2^{-k^{\\star}}\\). More hashes than that fill the array and make things worse. Dolma removes repeated paragraphs this way at a rate of \\(10^{-15}\\), which takes about 50 hashes and 72 bits (9 bytes) per paragraph."
         },
         {
           "chart": "bloom"
-        },
-        {
-          "callout": "More hash functions is <em>not</em> monotonically better: past \\(k^{\\star}\\) you saturate the bit array and the false-positive rate climbs again. Bloom's one-sided error is exactly what dedup wants — a false 'yes' merely drops a unique doc (a tiny, tolerable loss), and there is no false 'no'. The lecture quotes \\(f = 10^{-15}\\) for Dolma's paragraph dedup, which at the optimal \\(k \\approx 50\\) costs about 72 bits (9 bytes) per paragraph.",
-          "kind": "note"
         }
       ]
     },
@@ -333,108 +321,269 @@ registerLecture({
       "title": "Near-duplicates: Jaccard, MinHash, LSH",
       "blocks": [
         {
-          "p": "Near-dup detection needs a similarity measure. Represent each document as its set of n-grams and use <strong>Jaccard similarity</strong>; two documents are near-duplicates if their Jaccard exceeds a threshold."
+          "p": "Turn each document into a set, usually of its word n-grams (\"shingles\"), and measure the overlap with <strong>Jaccard similarity</strong>:"
         },
         {
           "math": "J(A, B) = \\frac{|A \\cap B|}{|A \\cup B|}"
         },
         {
-          "code": "A = {'1', '2', '3', '4'}\nB = {'1', '2', '3', '5'}\njaccard = len(A & B) / len(A | B)        # 3 / 5 = 0.6",
-          "lang": "python"
+          "p": "For \\(A = \\{1,2,3,4\\}\\) and \\(B = \\{1,2,3,5\\}\\), three items out of five are shared, so \\(J = 0.6\\). Call two documents near-duplicates if \\(J\\) is above a threshold. The hard part is finding those pairs without comparing all pairs."
         },
         {
-          "h": "MinHash: collisions that encode similarity"
+          "h": "MinHash: a hash that should collide"
         },
         {
-          "p": "A <strong>MinHash</strong> is a random hash \\(h\\) whose collision probability <em>equals</em> the Jaccard similarity. A random hash induces a permutation of all items; \\(h(S)\\) is the minimum hash over \\(S\\), so the minima agree exactly when the first item of \\(A \\cup B\\) in that order falls in \\(A \\cap B\\). Unusually, you <em>want</em> informative collisions, not to avoid them — and averaging many MinHashes gives an unbiased Jaccard estimate."
+          "p": "A normal hash is built to send different inputs to different values. A <strong>MinHash</strong> collides more often the more similar two sets are. Hash every item in the set with a random hash function and keep the smallest value:"
         },
         {
           "math": "\\Pr[\\,h(A) = h(B)\\,] = J(A, B)"
         },
         {
-          "code": "def minhash(S, seed):                     # Pr[minhash(A)=minhash(B)] = Jaccard(A,B)\n    return min(mmh3.hash(x, seed) for x in S)\n\nmatches = [minhash(A, s) == minhash(B, s) for s in range(100)]\nestimate = sum(matches) / len(matches)    # Monte-Carlo Jaccard ~ 0.6",
-          "lang": "python"
+          "p": "The reason is short. A random hash puts the items 1 to 5 into a random order, and \\(h(A)\\) is the first item in that order that belongs to \\(A\\). Each of the five items is equally likely to come first overall. If it is 1, 2 or 3, it is the first item of both sets and the hashes agree. If it is 4 or 5, only one set has it and they differ. That is 3 chances in 5. Repeat with 100 hash functions, and the share that agree estimates \\(J\\)."
         },
         {
-          "h": "LSH: sharpening a probability into a threshold"
+          "h": "LSH: from a probability to a threshold"
         },
         {
-          "p": "One MinHash is far too noisy. Use \\(n = b \\cdot r\\) hashes arranged as \\(b\\) bands of \\(r\\) rows each; \\(A\\) and \\(B\\) collide if <em>some</em> band matches on <em>all</em> \\(r\\) of its hashes — an AND within a band, OR across bands. That AND-OR structure turns the soft probability into a near-step at a threshold."
+          "p": "One MinHash is a noisy test: a pair at \\(J = 0.6\\) collides 60% of the time and a pair at 0.3 still 30%. <strong>Locality-sensitive hashing</strong> sharpens it. Compute \\(n = b \\cdot r\\) MinHashes, cut them into \\(b\\) <strong>bands</strong> of \\(r\\) <strong>rows</strong>, and compare two documents only if <em>some</em> band matches in <em>all</em> of its rows."
+        },
+        {
+          "anim": "minhash"
+        },
+        {
+          "p": "At similarity \\(s\\) a band matches with probability \\(s^r\\), so at least one of \\(b\\) bands matches with probability"
         },
         {
           "math": "P_{\\text{collide}}(s) = 1 - (1 - s^{r})^{b}"
         },
         {
-          "code": "def prob_collision(sim, b, r):           # n = b*r MinHashes, b bands of r rows\n    prob_band = sim ** r                  # all r rows of one band agree\n    return 1 - (1 - prob_band) ** b       # some band agrees (OR over bands)\n\n# Lee et al. (2021): n = 9000 -> b = 450 bands of r = 20 rows (note: lecture_14.py swaps b and r)\nthreshold = (1 / 450) ** (1 / 20)         # ~ 0.737; P(0.8) = 0.995, P(0.5) = 0.0004",
-          "lang": "python"
+          "table": {
+            "head": [
+              "Bands × rows",
+              "s = 0.7",
+              "s = 0.8",
+              "s = 0.9",
+              "Threshold \\((1/b)^{1/r}\\)"
+            ],
+            "rows": [
+              [
+                "10 × 10",
+                "25%",
+                "68%",
+                "99%",
+                "0.79"
+              ],
+              [
+                "10 × 20",
+                "0.8%",
+                "11%",
+                "73%",
+                "0.89"
+              ],
+              [
+                "20 × 20",
+                "1.6%",
+                "21%",
+                "93%",
+                "0.86"
+              ]
+            ]
+          }
         },
         {
-          "p": "Tuning: increasing \\(r\\) <strong>sharpens</strong> the curve and shifts the threshold right (stricter — harder to match); increasing \\(b\\) shifts it left (looser). The threshold sits near"
-        },
-        {
-          "math": "s^{\\star} \\approx \\left(\\tfrac{1}{b}\\right)^{1/r}"
+          "p": "More rows make a match harder: the curve moves right and gets steeper. More bands give more chances: it moves left. The step sits near \\(s^{\\star} = (1/b)^{1/r}\\), where a pair is caught with probability \\(1 - (1 - 1/b)^b\\), about \\(1 - 1/e \\approx 63\\%\\)."
         },
         {
           "chart": "lsh"
         },
         {
-          "callout": "Suffix arrays are the complementary tool from the same Lee et al. 2021 paper: build one suffix array over the whole corpus to find <em>exact</em> repeated substrings (at least 50 tokens) in linear time. MinHash/LSH catches fuzzy <em>document-level</em> near-dups; suffix arrays catch long <em>verbatim</em> substrings — pipelines use both.",
+          "p": "Real settings use many hashes. Lee et al. used 9,000 per document, in 450 bands of 20 rows: threshold 0.74, a pair at 0.8 is caught 99.5% of the time and a pair at 0.5 only 0.04%. (The lecture swaps the two letters, because the paper uses \\(b\\) and \\(r\\) the other way round.) FinePDFs uses 32 bands of 10 rows, up from FineWeb's 14 of 8, because PDFs are longer."
+        },
+        {
+          "callout": "MinHash finds documents that are similar as a whole. For a long passage copied into otherwise different documents, Lee et al. build a <strong>suffix array</strong> over the corpus and remove every exact repeat of at least 50 tokens.",
           "kind": "connection"
         }
       ]
     },
     {
       "id": "mixing",
-      "title": "Data mixing and domain reweighting",
+      "title": "Data mixing: which source, how often",
       "blocks": [
         {
-          "p": "Filtering decides which documents survive; <strong>mixing</strong> decides how much of each surviving <em>domain</em> (web, code, books, arXiv) the model actually trains on. Sampling proportional to raw size badly over-weights the web and starves high-value domains."
-        },
-        {
-          "list": [
-            "Domains differ in both <strong>quality</strong> and <strong>quantity</strong> — token count is a poor proxy for value.",
-            "Small domains (code, math) can punch far above their token weight, especially for reasoning.",
-            "High-quality domains (Wikipedia, books) are often <strong>upsampled</strong> for extra epochs in mid-training."
-          ]
-        },
-        {
-          "p": "The simplest dial between proportional and even is <strong>temperature sampling</strong>, long used to balance languages in multilingual models: weight a source of \\(N_s\\) tokens by \\(N_s^{1/\\tau}\\). Flattening has a price, because a run of \\(T_{\\text{train}}\\) tokens reads each source \\(p(s)\\,T_{\\text{train}}/N_s\\) times. <strong>UniMax</strong> splits the run evenly instead, but caps how many epochs any source gets."
+          "p": "Filtering and dedup leave a set of <em>sources</em>: web text, code, papers, books, Wikipedia. Training samples them with probabilities \\(p(s)\\), so that every batch is a mixture. What should \\(p\\) be? The simple answers are intuition (common), uniform over the sources, or proportional to size. In between sits <strong>temperature sampling</strong>, which weights a source of \\(N_s\\) tokens by a power of its size, from uniform (\\(\\tau = \\infty\\)) to proportional (\\(\\tau = 1\\)):"
         },
         {
           "math": "p(s) = \\frac{N_s^{1/\\tau}}{\\sum_{s'} N_{s'}^{1/\\tau}}"
         },
         {
+          "p": "Better sources should get more weight, with two limits. Sources are not comparable, since literature is no substitute for code. And every source is <strong>finite</strong>."
+        },
+        {
+          "h": "Weights hide epochs"
+        },
+        {
+          "p": "Take 10T tokens of low-quality text, 10B tokens of high-quality text, a 50/50 mixture and a run of 1T tokens. How often does the run read each source?"
+        },
+        {
+          "math": "\\text{epochs}(s) = \\frac{p(s)\\,T_{\\text{train}}}{N_s}: \\qquad \\text{low} = \\frac{0.5 \\times 1\\text{T}}{10\\text{T}} = 0.05, \\qquad \\text{high} = \\frac{0.5 \\times 1\\text{T}}{10\\text{B}} = 50"
+        },
+        {
+          "p": "An innocent-looking 50% means reading the good source 50 times. At best that wastes compute; at worst the model overfits. <strong>UniMax</strong> adds the obvious guard: split the tokens evenly, but cap every source at \\(C\\) epochs, so \\(p(s)\\,T_{\\text{train}}/N_s \\le C\\), and pass what the cap frees to the larger sources. With \\(C = 4\\) the high-quality source gets 40B tokens, 4% of the run."
+        },
+        {
           "chart": "mixing"
         },
         {
-          "p": "<strong>DoReMi</strong> (Xie et al. 2023; not covered in the lecture) tunes the mixture automatically. Train a small reference model on a baseline mixture; then train a small <em>proxy</em> with Group DRO that adjusts domain weights \\(\\alpha\\) to maximize worst-case <strong>excess loss</strong> (proxy minus reference); finally train the large model with those weights."
+          "h": "Regression-based mixing"
         },
         {
-          "math": "\\min_{\\theta}\\; \\max_{\\alpha \\in \\Delta}\\; \\sum_{i} \\alpha_i \\left(\\ell_i(\\theta) - \\ell_i(\\theta_{\\mathrm{ref}})\\right)"
+          "p": "With 50 sources there are 50 weights to set, and an even split with a cap knows nothing about quality. <strong>RegMix</strong> and <strong>Olmix</strong> measure it, in the spirit of scaling laws:"
         },
         {
-          "p": "On The Pile, DoReMi improved perplexity across <em>all</em> 22 domains (even ones whose weight dropped) and reached the baseline's downstream accuracy ~2.6× faster — and the weights, tuned on a 280M proxy, transferred to an 8B model."
+          "list": [
+            "Sample many mixtures, for example from a Dirichlet distribution, and train a small proxy model on each.",
+            "Fit a regression from mixture weights to eval loss: linear, log-linear or boosted trees.",
+            "Find the mixture with the lowest predicted loss and train the large model on it."
+          ],
+          "ordered": true
         },
         {
-          "callout": "Mixing is leverage you get almost for free: no new data, just reweighting. But no mixture is optimal in the abstract; it depends on the <strong>objective</strong>. DoReMi's weights are relative to its reference model and use no downstream task, while methods such as RegMix fit weights to a chosen evaluation loss. Change the reference or the target and the weights move. Mid-training upsampling of high-quality domains is the same lever applied by hand.",
+          "p": "RegMix trained 512 proxies of 1M parameters on 1B tokens each, about 2% of the FLOPs of one 1B-parameter run. Olmix, built for OLMo 3, found 1M too small to be trusted: its ranking of mixtures correlated 0.73 with that of 1B models, against 0.90 for 30M proxies. It recommends at least \\(3(m+1)\\) proxy runs for \\(m\\) sources, so 50 sources need about 150."
+        },
+        {
+          "p": "Three things can go wrong. The mixture fits whatever you evaluate, so a suite full of coding tests will ask for more code. The optimizer moves toward the edges of the mixture space, where few proxies were trained and the regression is least reliable. And the best mixture for a small run may not be the best for a large one."
+        },
+        {
+          "h": "Simulated epoching"
+        },
+        {
+          "p": "That last problem has a known part. A 10B-token proxy with 90% high-quality data reads the 10B source 0.9 times and looks great. The 1T-token run with the same weights reads it 90 times. The proxy never saw the repetition, so it could not warn you. One fix is to cap epochs when you optimize the weights, as Olmix does. The other is <strong>simulated epoching</strong>: shrink every pool by the same factor as the run."
+        },
+        {
+          "p": "Here the factor is 10B / 1T = 1/100, so the pools become 100B and 100M. Now a proxy at 90% also reads the good source 90 times, its loss shows the damage, and the search settles on something more balanced, say 70% low and 30% high."
+        },
+        {
+          "anim": "rereads"
+        },
+        {
+          "callout": "<strong>Make the small scale look like the large scale.</strong> The same principle is behind μP, which rescales hyperparameters so that they transfer to larger models. The risk here is that a small source shrinks to almost nothing, and the proxy can no longer judge it.",
+          "kind": "key"
+        },
+        {
+          "p": "Sources do not have to be given in advance. A single crawl can be split by topic and by quality score, and each cell of that grid becomes a source with its own weight. The Nemotron and OLMo teams do this."
+        }
+      ]
+    },
+    {
+      "id": "synthetic-data",
+      "title": "Post-training data: environments, tasks, teachers",
+      "blocks": [
+        {
+          "p": "Pretraining data is mostly task-agnostic. Post-training data looks like the tasks you will evaluate, and in open models most of it is now generated. The recipe has three parts: a set of <strong>environments</strong>, a set of <strong>tasks</strong> or prompts in them, and <strong>responses</strong> from a strong model, the <strong>teacher</strong>. People can write the responses too, slowly and at high cost."
+        },
+        {
+          "h": "Reasoning: OpenThoughts"
+        },
+        {
+          "p": "For math, science and puzzle-style code the environment is trivial and the questions are easy to find. <strong>OpenThoughts3</strong> has 1.2M examples, and its value lies in the ablations behind it. They tried 27 sources of code questions, 21 of math and 14 of science, and found:"
+        },
+        {
+          "list": [
+            "<strong>A few good sources beat many.</strong> The best one or two per domain gave about 5 points more accuracy on code than mixing 16.",
+            "<strong>Sample more answers.</strong> 16 answers per question are a cheap way to grow the set, so 1.2M examples come from about 75K questions.",
+            "<strong>A better model can be a worse teacher.</strong> QwQ-32B taught better than DeepSeek-R1, though R1 scores higher on the benchmarks.",
+            "<strong>Filtering answers did not help.</strong> No method beat keeping everything."
+          ]
+        },
+        {
+          "h": "Software engineering: the environment is the bottleneck"
+        },
+        {
+          "p": "An agent that fixes issues in a repository must install it, run it and test it. Most repositories do not build out of the box, least of all at an old commit, and thousands of Docker images are painful to maintain. Recent datasets differ mainly in how they deal with that:"
+        },
+        {
+          "table": {
+            "head": [
+              "Dataset",
+              "Tasks",
+              "Environment",
+              "Size"
+            ],
+            "rows": [
+              [
+                "SWE-smith",
+                "synthetic: inject bugs, keep those that break a test",
+                "128 repositories made to run by an agent",
+                "50K tasks"
+              ],
+              [
+                "SWE-rebench",
+                "real: about 450K GitHub pull requests, filtered",
+                "a language model writes the install steps",
+                "21K tasks, 3.4K repositories"
+              ],
+              [
+                "SWE-Zero",
+                "real: pull requests",
+                "none: read and edit only",
+                "300K trajectories, 150K pull requests"
+              ],
+              [
+                "SWE-ZERO-12M",
+                "real: SWE-rebench-V2 pull requests",
+                "none",
+                "12M trajectories, 123K pull requests"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "<strong>SWE-Zero</strong> starts from an observation: strong models solve many issues without running anything. On SWE-bench Verified, MiniMax-M2.5 resolves 80.2% with execution and 69.5% without. So the agent gets a generic sandbox and instructions to use only tools like <code>grep</code> and <code>sed</code>. The teacher, Qwen3-Coder-480B, sometimes tried to run code anyway, and dropping those attempts cost 35% of the trajectories. Later commits were deleted from each repository, because an agent will find the real fix in the git history."
+        },
+        {
+          "p": "The two kinds of data work best in sequence. A 32B model is first trained on the 300K trajectories without execution, then on 13K with it (<strong>SWE-Hero</strong>):"
+        },
+        {
+          "table": {
+            "head": [
+              "Fine-tuning data",
+              "SWE-bench Verified"
+            ],
+            "rows": [
+              [
+                "SWE-Hero only",
+                "55.7%"
+              ],
+              [
+                "SWE-Zero only",
+                "57.5%"
+              ],
+              [
+                "SWE-Zero, then SWE-Hero",
+                "62.2%"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Without environments, scale becomes a matter of sampling. SWE-ZERO-12M runs a 1.7B-parameter model 100 times on each of 123K pull requests, for 112B tokens. Of the SWE-rebench-V2 tasks about 32K can be executed and 120K cannot, and here both kinds are usable. The price is that nothing was tested. The authors offer it as mid-training data that teaches tool use and leave correctness to later stages."
+        },
+        {
+          "callout": "Data for agents involves a trade between realism and convenience. Fully synthetic prompts scale without limit, synthetic tasks in real repositories are the middle ground, and real pull requests are the most realistic and the hardest to run. At every point most of the effort goes into environments, filtering and reading examples.",
           "kind": "insight"
-        },
-        {
-          "callout": "The 2026 lecture adds a dedicated section on data mixing. Its core warning is hidden epoching: assigning a 10B-token source 50% weight in a 1T-token run silently trains <strong>50 epochs</strong> on it, while a 10T-token source at the same weight sees 0.05 epochs. <strong>UniMax</strong> caps per-source epochs (\\(p(s)\\,T_{\\text{train}}/N_s \\le C\\)), <strong>RegMix</strong> regresses eval loss on proxy mixtures, and <strong>simulated epoching</strong> downsamples every source proportionally so small runs match full-scale repetition pressure. A second new section covers synthetic post-training data: <strong>OpenThoughts</strong> (1.2M examples; QwQ-32B beat DeepSeek-R1 as teacher) and SWE trajectory pipelines (<strong>SWE-smith</strong>, <strong>SWE-Zero</strong>, <strong>SWE-rebench</strong>).",
-          "kind": "connection",
-          "title": "Spring 2026 update"
         }
       ]
     }
   ],
   "takeaways": [
-    "Language ID, quality filtering, and toxicity filtering share one template: given small target \\(T\\) and massive raw set \\(R\\), select \\(T' \\subseteq R\\) resembling \\(T\\) with a fast, generalizing proxy (KenLM, fastText, or DSIR).",
-    "The three scorers instantiate the same template: generative \\(p_T(x)\\) (KenLM), discriminative \\(p(T \\mid x)\\) (fastText), and importance ratio \\(p_T(x)/p_R(x)\\) (DSIR, resampled proportionally to preserve diversity).",
-    "A quality classifier only approximates its positive set (Wikipedia, OpenWebText, instruction Q&amp;A), making 'quality' a policy choice; over-filtering (DCLM/FineWeb-Edu drop ~90%) trades coverage for polish and can erase dialects or domains.",
-    "Deduplication cuts wasted FLOPs, reduces verbatim memorization (~10× in Lee et al. 2021 with no perplexity loss), and limits train–test overlap (4.6% of C4 validation docs had a near-duplicate in train; one string repeated 61,036 times).",
-    "Hashing scales deduplication to linear time: MapReduce exact group-by, suffix arrays for verbatim substrings, and Bloom filters (one-sided error, \\(f \\approx (1 - e^{-kn/m})^k\\), optimal \\(k^{\\star} = (m/n)\\ln 2 \\implies f^{\\star} \\approx 2^{-k^{\\star}}\\)).",
-    "Near-duplicate math: Jaccard \\(J(A,B) = |A \\cap B|/|A \\cup B|\\); MinHash yields \\(\\Pr[h(A)=h(B)] = J(A,B)\\); LSH with \\(b\\) bands of \\(r\\) rows gives \\(P(s) = 1 - (1 - s^r)^b\\) with threshold \\(s^{\\star} \\approx (1/b)^{1/r}\\) (larger \\(r\\) sharpens/tightens; larger \\(b\\) loosens).",
-    "Data mixing reweights finite domains without collecting new data: DoReMi optimizes worst-case excess loss via Group DRO (280M proxy weights transferred to 8B, 2.6× speedup), while UniMax caps epochs (\\(p(s)\\,T_{\\text{train}}/N_s \\le C\\)) and simulated epoching matches repetition pressure across scales."
+    "Extraction is part of the model: HTML-to-text rules are lossy and change downstream accuracy, and PDFs (0.6% of Common Crawl, over 3T tokens in FinePDFs) need refetching, routing and OCR.",
+    "Language ID, quality and toxicity filters all ask which part of \\(R\\) looks like a small target \\(T\\). KenLM scores \\(p_T(x)\\), fastText scores \\(p(T \\mid x)\\), and both must be far cheaper than training.",
+    "The positive set defines quality. It can be a dataset you like or a sample labeled by a strong model from a prompt, extended to the whole pool by a cheap classifier (phi-1).",
+    "No cutoff is best at every scale. Strict filtering wins short runs; long runs would reread the small filtered pool, so they need more, lower-quality text.",
+    "Dedup saves compute, cuts memorization about 10-fold and reduces train–test leakage. Hashing makes it linear: group by hash for exact copies, a Bloom filter for streams.",
+    "MinHash agrees with probability \\(J(A,B)\\). LSH with \\(b\\) bands of \\(r\\) rows flags a pair with probability \\(1 - (1 - s^r)^b\\), a step near \\((1/b)^{1/r}\\).",
+    "A mixture weight hides \\(p(s)\\,T_{\\text{train}}/N_s\\) epochs. Cap them (UniMax), and shrink the pools along with the run (simulated epoching) when small proxy runs choose the weights (RegMix, Olmix).",
+    "Synthetic data needs environments, tasks and a teacher. The best model is not always the best teacher, and for software agents the environments are the bottleneck, which SWE-Zero avoids by never executing."
   ],
   "references": [
     {
@@ -442,180 +591,181 @@ registerLecture({
       "url": "https://cs336.stanford.edu/lectures/?trace=lecture_14"
     },
     {
-      "label": "Wenzek et al. 2020 — CCNet",
-      "url": "https://arxiv.org/abs/1911.00359"
+      "label": "Li et al. 2024 — DataComp-LM (DCLM: extractors and quality filter)",
+      "url": "https://arxiv.org/abs/2406.11794"
+    },
+    {
+      "label": "Hugging Face 2025 — FinePDFs",
+      "url": "https://huggingface.co/spaces/HuggingFaceFW/FinePDFsBlog"
     },
     {
       "label": "Joulin et al. 2017 — fastText (bag of tricks)",
       "url": "https://arxiv.org/abs/1607.01759"
     },
     {
-      "label": "Xie et al. 2023 — DSIR (importance resampling)",
-      "url": "https://arxiv.org/abs/2302.03169"
+      "label": "Paster et al. 2023 — OpenWebMath",
+      "url": "https://arxiv.org/abs/2310.06786"
+    },
+    {
+      "label": "Gunasekar et al. 2023 — phi-1 (Textbooks Are All You Need)",
+      "url": "https://arxiv.org/abs/2306.11644"
+    },
+    {
+      "label": "Soldaini et al. 2024 — Dolma (language ID, toxicity, Bloom filters)",
+      "url": "https://arxiv.org/abs/2402.00159"
     },
     {
       "label": "Lee et al. 2021 — Deduplicating Training Data Makes LMs Better",
       "url": "https://arxiv.org/abs/2107.06499"
     },
     {
-      "label": "Xie et al. 2023 — DoReMi (domain reweighting)",
-      "url": "https://arxiv.org/abs/2305.10429"
+      "label": "Leskovec, Rajaraman, Ullman — Mining of Massive Datasets, ch. 3 (MinHash/LSH)",
+      "url": "http://www.mmds.org/"
     },
     {
       "label": "Chung et al. 2023 — UniMax (temperature sampling, epoch caps)",
       "url": "https://arxiv.org/abs/2304.09151"
     },
     {
-      "label": "Leskovec, Rajaraman, Ullman — Mining of Massive Datasets, ch. 3 (MinHash/LSH)",
-      "url": "http://www.mmds.org/"
+      "label": "Liu et al. 2024 — RegMix",
+      "url": "https://arxiv.org/abs/2407.01492"
+    },
+    {
+      "label": "Chen et al. 2026 — Olmix",
+      "url": "https://arxiv.org/abs/2602.12237"
+    },
+    {
+      "label": "Held et al. 2025 — UtiliMax (simulated epoching)",
+      "url": "https://arxiv.org/abs/2501.11747"
+    },
+    {
+      "label": "Guha et al. 2025 — OpenThoughts",
+      "url": "https://arxiv.org/abs/2506.04178"
+    },
+    {
+      "label": "Yang et al. 2025 — SWE-smith",
+      "url": "https://arxiv.org/abs/2504.21798"
+    },
+    {
+      "label": "Badertdinov et al. 2025 — SWE-rebench",
+      "url": "https://arxiv.org/abs/2505.20411"
+    },
+    {
+      "label": "Ludwig et al. 2026 — SWE-Zero to SWE-Hero",
+      "url": "https://arxiv.org/abs/2604.01496"
+    },
+    {
+      "label": "SWE-ZERO-12M-trajectories (dataset card)",
+      "url": "https://huggingface.co/datasets/AlienKevin/SWE-ZERO-12M-trajectories"
     }
   ],
   "quiz": [
     {
       "id": 1,
-      "section": "Framework",
-      "q": "Language ID, quality filtering and toxicity filtering look like separate tasks. How does the lecture state them as one problem?",
+      "section": "Transformation",
+      "q": "FinePDFs runs a small classifier on every PDF before extracting text. Which files does it send to the vision-language model?",
       "options": [
-        "Find the part of the raw data R that a language model predicts best",
-        "Find the part of the raw data R that resembles a small target set T",
-        "Find the part of the target set T that also occurs in the raw data R",
-        "Find the smallest part of the raw data R that covers all its domains"
+        "Files with no English text on any page",
+        "Files that were cut off by the crawler",
+        "Files that are scans of printed pages",
+        "Files that look higher in quality"
       ],
-      "answer": 1,
-      "explain": "Only the target set changes: English text, high-quality text, or labeled toxic text (which you then remove). The score must be cheap, because it runs on all of R, and must generalize beyond copies of T."
+      "answer": 2,
+      "explain": "A scan has no embedded text, so a model such as RolmOCR has to read the image, about 5 pages per second on an H100. Files with embedded text go to Docling on cheap CPUs. Truncated files are refetched earlier."
     },
     {
       "id": 2,
       "section": "Framework",
-      "q": "Documents x and y have the same length. For x, \\(p_T = 10^{-40}\\) and \\(p_R = 10^{-40}\\). For y, \\(p_T = 10^{-41}\\) and \\(p_R = 10^{-43}\\). Which does each method score higher?",
+      "q": "Language ID, quality filtering and toxicity filtering look like separate tasks. How does the lecture state them as one problem?",
       "options": [
-        "KenLM prefers y; DSIR prefers x",
-        "KenLM prefers x; DSIR prefers x",
-        "KenLM prefers y; DSIR prefers y",
-        "KenLM prefers x; DSIR prefers y"
+        "Find the part of the raw data R that a language model predicts best",
+        "Find the part of the target set T that also occurs in the raw data R",
+        "Find the smallest part of the raw data R that covers all its domains",
+        "Find the part of the raw data R that resembles a small target set T"
       ],
       "answer": 3,
-      "explain": "KenLM scores by \\(p_T\\) alone, so x wins by a factor of 10. DSIR uses \\(p_T/p_R\\), which is 1 for x and 100 for y: y is rare in the raw data relative to the target, so it gets the larger weight."
+      "explain": "Only the target set changes: English text, high-quality text, or labeled toxic text (which you then remove). The score must be cheap, because it runs on all of R, and must generalize beyond copies of T."
     },
     {
       "id": 3,
-      "section": "Classifiers",
-      "q": "CCNet scores web pages with a KenLM model trained on Wikipedia and splits them into three equal parts by perplexity. Where does a page of random keystrokes land?",
+      "section": "Scorers",
+      "q": "One filter scores pages by perplexity under a KenLM of T. Another uses a fastText classifier for T. What does only the second need for training?",
       "options": [
-        "In the tail, because its perplexity is high",
-        "In the head, because its perplexity is low",
-        "In the tail, because its perplexity is low",
-        "In the head, because its perplexity is high"
+        "A sample of raw pages to serve as negatives",
+        "A set of target pages to serve as positives",
+        "A count of every word sequence in the target",
+        "A tokenizer trained on the target language"
       ],
       "answer": 0,
-      "explain": "Random keystrokes are unlikely under a Wikipedia model, so their perplexity is high. The head is the lowest-perplexity third, the most Wikipedia-like text."
+      "explain": "fastText learns \\(p(T \\mid x)\\), so it must see what is <em>not</em> T, usually a random sample of the raw data. KenLM models \\(p_T(x)\\) from the target alone. Both need target pages."
     },
     {
       "id": 4,
-      "section": "Classifiers",
-      "q": "A bag-of-words softmax with V = 8,192 words and K = 64 classes has 524,288 weights. How many does fastText need with hidden size H = 16, ignoring biases?",
+      "section": "Filters in use",
+      "q": "OpenWebMath keeps a page if its math classifier scores above 0.17 when the page has math markup, and above 0.8 when it has none. A page with LaTeX scores 0.3, and a plain page scores 0.6. Which is kept?",
       "options": [
-        "8,256",
-        "131,072",
-        "132,096",
-        "8,388,608"
+        "Only the LaTeX page",
+        "Only the plain page",
+        "Both pages",
+        "Neither page"
       ],
-      "answer": 2,
-      "explain": "The V×H embedding has 131,072 weights and the H×K head adds 1,024, so H(V + K) = 132,096, about 4× fewer. With K = 2 there would be no saving, since V×K is then only 16,384."
+      "answer": 0,
+      "explain": "Markup is already evidence of math, so the classifier needs less certainty: 0.3 clears 0.17. Without markup, 0.6 falls short of 0.8. The page with the lower score is the one that stays."
     },
     {
       "id": 5,
-      "section": "Classifiers",
-      "q": "fastText hashes its n-gram features into about 10M bins instead of storing an n-gram vocabulary. What does this cost?",
-      "options": [
-        "N-grams first seen after the bins fill up are ignored",
-        "Rare n-grams need a second table to settle collisions",
-        "Two unrelated n-grams can end up sharing one embedding",
-        "Common n-grams are split over several embeddings"
-      ],
-      "answer": 2,
-      "explain": "The hash maps an unbounded set of n-grams to a fixed table, so some collide and share a vector. Nothing is dropped or resolved; training just tolerates the noise."
-    },
-    {
-      "id": 6,
-      "section": "Classifiers",
-      "q": "What does DSIR have to estimate that a fastText quality classifier does not?",
-      "options": [
-        "The probability of a document under the target and under the raw data",
-        "The probability that a document belongs to the target class",
-        "The loss of a small proxy model on each raw-data domain",
-        "The perplexity of each document under a transformer model"
-      ],
-      "answer": 0,
-      "explain": "DSIR fits two hashed n-gram models, \\(p_T\\) and \\(p_R\\), and resamples by their ratio. fastText learns \\(p(T \\mid x)\\) directly, without modeling how likely the text itself is."
-    },
-    {
-      "id": 7,
-      "section": "Language ID",
-      "q": "Which input is fastText's language identifier most likely to get wrong?",
-      "options": [
-        "A long encyclopedia article written in French",
-        "A 2,000-word newspaper report in German",
-        "A chapter of a nineteenth-century English novel",
-        "A six-word message that mixes Spanish and English"
-      ],
-      "answer": 3,
-      "explain": "The classifier has little evidence in a short text, and code-switching leaves the label itself ill-defined. Long text in one well-resourced language is the easy case."
-    },
-    {
-      "id": 8,
       "section": "Quality",
       "q": "You rebuild DCLM's quality filter but use arXiv papers as the positive examples instead of instruction-style Q&A. The negatives stay the same. How does the filtered web data change?",
       "options": [
-        "It stays about the same, since the negatives define low quality",
         "It shifts toward pages that read like academic papers",
+        "It stays about the same, since the negatives define low quality",
         "It stays about the same, since quality is a property of the page",
         "It shifts toward pages with low perplexity on Wikipedia"
       ],
-      "answer": 1,
+      "answer": 0,
       "explain": "The classifier has no built-in idea of quality; it learns what separates the positives from the negatives. Choosing the positive set is therefore a policy decision."
     },
     {
-      "id": 9,
+      "id": 6,
       "section": "Quality",
       "q": "GPT-3 keeps a document when np.random.pareto(9) > 1 − score. Given \\(\\Pr[\\text{pareto}(9) > x] = (1+x)^{-9}\\), about how often is a document with score 0.9 kept?",
       "options": [
+        "0.3% of the time",
         "42% of the time",
         "90% of the time",
-        "100% of the time",
-        "0.3% of the time"
+        "100% of the time"
       ],
-      "answer": 0,
+      "answer": 1,
       "explain": "Here x = 0.1, so the chance is \\(1.1^{-9} \\approx 0.42\\). Unlike a hard threshold, the rule drops some good documents and keeps a few poor ones, which preserves variety. Using x = 0.9 by mistake gives 0.3%."
     },
     {
-      "id": 10,
-      "section": "Quality",
-      "q": "Which dataset was filtered for quality with hand-written rules and no trained quality classifier?",
+      "id": 7,
+      "section": "Scale",
+      "q": "A strict filter leaves 20B tokens of a 200B pool, and it wins in a 20B-token experiment. The final run is 400B tokens. What should you expect to need?",
       "options": [
-        "DCLM-baseline",
-        "FineWeb-Edu",
-        "GPT-3's Common Crawl",
-        "RefinedWeb"
+        "The same filter, since the best cutoff belongs to the classifier",
+        "The same filter, since each pool would repeat equally often",
+        "A stricter filter, since a longer run needs cleaner text",
+        "A looser filter, since the strict pool would repeat 20 times"
       ],
       "answer": 3,
-      "explain": "RefinedWeb uses Gopher-style rules and avoids a learned quality filter on purpose. FineWeb itself is also rule-based, but its FineWeb-Edu subset is selected by an educational-value classifier."
+      "explain": "400B / 20B is 20 passes over the filtered text, against 2 over the full pool. In the lecture's experiment the filtered run was ahead early, then overfit, and the unfiltered run ended lower."
     },
     {
-      "id": 11,
+      "id": 8,
       "section": "Dedup",
       "q": "Lee et al. trained models on C4 with and without near-duplicates. What did deduplication do?",
       "options": [
+        "Left memorized output unchanged, but training needed fewer steps",
         "Cut memorized output about 10×, but perplexity got clearly worse",
         "Cut memorized output about 10×, and perplexity got no worse",
-        "Left memorized output unchanged, but training needed fewer steps",
         "Left memorized output unchanged, but perplexity improved"
       ],
-      "answer": 1,
+      "answer": 2,
       "explain": "Repeated text is what models tend to copy, so removing it cuts verbatim output. Quality did not suffer: accuracy was the same or better, in fewer training steps."
     },
     {
-      "id": 12,
+      "id": 9,
       "section": "Dedup",
       "q": "C4 keeps one copy of each repeated three-sentence span. A long article quotes such a span in the middle, and another page's copy is the one kept. What happens to the article?",
       "options": [
@@ -628,56 +778,95 @@ registerLecture({
       "explain": "The unit of dedup is the span, so only those sentences are cut, which can leave a gap in the argument. Whole-document dedup would keep the article intact but miss the repeated passage."
     },
     {
-      "id": 13,
-      "section": "Bloom filters",
-      "q": "A pipeline drops any paragraph that its Bloom filter reports as already seen. Which mistake can it make?",
-      "options": [
-        "Drop a paragraph it has never seen",
-        "Keep a paragraph it has already seen",
-        "Keep an old paragraph after its bits are cleared",
-        "Drop a paragraph only when the array is full"
-      ],
-      "answer": 0,
-      "explain": "Other items may have set all of a new paragraph's bits, so a 'yes' can be wrong well before the array is full. A 'no' is always right, because inserts set bits and nothing clears them."
-    },
-    {
-      "id": 14,
-      "section": "Bloom filters",
-      "q": "A Bloom filter has 10 bits per item and uses 7 hash functions. You raise that to 20 without adding memory. What happens to the false-positive rate?",
-      "options": [
-        "It falls, because a match must pass more checks",
-        "It holds steady, because the memory is unchanged",
-        "It falls, because each item spreads over more bits",
-        "It rises, because far more of the array is set"
-      ],
-      "answer": 3,
-      "explain": "The optimum is \\(k^\\star = 10 \\ln 2 \\approx 7\\), with a rate near 0.8%. At k = 20 about 86% of the bits are set, and the rate climbs to about 5.5%, even though each query checks more bits."
-    },
-    {
-      "id": 15,
+      "id": 10,
       "section": "MinHash",
       "q": "A = {1, 2, 3, 4} and B = {3, 4, 5, 6}. You compute 300 independent MinHashes of each set. On about how many do you expect the two sets to agree?",
       "options": [
         "75",
-        "150",
         "100",
+        "150",
         "200"
       ],
-      "answer": 2,
+      "answer": 1,
       "explain": "Each MinHash agrees with probability equal to the Jaccard similarity, |{3, 4}| / |{1, ..., 6}| = 1/3, so about 100. Dividing the overlap by the size of one set gives 1/2 and the wrong answer of 150."
     },
     {
-      "id": 16,
+      "id": 11,
       "section": "LSH",
       "q": "MinHash LSH with 20 bands of 20 rows flags too many pairs whose similarity is only about 0.8. Which change makes such pairs less likely to be flagged?",
       "options": [
         "Use more bands, with the same number of rows in each",
-        "Use fewer bands, with more rows in each",
         "Use more bands, with fewer rows in each",
-        "Use the same number of bands, with fewer rows in each"
+        "Use the same number of bands, with fewer rows in each",
+        "Use fewer bands, with more rows in each"
+      ],
+      "answer": 3,
+      "explain": "A band matches only if all r rows agree, so more rows make a match harder; fewer bands give fewer chances. Going from 20×20 to 10×40 moves the threshold \\((1/b)^{1/r}\\) from 0.86 to 0.94."
+    },
+    {
+      "id": 12,
+      "section": "Mixing",
+      "q": "You train on 500B tokens from two sources, one of 5B tokens and one of 2T. UniMax splits the run evenly but caps each source at 4 epochs. What share of training goes to the small source?",
+      "options": [
+        "1%",
+        "4%",
+        "10%",
+        "50%"
       ],
       "answer": 1,
-      "explain": "A band matches only if all r rows agree, so more rows make a match harder; fewer bands give fewer chances. Going from 20×20 to 10×40 moves the threshold \\((1/b)^{1/r}\\) from 0.86 to 0.94."
+      "explain": "An even split would give it 250B tokens, or 50 epochs. The cap stops it at 4 × 5B = 20B, which is 4% of 500B, and the large source takes the other 480B, about a quarter of its tokens."
+    },
+    {
+      "id": 13,
+      "section": "Mixing",
+      "q": "A RegMix regression predicts the loss of new random mixtures very well. Yet the mixture it picks as the best one disappoints when you train on it. What is the likeliest reason?",
+      "options": [
+        "It gives some weight to every one of the sources",
+        "It lies where few of the proxy mixtures were sampled",
+        "It was scored on evals that the proxies had also used",
+        "It was found with a regression that is too accurate"
+      ],
+      "answer": 1,
+      "explain": "Random mixtures come from the region the proxies cover. An optimizer heads for the extremes, where the fit has little data. Trusting the regression at its own minimizer is one of the method's two hopes; transfer to large scale is the other."
+    },
+    {
+      "id": 14,
+      "section": "Mixing",
+      "q": "The final run is 2T tokens and each proxy run is 20B. One source has 50B tokens. With simulated epoching, how many of its tokens should the proxies draw from?",
+      "options": [
+        "500M",
+        "5B",
+        "20B",
+        "50B"
+      ],
+      "answer": 0,
+      "explain": "The run shrinks by 20B / 2T = 1/100, so every pool shrinks by 1/100 too, from 50B to 500M. Any weight then gives the same number of epochs in the proxy as in the final run."
+    },
+    {
+      "id": 15,
+      "section": "Synthetic data",
+      "q": "You are building a reasoning dataset with a teacher model. Which plan matches what the OpenThoughts ablations favored?",
+      "options": [
+        "Many question sources, 16 answers each, all answers kept",
+        "Many question sources, one answer each, answers filtered",
+        "A few top question sources, 16 answers each, all answers kept",
+        "A few top question sources, one answer each, answers filtered"
+      ],
+      "answer": 2,
+      "explain": "One or two strong sources per domain beat a mix of 16, sampling 16 answers per question grew the set usefully, and no answer filter beat keeping everything. They also found that QwQ-32B taught better than the stronger DeepSeek-R1."
+    },
+    {
+      "id": 16,
+      "section": "Synthetic data",
+      "q": "SWE-Zero can use many GitHub pull requests that SWE-rebench has to throw away. Why?",
+      "options": [
+        "Its teacher repairs broken dependencies before it starts",
+        "Its tasks are bugs that a language model has injected",
+        "Its patches are checked against the merged pull request",
+        "Its agents only read and edit, so nothing has to build"
+      ],
+      "answer": 3,
+      "explain": "Most repositories fail to install, which rules them out if tests must run. SWE-Zero's agents work without executing, so any snapshot will do. Strong models lose only about 10 points on SWE-bench Verified that way."
     }
   ]
 });

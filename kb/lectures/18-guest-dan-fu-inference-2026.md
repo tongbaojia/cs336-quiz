@@ -141,7 +141,7 @@ There are **no official code files** for Spring 2026 Lecture 18 in `stanford-cs3
 
 ## 6. Spring 2025 → Spring 2026 Delta
 
-**New guest lecture in Spring 2026.** Spring 2025 featured two different unrecorded guest lectures (L18 Junyang Lin / Qwen and L19 Mike Lewis / Llama; see [19-guest-qwen-llama-status.md](19-guest-qwen-llama-status.md)). The Spring 2026 schedule lists two guest lectures—Daniel Selsam (L18, not in the public playlist) and Dan Fu (L19, published as video 18 in the Spring 2026 playlist, hence numbered L18 here).
+**New guest lecture in Spring 2026.** Spring 2025 featured two different unrecorded guest lectures (L18 Junyang Lin / Qwen and L19 Mike Lewis / Llama; see [19-guests-without-recordings.md](19-guests-without-recordings.md)). The Spring 2026 schedule lists two guest lectures—Daniel Selsam (L18, not in the public playlist) and Dan Fu (L19, published as video 18 in the Spring 2026 playlist, hence numbered L18 here).
 
 ---
 
@@ -161,12 +161,12 @@ There are **no official code files** for Spring 2026 Lecture 18 in `stanford-cs3
 
 - **Unit home:** [Unit 2: Systems](../units/02-systems.md).
 - **Inference foundations:** [Lecture 10 — Inference](10-inference.md) (KV caching, prefill/decode intensity, speculative decoding, continuous batching, PagedAttention)
-- **Architectures & MoE:** [Lecture 03 — Architectures & Hyperparameters](03-architectures-hyperparameters.md) (GQA/MLA, attention variants & KV reduction) and [Lecture 04 — Mixture of Experts](04-mixture-of-experts.md) (active vs. total params, routing & expert serving)
+- **Architectures & MoE:** [Lecture 03 — Architectures & Hyperparameters](03-architectures-hyperparameters.md) (GQA/MLA, attention variants & KV reduction) and [Lecture 04 — Mixture of Experts](04-attention-alternatives-moe.md) (active vs. total params, routing & expert serving)
 - **GPU hardware & rooflines:** [Lecture 05 — GPUs](05-gpus.md) (H100/B200 SMs, HBM bandwidth, arithmetic intensity)
 - **Kernels & fusion:** [Lecture 06 — Kernels & Triton](06-kernels-triton.md) (FlashAttention tiling, SRAM vs. HBM, kernel fusion)
-- **Parallelism & collectives:** [Lecture 07](07-parallelism-basics.md) & [Lecture 08](08-parallelism-implementation.md) (TP, EP, context parallelism, NCCL latency)
+- **Parallelism & collectives:** [Lecture 07](08-parallelism-at-scale.md) & [Lecture 08](07-parallelism-in-code.md) (TP, EP, context parallelism, NCCL latency)
 - **Scaling laws:** [Lecture 09](09-scaling-laws-basics.md) & [Lecture 11](11-scaling-laws-details.md) (extending $(N, D)$ scaling with recurrence $T$)
-- **Edition & companion guest lecture:** [2025 vs. 2026](../editions-2025-vs-2026.md) · [Lecture 19 (S2025 Guest Status)](19-guest-qwen-llama-status.md).
+- **Edition & companion guest lecture:** [2025 vs. 2026](../editions-2025-vs-2026.md) · [Lecture 19 (S2025 Guest Status)](19-guests-without-recordings.md).
 - **Assignments:** [Assignments Guide](../assignments.md) — connects directly to **Assignment 2 (Systems: profiling & Triton FlashAttention-2)** and **Assignment 3 (Scaling laws)**.
 - **Course maps & references:** [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md).
 

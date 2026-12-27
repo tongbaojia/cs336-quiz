@@ -1,37 +1,39 @@
 /* CS336 Companion lecture data (math: \(..\)/\[..\]; $ is literal). */
 registerLecture({
   "id": 10,
-  "estMinutes": 20,
+  "estMinutes": 22,
   "topics": [
     "KV cache",
     "arithmetic intensity",
-    "speculative decoding",
-    "GQA/MLA",
-    "quantization"
+    "GQA/MLA/DSA",
+    "quantization",
+    "speculative sampling"
   ],
-  "overview": "Training compute is paid once; inference compute is paid on every served token, evaluation, reasoning trace, and RL rollout. This lecture derives <strong>why autoregressive decode is HBM-bandwidth-bound</strong> from arithmetic intensity (against the H100's ~295 FLOP/byte ridge point), then covers the optimization stack: KV-cache compression (GQA, MQA, MLA, CLA, local), serving systems (continuous batching, selective batching, PagedAttention), lossless speculative decoding, and lossy model compression (quantization, pruning, distillation).",
+  "overview": "Training compute is paid once; inference compute is paid on every served token, evaluation, agent trace, and RL rollout. This lecture derives <strong>why autoregressive decode is HBM-bandwidth-bound</strong> from arithmetic intensity (against the H100's ~295 FLOP/byte ridge point), models latency and throughput on Llama 2 13B, and then walks through the optimization stack: lossy shortcuts (GQA, MLA, CLA, local and DeepSeek-V4 sparse attention, quantization, pruning + distillation), lossless <strong>speculative sampling</strong>, and dynamic serving systems (continuous and selective batching, PagedAttention).",
   "sections": [
     {
       "id": "why-inference",
       "title": "Why inference is the real bill",
       "blocks": [
         {
-          "p": "<strong>Inference</strong>: given a fixed model, generate responses to prompts. Training is a one-time cost; inference is paid on every token of every request, so it shows up everywhere:"
+          "p": "<strong>Inference</strong> is token generation from a fixed model given a prompt. Training is a large one-time expense, while inference is paid repeatedly across every deployed workload:"
         },
         {
           "list": [
-            "<strong>Actual use</strong>: chatbots, code completion, batch data processing",
-            "<strong>Evaluation</strong>: every benchmark run is inference",
-            "<strong>Test-time compute</strong>: reasoning / <em>thinking</em> spends far more inference per query",
-            "<strong>RL training</strong>: sample rollouts, then score them — inference sits inside the training loop"
+            "<strong>Actual use</strong>: chatbots, code completion, agents, and batch data processing",
+            "<strong>Evaluation</strong>: every generation-based benchmark run is inference",
+            "<strong>Reinforcement learning</strong>: sampling rollouts before scoring them puts inference directly inside the training loop"
           ]
         },
         {
-          "callout": "For a heavily used model, <strong>cumulative inference compute overtakes one-time training compute</strong>. S2025 cites OpenAI at ~100B <em>words</em>/day (Feb 2024) and Cursor at ~1B accepted lines of code/day. S2026 contrasts OpenAI's ~8.6T tokens/day with DeepSeek-V4's 32T training tokens: ~3.7 days of raw token volume, or ~11 days of compute once training's ~3&times; FLOPs/token from the backward pass (\\(6N\\) vs \\(2N\\)) is included. Low-traffic models never hit that crossover.",
+          "callout": "For a heavily used model, <strong>cumulative inference compute quickly overtakes training compute</strong>. OpenAI serves ~8.6T tokens/day, while DeepSeek-V4 was trained on 32T tokens. That is ~3.7 days of raw token volume, or ~11 days of compute once training's ~3&times; FLOPs/token from the backward pass (\\(6N\\) vs \\(2N\\)) is counted. In chatbots, human reading speed caps output length; in <strong>agents</strong> (query &rarr; internal trace &rarr; final answer), generated tokens can grow unbounded, and tokens generated equals compute spent.",
           "kind": "key"
         },
         {
-          "h": "Metrics that matter"
+          "h": "Serving stack and metrics"
+        },
+        {
+          "p": "Closed-model providers (OpenAI, Anthropic, Google) and open-weight providers (Together, Fireworks, Baseten, DeepInfra, Groq, Cerebras) all compete on serving cost and speed. Four open-source engines anchor the ecosystem: <strong>vLLM</strong> (Berkeley, pioneered PagedAttention, common default), <strong>SGLang</strong> (Berkeley, pioneered RadixAttention, strong on agentic prefix reuse), <strong>TensorRT-LLM</strong> (NVIDIA, heavily GPU-tuned), and <strong>llama.cpp</strong> (C++ only, supports local CPU inference)."
         },
         {
           "table": {
@@ -43,54 +45,53 @@ registerLecture({
             "rows": [
               [
                 "TTFT (time-to-first-token)",
-                "delay before the first generated token; &asymp; prefill time",
+                "wait before the first generated token; &asymp; prefill time",
                 "interactive UX"
               ],
               [
                 "Latency (s/token)",
-                "how fast tokens stream after the first",
+                "how fast tokens stream for one request",
                 "interactive UX"
               ],
               [
                 "Throughput (tokens/s)",
-                "total tokens/s across all requests",
+                "total tokens/s across many concurrent requests",
                 "batch jobs, cost/token"
               ]
             ]
           }
         },
         {
-          "p": "The asymmetry vs training: supervised training sees all target tokens up front and pushes the whole sequence through one big matmul. Generation is autoregressive — token \\(t{+}1\\) needs token \\(t\\) — so you cannot parallelize across time, and keeping the hardware busy is genuinely hard."
+          "p": "The core asymmetry against training: supervised training sees all target tokens up front and parallelizes across the sequence in large matrix multiplications. Autoregressive generation must produce token \\(t\\) before token \\(t{+}1\\), blocking sequence parallelism and making it hard to keep arithmetic units busy."
         },
         {
-          "callout": "Everything below follows from one fact: a matrix-vector product (decode, batch 1) reads the entire weight matrix and does only about one FLOP per byte read. The arithmetic units sit idle waiting on memory. So each technique below either moves fewer bytes or gets more work out of every byte moved.",
+          "callout": "Everything in this lecture follows from one roofline fact: batch-1 decode reads the entire weight matrix from HBM for roughly one FLOP per byte moved. Compute units sit idle waiting on memory, so every optimization either moves fewer bytes or gets more tokens out of each read.",
           "kind": "insight"
         }
       ]
     },
     {
       "id": "arithmetic-intensity",
-      "title": "Arithmetic intensity: the one number",
+      "title": "Arithmetic intensity and Transformer shapes",
       "blocks": [
         {
-          "p": "<strong>Arithmetic intensity</strong> = FLOPs performed per byte moved from HBM. Compare it to the accelerator's own FLOP/byte ratio (the roofline <em>ridge point</em>): above it you are compute-bound (good), below it memory-bound (bad). Work the canonical matmul \\(X\\,(B{\\times}D) \\cdot W\\,(D{\\times}F)\\):"
+          "p": "Following the Scaling Book's einops-style notation, let \\(B\\) be batch size, \\(S\\) context length already present, \\(T\\) tokens processed in the current step, \\(D\\) model dimension, \\(F\\) MLP hidden dimension (\\(\\approx 4D\\)), \\(N\\) query heads, \\(K\\) key/value heads, \\(H\\) head dimension (\\(D = NH\\), and \\(N = KG\\) for GQA with group size \\(G\\)), \\(L\\) layers, and \\(V\\) vocabulary size. During training and prefill \\(T = S\\); during single-token decode \\(T = 1\\)."
         },
         {
-          "code": "# Arithmetic intensity of a matmul:  X (B x D) @ W (D x F)\nflops = 2*B*D*F                      # D multiply-adds per output element\nbytes = 2*B*D + 2*D*F + 2*B*F        # read X, read W, write Y (bf16 = 2 B/elt)\nintensity = flops / bytes            # FLOPs per byte off HBM\n# B << D, F  =>  intensity -> B\n# H100: 989e12 FLOP/s / 3.35e12 B/s ~= 295  (roofline ridge point)\n# compute-bound iff intensity > 295  =>  need batch B >~ 295",
+          "p": "<strong>Arithmetic intensity</strong> is FLOPs performed per byte transferred from HBM. Compare it to the accelerator's own FLOP/byte ratio (its roofline <em>ridge point</em>): above it the kernel is compute-bound (good), below it memory-bound (bad). For a BF16 matrix multiplication \\(X\\,(B{\\times}D) \\cdot W\\,(D{\\times}F)\\):"
+        },
+        {
+          "code": "# Arithmetic intensity of a BF16 matmul:  X (B x D) @ W (D x F)\nflops = 2*B*D*F                      # D multiply-adds per output element\nbytes = 2*B*D + 2*D*F + 2*B*F        # read X, read W, write Y (bf16 = 2 B/elt)\nintensity = flops / bytes            # FLOPs per byte off HBM\n# B << D, F  =>  intensity -> B\n# H100: 989e12 FLOP/s / 3.35e12 B/s ~= 295  (accelerator ridge point)\n# compute-bound iff intensity > 295  =>  need batch B >~ 295",
           "lang": "python"
         },
         {
           "math": "\\text{intensity} = \\frac{2BDF}{2BD + 2DF + 2BF} \\;\\longrightarrow\\; B \\quad (B \\ll D, F)"
         },
         {
-          "p": "An H100 does \\(\\approx 989\\) TFLOP/s (bf16) against \\(\\approx 3.35\\) TB/s of HBM bandwidth, so its ridge point is \\(\\approx 295\\) FLOPs/byte. You are compute-bound only when intensity \\(> 295\\), i.e. effective batch \\(B \\gtrsim 295\\). At \\(B{=}1\\) — a matrix-vector product — intensity is \\(1\\): you read a whole \\(D{\\times}F\\) matrix to do \\(2DF\\) FLOPs. <strong>That is exactly what decode does.</strong>"
+          "p": "An H100 SXM delivers \\(\\approx 989\\) TFLOP/s (BF16) against \\(\\approx 3.35\\) TB/s of HBM bandwidth, giving an accelerator intensity of \\(\\approx 295\\) FLOPs/byte. A large matmul becomes compute-bound only once \\(B \\gtrsim 295\\). At the extreme \\(B{=}1\\) (a matrix-vector product), intensity is \\(1\\): the GPU reads the whole \\(D{\\times}F\\) matrix to do \\(2DF\\) FLOPs. <strong>That is the regime of single-token decode.</strong>"
         },
         {
-          "callout": "The ridge point (\\(\\approx 295\\)) is why 'just raise the batch' is the first serving lever: below it the limit is HBM bandwidth, not FLOPs. The catch (next section): batching does not raise the intensity of attention.",
-          "kind": "insight"
-        },
-        {
-          "callout": "intensity \\(\\to B\\) holds only while \\(B \\ll D, F\\). Push \\(B\\) too high and the approximation breaks (and you run out of memory long before that) — the throughput win saturates well short of the asymptote.",
+          "callout": "The approximation \\(\\text{intensity} \\to B\\) holds only while \\(B \\ll D, F\\). Pushing \\(B\\) far higher breaks the simplification and hits HBM capacity long before throughput reaches its asymptote.",
           "kind": "pitfall"
         }
       ]
@@ -100,19 +101,22 @@ registerLecture({
       "title": "Two phases: prefill vs decode",
       "blocks": [
         {
-          "p": "Naive generation re-feeds the full history every step: producing \\(T\\) tokens costs \\(O(T^3)\\) FLOPs (each forward pass is \\(O(T^2)\\)). Storing past keys/values — the <strong>KV cache</strong> — removes that redundant recompute and splits inference into two phases with opposite characteristics."
+          "p": "Naive generation re-feeds the entire history at every step. Because one forward pass over \\(t\\) tokens costs \\(O(t^2)\\) attention FLOPs, generating \\(T\\) tokens costs \\(O(T^3)\\) FLOPs. Causal masking lets us cache past keys and values in HBM — the <strong>KV cache</strong> (for every sequence \\(B\\), token \\(S\\), layer \\(L\\), and KV head \\(K\\), store two \\(H\\)-dimensional vectors). Caching removes redundant recompute and splits inference into two phases."
         },
         {
-          "p": "<strong>Prefill</strong> encodes the whole \\(S\\)-token prompt at once, in parallel, like training: one big matmul, compute-bound, and it sets TTFT. <strong>Decode</strong> then generates one token at a time (\\(T{=}1\\)), strictly sequential and memory-bound. Splitting FLOPs/bytes into MLP and attention makes the asymmetry precise."
+          "anim": "prefilldecode"
         },
         {
-          "p": "<strong>MLP</strong> intensity \\(\\approx B\\,T\\) (weights are shared across the batch), so decode (\\(T{=}1\\)) gives intensity \\(B\\) — you need many concurrent requests. <strong>Attention</strong> intensity (for MHA) is \\(ST/(S{+}T)\\): prefill (\\(T{=}S\\)) gives \\(S/2\\), which clears the H100 ridge point once the prompt passes roughly 590 tokens (causal masking halves prefill FLOPs to \\(S/4\\)); decode (\\(T{=}1\\)) gives \\(S/(S{+}1) < 1\\), which never does. Under GQA with group size \\(G = N/K\\), decode attention intensity rises to \\(S/(1{+}S/G) < G\\) — still far below 295."
+          "p": "<strong>Prefill</strong> encodes the whole \\(S\\)-token prompt in one parallel pass (\\(T{=}S\\)), just like training; it is compute-bound and sets TTFT. <strong>Decode</strong> (generation) emits one token at a time (\\(T{=}1\\)), strictly sequential and memory-bound. Separate accounting for MLP and attention layers makes the asymmetry exact."
+        },
+        {
+          "p": "For a gated MLP (\\(W_{\\text{up}}, W_{\\text{gate}}, W_{\\text{down}}\\)), \\(\\text{FLOPs} = 6BTDF\\) and \\(\\text{bytes} = 4BTD + 4BTF + 6DF\\), so \\(I_{\\text{MLP}} \\to BT\\) when \\(BT \\ll D, F\\). Prefill gets \\(B\\cdot S\\) (high); decode (\\(T{=}1\\)) gets \\(B\\), which requires high concurrency. For FlashAttention (MHA, \\(K{=}N\\)), \\(\\text{FLOPs} = 4BSTD\\) and \\(\\text{bytes} = 4BSD + 4BTD\\), giving \\(I_{\\text{attn}} = ST/(S{+}T)\\). Prefill (\\(T{=}S\\)) yields \\(S/2\\), which clears 295 once prompts pass ~590 tokens (causal masking halves prefill FLOPs to \\(S/4\\)). Decode (\\(T{=}1\\)) yields \\(S/(S{+}1) < 1\\), which never clears 295. Under GQA with group size \\(G = N/K\\), KV bytes drop by \\(G\\) and decode attention intensity rises to \\(S/(1{+}S/G) < G\\), still far below 295."
         },
         {
           "math": "I_{\\text{attn}} = \\frac{ST}{S+T} \\;\\Longrightarrow\\; \\underbrace{\\tfrac{S}{2}}_{\\text{prefill: } T=S} \\;\\gg\\; \\underbrace{\\tfrac{S}{S+1} < 1}_{\\text{decode: } T=1}"
         },
         {
-          "callout": "Batching raises MLP intensity (to \\(B\\)) but does <strong>nothing</strong> for decode attention: its intensity stays just below \\(1\\), with no \\(B\\) dependence. Why: every sequence shares the same MLP weights (reused \\(B\\) times), but every sequence owns its KV cache, so \\(Q, K, V\\) all scale with \\(B\\) and there is no reuse to amortize. This is the structural reason decode attention is pinned memory-bound.",
+          "callout": "Batching raises decode MLP intensity to \\(B\\) but leaves MHA decode attention pinned below \\(1\\), with zero \\(B\\) dependence. Every sequence in the batch shares the same MLP weights (reused \\(B\\) times), while every sequence owns a separate KV cache so \\(Q, K, V\\) all grow with \\(B\\). Nothing is amortized across requests.",
           "kind": "insight"
         },
         {
@@ -120,7 +124,7 @@ registerLecture({
             "head": [
               "",
               "Prefill",
-              "Decode"
+              "Decode (generation)"
             ],
             "rows": [
               [
@@ -135,13 +139,13 @@ registerLecture({
               ],
               [
                 "Bottleneck",
-                "compute-bound (good utilization)",
+                "compute-bound (high utilization)",
                 "memory-bound (HBM bandwidth)"
               ],
               [
                 "MLP intensity",
                 "B&middot;S (large)",
-                "B (needs many concurrent reqs)"
+                "B (needs many concurrent requests)"
               ],
               [
                 "Attention intensity",
@@ -150,76 +154,134 @@ registerLecture({
               ],
               [
                 "Batching helps?",
-                "MLP yes; attention gets its intensity from S, not B",
+                "MLP yes; attention scales with S",
                 "MLP yes; attention no"
               ],
               [
-                "Sets which metric",
+                "Primary metric",
                 "TTFT",
                 "per-token latency, throughput"
               ]
             ]
           }
+        }
+      ]
+    },
+    {
+      "id": "throughput-latency",
+      "title": "Latency, throughput, and the batching tradeoff",
+      "blocks": [
+        {
+          "p": "Because decode is memory-bandwidth-bound, we can build an upper-bound model (assuming perfect compute/communication overlap and zero launch overhead) by dividing total bytes read per step by HBM bandwidth. For a Transformer with \\(P = 2VD + 3DFL + (2DNH + 2DKH)L\\) parameters and per-sequence BF16 KV cache \\(M_{\\text{KV,seq}} = 4 \\cdot S \\cdot K \\cdot H \\cdot L\\) bytes:"
         },
         {
-          "callout": "A direct consequence: use <em>small</em> batches in prefill (fast TTFT) and <em>large</em> batches in decode (throughput). Modern servers schedule the phases differently — some even run them on separate machines ('disaggregated' prefill/decode).",
-          "kind": "note"
+          "code": "# Idealized bandwidth-bound decode model (BF16 = 2 bytes/element)\nkv_cache_per_seq = S * (K * H) * L * 2 * 2   # 2 for K and V, 2 for bf16\nmemory           = 2 * num_params + B * kv_cache_per_seq\nlatency          = memory / memory_bandwidth # read all weights + KV every step\nthroughput       = B / latency               # B tokens generated in parallel",
+          "lang": "python"
+        },
+        {
+          "math": "\\text{latency} = \\frac{\\text{params} + B \\cdot \\text{KV}}{\\text{mem bandwidth}}, \\qquad \\text{throughput} = \\frac{B}{\\text{latency}}"
+        },
+        {
+          "p": "Instantiate this on <strong>Llama 2 13B</strong> (\\(S{=}1024, D{=}5120, F{=}13824, N{=}K{=}40, H{=}128, L{=}40, V{=}32000\\)) on one H100 (80 GB HBM, 3.35 TB/s). Parameters are 13.015B (26.03 GB in BF16), and each 1,024-token sequence adds 0.84 GB of KV cache (819,200 bytes per token):"
+        },
+        {
+          "table": {
+            "head": [
+              "Batch B",
+              "KV cache",
+              "Total memory",
+              "Latency (ms/tok)",
+              "Throughput (tok/s)"
+            ],
+            "rows": [
+              [
+                "1",
+                "0.84 GB",
+                "26.87 GB",
+                "8.02",
+                "124.7"
+              ],
+              [
+                "64",
+                "53.69 GB (50.00 GiB)",
+                "79.72 GB",
+                "23.80",
+                "2,689.5"
+              ],
+              [
+                "256",
+                "214.75 GB",
+                "240.78 GB (OOM)",
+                "71.87",
+                "3,561.8"
+              ]
+            ]
+          }
+        },
+        {
+          "chart": "serving"
+        },
+        {
+          "callout": "At \\(B{=}64\\), the KV cache alone is <strong>53.69 GB</strong> decimal (50.00 GiB binary), more than double the 26.03 GB of weights, filling an 80 GB H100 with zero headroom. Raising \\(B\\) from 1 to 64 increases latency 3.0&times; while multiplying throughput 21.6&times;. At \\(B{=}256\\), the batch overflows memory and throughput gains already taper off because KV traffic dwarfs weights.",
+          "kind": "key"
+        },
+        {
+          "callout": "<strong>Easy parallelism</strong> launches \\(M\\) model replicas: same latency, \\(M\\times\\) throughput. <strong>Hard parallelism</strong> shards the model and KV cache across GPUs (tensor or pipeline parallelism, Lectures 7 and 8). Because TTFT is set by prefill, interactive servers use small batches in prefill and large batches in decode, sometimes on separate disaggregated pools.",
+          "kind": "insight"
         }
       ]
     },
     {
       "id": "kv-cache",
-      "title": "The KV cache: what dominates decode memory",
+      "title": "Lossy shortcuts I: shrinking the KV cache",
       "blocks": [
         {
-          "p": "The KV cache stores, for every layer, every KV head, every past token, and every sequence in the batch, the key and value vectors (\\(d_{\\text{head}}\\) each). Computed once, reused for all future tokens. Its size is the decisive memory term in decode:"
+          "p": "Since decode latency scales directly with bytes read per step, shrinking the KV cache buys lower latency, higher throughput, and larger batch capacity at once. The catch is quality: every architectural shortcut below is lossy and must be accuracy-checked."
         },
         {
-          "math": "\\text{KV bytes} \\;\\approx\\; 2 \\cdot n_{\\text{layers}} \\cdot n_{\\text{kv}} \\cdot d_{\\text{head}} \\cdot S \\cdot B \\cdot \\text{bytes}"
+          "math": "\\text{KV bytes} = 2 \\cdot L \\cdot K \\cdot H \\cdot S \\cdot B \\cdot \\text{bytes per value}"
         },
         {
-          "code": "# Per-sequence KV cache (bf16 = 2 bytes); leading 2 stores K and V\nkv_cache   = 2 * n_layers * n_kv_heads * head_dim * seq_len * 2\nmemory     = num_params * 2 + B * kv_cache   # weights + a batch of KV caches\nlatency    = memory / mem_bandwidth          # read it ALL every decode step\nthroughput = B / latency                     # B tokens generated in parallel",
-          "lang": "python"
+          "h": "GQA, MQA, and MLA"
         },
         {
-          "callout": "Concrete: Llama-2-13B (40 layers, 40 KV heads, \\(d_{\\text{head}}{=}128\\), bf16) costs \\(2 \\cdot 40 \\cdot 40 \\cdot 128 \\cdot 2 = 819{,}200\\) bytes (\\(\\approx 0.82\\) MB) per token, or \\(0.84\\) GB for a 1024-token sequence. At batch 64 that is <strong>53.69 GB</strong> decimal (<strong>50.00 GiB</strong> binary) of KV, about twice the \\(\\approx 26\\) GB of weights. <strong>At serving batch sizes the KV cache, not the parameters, dominates decode memory.</strong>",
-          "kind": "key"
+          "p": "<strong>Grouped-query attention (GQA)</strong> keeps \\(N\\) query heads but only \\(K\\) key/value heads (\\(1 < K < N\\)), cutting the KV cache by \\(N/K\\). Multi-head attention (MHA) sets \\(K{=}N\\) and multi-query attention (MQA) sets \\(K{=}1\\). On Llama 2 13B at \\(B{=}64\\), switching from MHA (\\(K{=}40\\)) to 1:5 GQA (\\(K{=}8\\)) drops parameters to 11.338B (22.68 GB) and KV cache from 53.69 GB to 10.74 GB (33.41 GB total), cutting latency from <strong>23.80 ms to 9.97 ms</strong> and lifting throughput from <strong>2,689 to 6,417 tok/s</strong>. Better yet, \\(B{=}256\\) now fits in 65.63 GB at 19.59 ms and <strong>13,068 tok/s</strong>. Note that while Ainslie et al. show GQA-8 nearly matching MHA on their benchmarks, DeepSeek-V2 (Table 8) shows a visible gap on harder tasks, so accuracy still has to be verified."
         },
         {
-          "p": "Because latency \\(\\propto\\) bytes read per step, shrinking the KV cache directly buys latency, throughput, and bigger batches. Hence a family of architecture changes that all attack the same byte budget:"
+          "p": "<strong>Multi-head latent attention (MLA)</strong> (DeepSeek-V2) projects hidden state \\(h\\) into a compact low-rank latent \\(c = W_c h\\) and caches \\(c\\) instead of full \\(K, V\\). DeepSeek-V2 compresses \\(NH{=}16{,}384\\) down to \\(C{=}512\\). Because RoPE acts directly on keys and queries and cannot fold through the projection, MLA caches 64 extra decoupled RoPE dimensions (576 values per token per layer vs \\(2 \\times 16{,}384 = 32{,}768\\), roughly <strong>57&times; smaller</strong>). At decode time, the up-projections \\(W^{UK}, W^{UV}\\) fold into \\(W^{UQ}\\) and \\(W^O\\), avoiding full \\(K, V\\) materialization. DeepSeek-V2 (Table 9) reports MLA matching or slightly beating MHA while slashing cache size."
         },
         {
           "table": {
             "head": [
               "Variant",
-              "KV heads",
+              "What is cached",
               "KV cache vs MHA",
-              "Note"
+              "Tradeoff"
             ],
             "rows": [
               [
                 "MHA",
-                "K = N",
+                "K = N heads (K and V)",
                 "1&times; (baseline)",
-                "best quality, biggest cache"
+                "strongest baseline, largest cache"
               ],
               [
                 "MQA",
-                "K = 1",
+                "K = 1 head",
                 "&divide; N",
-                "cheapest, can lose quality"
+                "smallest standard cache, can hurt quality"
               ],
               [
                 "GQA",
-                "1 &lt; K &lt; N (Llama-2-70B: K = 8)",
+                "1 &lt; K &lt; N heads",
                 "&divide; (N/K)",
-                "near-MHA quality; a common default"
+                "good default; check accuracy on hard tasks"
               ],
               [
                 "MLA",
-                "low-rank latent (16384&rarr;512, +64 RoPE)",
-                "&asymp; &divide; 57 at these dims",
-                "absorbs up-projections into \\(W^{UQ}, W^O\\) at decode; DeepSeek-V2 matches/beats MHA"
+                "512-d latent + 64-d RoPE",
+                "&asymp; &divide; 57 (at DeepSeek-V2 dims)",
+                "absorbs up-projections at decode; matches/beats MHA"
               ]
             ]
           }
@@ -228,111 +290,53 @@ registerLecture({
           "chart": "kvvariants"
         },
         {
-          "callout": "Same idea on other axes: <strong>CLA</strong> shares KV across <em>layers</em>; <strong>sliding-window / local</strong> attention (Mistral, Longformer) makes the cache independent of sequence length; <strong>hybrids</strong> interleave a few global layers among local ones (character.ai: 1 global layer in every 6, plus CLA). All target the bytes in the KV cache.",
-          "kind": "connection"
+          "h": "Sharing across layers, local windows, and DeepSeek-V4"
         },
         {
-          "callout": "GQA/MQA/local attention are <em>lossy</em> — they move along the accuracy-vs-KV-size Pareto frontier, not off it. Always validate accuracy; MLA is notable because DeepSeek-V2 reports it matching or slightly beating MHA on most benchmarks <em>while</em> shrinking the cache.",
-          "kind": "pitfall"
-        }
-      ]
-    },
-    {
-      "id": "batching-serving",
-      "title": "Throughput, latency, and dynamic batching",
-      "blocks": [
-        {
-          "p": "From the stats above, \\(\\text{latency} = (\\text{params} + B\\cdot\\text{KV}) / \\text{bandwidth}\\) and \\(\\text{throughput} = B/\\text{latency}\\). Raising \\(B\\) raises throughput but also per-token latency, which is the central serving tradeoff. The graph evaluates this for Llama-2-13B on one H100; it is an upper bound that assumes the hardware is purely bandwidth-limited with no overhead. At \\(S{=}1024\\), weights dominate the 26.9 GB read at \\(B{=}1\\), a batch of 64 barely fits in 80 GB, and a batch of 256 would need 240.8 GB."
-        },
-        {
-          "math": "\\text{latency} = \\frac{\\text{params} + B \\cdot \\text{KV}}{\\text{mem bandwidth}}, \\qquad \\text{throughput} = \\frac{B}{\\text{latency}}"
-        },
-        {
-          "chart": "serving"
-        },
-        {
-          "callout": "<strong>Easy</strong> parallelism: launch \\(M\\) replicas &rarr; same latency, \\(M\\times\\) throughput. <strong>Hard</strong> parallelism: shard the model <em>and</em> the KV cache across GPUs (tensor / pipeline parallel). Combined with phase-aware scheduling (small batches in prefill, large in decode), this is how you actually hit the batch sizes the roofline wants.",
-          "kind": "insight"
-        },
-        {
-          "h": "Continuous (in-flight) batching"
-        },
-        {
-          "p": "Static batching wastes the GPU: requests arrive and finish at different times, lengths differ (padding is wasteful), and one finished sequence stalls the whole batch until the longest one ends. Orca's fix is <strong>iteration-level scheduling</strong> — re-form the batch every decode step, admitting new requests and evicting finished ones immediately."
+          "p": "Three further axes reduce how many vectors are stored or retrieved:"
         },
         {
           "list": [
-            "<strong>Attention</strong> is per-sequence and ragged &rarr; compute each sequence separately",
-            "<strong>MLP / non-attention</strong> matmuls ignore sequence boundaries &rarr; concatenate all sequences into one [&Sigma;T, H] tensor for a single efficient matmul (selective batching)"
+            "<strong>Cross-layer attention (CLA)</strong>: shares KV caches across <em>layers</em> just as GQA shares them across heads, improving the validation-perplexity vs KV-size Pareto frontier.",
+            "<strong>Local (sliding-window) and hybrid attention</strong> (Longformer, Sparse Transformer, Mistral 7B): each query attends only to the last \\(w\\) tokens, making the KV cache independent of sequence length \\(S\\) while effective context grows linearly with depth. Interleaving global layers among local layers prevents long-range retrieval failures.",
+            "<strong>DeepSeek-V4 attention (1M context)</strong>: scales to million-token contexts with three complementary mechanisms: <strong>Compressed Sparse Attention (CSA)</strong> compresses every \\(m\\) tokens into 1, <strong>DeepSeek Sparse Attention (DSA)</strong> selects the top \\(k\\) entries via a lightweight indexer, and <strong>Heavily Compressed Attention (HCA)</strong> compresses distant history even further."
           ]
         },
         {
-          "callout": "<strong>PagedAttention</strong> (vLLM) borrows OS virtual-memory paging: store each sequence's KV in non-contiguous fixed-size blocks allocated on demand. That removes external fragmentation and limits internal fragmentation to the last, partly filled block of each sequence. Blocks can also be shared across sequences (common system prompts, several samples per prompt) with copy-on-write. The recovered memory is what makes larger serving batches fit.",
-          "kind": "connection"
-        }
-      ]
-    },
-    {
-      "id": "speculative-decoding",
-      "title": "Speculative decoding: exact but faster",
-      "blocks": [
-        {
-          "p": "Key asymmetry: <strong>checking is cheaper than generating</strong>. Generating \\(k\\) tokens sequentially reads the big model's weights \\(k\\) times; verifying \\(k\\) proposed tokens is one parallel forward pass that reads them once. The extra FLOPs in that pass are nearly free, because decode leaves the arithmetic units idle."
-        },
-        {
-          "p": "A cheap <strong>draft</strong> model \\(p\\) proposes \\(k\\) tokens autoregressively; the <strong>target</strong> \\(q\\) scores all \\(k\\) in a single parallel pass; accept each token \\(x\\) with probability \\(\\min(1, q(x)/p(x))\\), and on the first rejection resample from the normalized residual \\(\\max(q-p, 0)\\) and stop. If all \\(k\\) are accepted, the same pass also gives the target's distribution for the next position, so you sample one bonus token from it. Every round therefore emits between \\(1\\) and \\(k{+}1\\) tokens. (Notation follows the lecture; Leviathan et al. swap the roles and call the target \\(p\\).)"
-        },
-        {
-          "code": "# Speculative decoding, one round: draft p proposes k, target q verifies\ntokens, p = draft.generate(prefix, k)      # k cheap steps; p[i] = draft dist at step i\nq = target.forward(prefix + tokens)        # ONE pass; q[i] = target dist, i = 0..k\nfor i, x in enumerate(tokens):\n    if random() < min(1, q[i][x] / p[i][x]):\n        emit(x)                            # keep the proposed token\n    else:\n        emit(sample(normalize(relu(q[i] - p[i]))))   # corrected draw, then stop\n        break\nelse:\n    emit(sample(q[k]))                     # all k accepted: one bonus token\n# each emitted token is distributed exactly as q  =>  exact sample from the target",
-          "lang": "python"
-        },
-        {
-          "callout": "The output is an <strong>exact</strong> sample from the target \\(q\\) — not an approximation. It is modified rejection sampling; the accept/resample math gives \\(P[\\text{emit } x] = q(x)\\) identically. You trade extra draft and verify FLOPs for fewer sequential passes of the big model, and the speedup grows with the acceptance rate. If the draft is often rejected, or the server is already compute-bound at a large batch, the gain can vanish.",
-          "kind": "key"
-        },
-        {
-          "p": "How many tokens to draft is a trade-off. If each drafted token is accepted with probability \\(\\alpha\\), and a draft step costs a fraction \\(c\\) of a target pass, a round yields \\((1-\\alpha^{k+1})/(1-\\alpha)\\) tokens on average and costs \\(1+ck\\) passes (Leviathan et al., Theorem 3.8):"
-        },
-        {
-          "math": "\\text{speedup} = \\frac{1-\\alpha^{k+1}}{(1-\\alpha)(1+ck)}"
-        },
-        {
-          "chart": "speculation"
-        },
-        {
-          "p": "In practice: a 70B target with an 8B draft, or 8B with 1B; distill the draft toward the target to raise acceptance. Leviathan et al. report 2-3&times; on T5-XXL with an unchanged output distribution."
-        },
-        {
-          "callout": "<strong>Self-speculation</strong> replaces the independent draft model with something built on the target: <strong>Medusa</strong> trains extra decoding heads that propose several tokens in parallel; <strong>EAGLE</strong> trains a small draft module on the target's own hidden features; early-exit methods draft with a prefix of the model's own layers. Exactness depends on the acceptance rule, not on where the draft comes from: EAGLE keeps the exact rule, while Medusa's faster \"typical acceptance\" option gives up the exact-distribution guarantee when sampling.",
+          "callout": "Beyond tweaking Transformer attention, linear attention and state-space models (Mamba 2, GatedDeltaNet) summarize history in an \\(O(1)\\) recurrent state, and diffusion LMs generate tokens in parallel rather than autoregressively. Lecture 4 covers those architectural alternatives in detail.",
           "kind": "connection"
         }
       ]
     },
     {
       "id": "cheaper-models",
-      "title": "Cheaper models: quantization, pruning, distillation",
+      "title": "Lossy shortcuts II: quantization, pruning, and distillation",
       "blocks": [
         {
-          "p": "Speculative decoding leaves the output distribution unchanged. The other lever is to accept a small, validated accuracy hit for a structurally cheaper model. Three routes, all aimed at the memory bottleneck."
+          "p": "The second family of lossy shortcuts shrinks parameter precision or removes model structure altogether, then repairs accuracy when needed."
         },
         {
           "h": "Quantization"
         },
         {
-          "p": "Store weights (and sometimes activations and the KV cache) in fewer bits &rarr; fewer bytes moved &rarr; faster memory-bound decode. QAT (simulate quantization during training) recovers the most accuracy but costs training compute, which the lecture summarizes as \"doesn't scale up\"; PTQ (calibrate scales/zero-points on sample data) is the practical default — e.g., <strong>GPTQ</strong> uses second-order Hessian information to compensate quantization errors in remaining unquantized weights."
+          "p": "Storing weights (and optionally activations or KV cache) in fewer bits reduces HBM traffic proportionally in memory-bound decode. Affine integer quantization maps a float \\(x\\) to an integer using a scale \\(s\\) and zero point \\(z\\), then reconstructs \\(\\hat{x}\\):"
+        },
+        {
+          "code": "# Affine quantization mechanics (from lecture_10.py)\nx = 5.2342\nscale = 0.1\nzero_point = 4\nx_quant  = round(x / scale) + zero_point   # 52 + 4 = 56\nx_approx = (x_quant - zero_point) * scale  # (56 - 4) * 0.1 = 5.2  (error = 0.0342)",
+          "lang": "python"
         },
         {
           "table": {
             "head": [
               "Format",
-              "Bytes/param",
-              "Notes"
+              "Bytes/value",
+              "Range / role"
             ],
             "rows": [
               [
                 "fp32",
                 "4",
-                "training params / optimizer state"
+                "training master weights and optimizer states"
               ],
               [
                 "bf16",
@@ -342,12 +346,12 @@ registerLecture({
               [
                 "fp8 (e4m3)",
                 "1",
-                "max &plusmn;448 (the lecture's &plusmn;240 is the IEEE-style variant); can train, carefully"
+                "max &plusmn;448 on H100 (lecture notes &plusmn;240 IEEE-style variant); can train carefully"
               ],
               [
                 "int8",
                 "1",
-                "[-128, 127]; inference only, cheaper than fp8"
+                "[-128, 127]; cheaper than fp8, inference only"
               ],
               [
                 "int4",
@@ -358,43 +362,132 @@ registerLecture({
           }
         },
         {
-          "callout": "Naive max-abs quantization breaks on the <em>outlier features</em> that emerge in large models: a few huge values set the scale and everything else rounds to almost nothing. <strong>LLM.int8()</strong> computes the outlier dimensions (~0.1% of features) in fp16 and the rest in int8; accuracy holds, but mixed-precision dispatch makes it 15-23% <em>slower</em> than fp16. <strong>AWQ</strong> finds the ~1% of weight channels seeing the largest activations. While the lecture describes keeping them in high precision, in the paper fp16 is only the motivating ablation: the shipped method multiplies salient weight channels by a scale \\(s > 1\\) and divides the corresponding input activations by \\(s\\) (\\((W{\\cdot}s)(s^{-1}X) = WX\\)), lowering relative quantization error while keeping every weight uniform low-bit. Its headline ~4&times; memory saving and ~3.2&times; speedup are for int4 vs fp16.",
+          "p": "<strong>Quantization-aware training (QAT)</strong> inserts quantize-and-dequantize steps into the forward pass during training so weights adapt to rounding noise, at the cost of expensive large-scale training. <strong>Post-training quantization (PTQ)</strong> calibrates scales and zero points after training on a small sample set: <strong>GPTQ</strong> uses second-order Hessian information to adjust remaining unquantized weights and compensate quantization error."
+        },
+        {
+          "callout": "<strong>Activation-aware Weight Quantization (AWQ)</strong> starts from the observation that a small fraction of activation channels have large magnitude, so the ~0.1–1% of weights hitting them dominate output error. While the lecture describes keeping those salient weights in high precision and quotes <code>fp16 &rarr; int3</code> with 4&times; lower memory and 3.2&times; speedup, in Lin et al. (2023) fp16 protection is only the motivating ablation: the deployed algorithm multiplies salient weight channels by a scale \\(s > 1\\) and divides the corresponding input activations by \\(s\\) (\\((W{\\cdot}s)(s^{-1}X) = WX\\)), cutting relative rounding error while keeping every weight uniform low-bit (avoiding slow mixed-precision kernels), and the ~4&times; memory reduction and ~3.2&times; speedup are for <strong>int4</strong> vs fp16.",
           "kind": "pitfall"
         },
         {
-          "h": "Pruning + distillation"
+          "h": "Structured pruning and distillation"
         },
         {
-          "p": "Structured pruning removes whole layers, heads, or hidden dimensions: rank importance on a small calibration set (NVIDIA Minitron used 1024 samples), remove the unimportant ones, then <strong>distill</strong> the original (teacher) into the pruned (student) to repair it. Distillation more broadly: define a faster architecture, initialize from the big model, train the student to match the teacher's outputs."
+          "p": "Structured pruning rips out whole layers, attention heads, or hidden dimensions, then repairs the smaller model via distillation (NVIDIA Minitron, 2024):"
         },
         {
-          "callout": "Beyond tweaking the Transformer: <strong>SSMs</strong> (Mamba) and linear attention replace the \\(O(S)\\) KV cache with an \\(O(1)\\) recurrent state. Hybrids (Jamba, MiniMax-01) do so in most layers but keep some full-attention layers, which still need a KV cache. Text <strong>diffusion</strong> LMs generate tokens in parallel rather than autoregressively. The Transformer was not designed for inference, so the biggest wins may be architectural.",
+          "list": [
+            "Run a small calibration set (1,024 samples) to rank importance of layers, heads, and hidden dimensions",
+            "Remove the lowest-importance components to get a smaller, faster architecture",
+            "Distill the original teacher model into the pruned student to recover accuracy"
+          ]
+        },
+        {
+          "callout": "Two general recipes summarize all lossy shortcuts: the <strong>from-scratch recipe</strong> (define a faster architecture, train it) and the <strong>distillation recipe</strong> (define a faster architecture, initialize weights from the original model, repair it with distillation).",
+          "kind": "key"
+        }
+      ]
+    },
+    {
+      "id": "speculative-decoding",
+      "title": "Lossless shortcuts: speculative sampling",
+      "blocks": [
+        {
+          "p": "Lossy shortcuts trade accuracy for speed. <strong>Speculative sampling</strong> (Leviathan et al. 2022; Chen et al. 2023) speeds up decode with <em>zero</em> change to the output distribution by exploiting one asymmetry: <strong>checking is faster than generating</strong>. Generating \\(k\\) tokens sequentially reads the target model's weights \\(k\\) times; verifying \\(k\\) proposed tokens runs a single prefill-like parallel pass that reads the weights once, using compute that decode otherwise leaves idle."
+        },
+        {
+          "p": "A cheap <strong>draft model</strong> \\(p\\) proposes \\(k\\) tokens (e.g. \\(k{=}4\\)) autoregressively. The <strong>target model</strong> \\(q\\) scores all \\(k\\) positions in one parallel pass. Scanning left to right, accept proposed token \\(x\\) with probability \\(\\min(1, q(x)/p(x))\\). On the first rejection, resample from the normalized residual \\(\\max(q - p, 0)\\) and stop. If all \\(k\\) tokens are accepted, the same target pass already yields the next distribution, giving one bonus token from \\(q\\). Every round therefore emits between \\(1\\) and \\(k{+}1\\) tokens. (Notation follows the lecture; Leviathan et al. swap \\(p\\) and \\(q\\).)"
+        },
+        {
+          "code": "# Speculative sampling, one round: draft p proposes k, target q verifies\ntokens, p = draft.generate(prefix, k)      # k cheap steps; p[i] = draft dist at step i\nq = target.forward(prefix + tokens)        # ONE pass; q[i] = target dist, i = 0..k\nfor i, x in enumerate(tokens):\n    if random() < min(1, q[i][x] / p[i][x]):\n        emit(x)                            # keep proposed token\n    else:\n        emit(sample(normalize(relu(q[i] - p[i]))))   # corrected draw, then stop\n        break\nelse:\n    emit(sample(q[k]))                     # all k accepted: one free bonus token\n# Modified rejection sampling => P[emit x] = q(x) identically",
+          "lang": "python"
+        },
+        {
+          "anim": "specdecode"
+        },
+        {
+          "callout": "<strong>Exactness check on two tokens \\(\\{A, B\\}\\):</strong> suppose the draft oversamples \\(A\\) (\\(p(A) > q(A)\\), so \\(p(B) < q(B)\\)). The normalized residual \\(\\max(q-p, 0)\\) puts probability \\(1\\) on \\(B\\). Then \\(P[\\text{emit } A] = p(A)\\cdot\\frac{q(A)}{p(A)} = q(A)\\), and \\(P[\\text{emit } B] = p(B)\\cdot 1 + p(A)\\bigl(1 - \\frac{q(A)}{p(A)}\\bigr)\\cdot 1 = q(B)\\). Because it always emits at least one token, modified rejection sampling never loops indefinitely while matching \\(q\\) exactly.",
+          "kind": "key"
+        },
+        {
+          "p": "How many tokens \\(k\\) to draft balances target parallelism against draft cost and rejection waste. If each token is accepted independently with probability \\(\\alpha\\) and a draft step costs a fraction \\(c\\) of a target pass, one round averages \\((1-\\alpha^{k+1})/(1-\\alpha)\\) tokens at cost \\(1+ck\\) target passes (Leviathan et al., Theorem 3.8):"
+        },
+        {
+          "math": "\\text{speedup} = \\frac{1-\\alpha^{k+1}}{(1-\\alpha)(1+ck)}"
+        },
+        {
+          "chart": "speculation"
+        },
+        {
+          "p": "Typical pairs are a 70B target with an 8B draft, or an 8B target with a 1B draft, often distilling the draft toward the target to raise acceptance. When the server is already compute-bound at large batch sizes, verification stops being free and the speedup shrinks."
+        },
+        {
+          "callout": "<strong>Better draft models</strong> skip maintaining an independent network: <strong>Medusa</strong> adds extra parallel decoding heads to the target, while <strong>EAGLE</strong> runs a small draft module on the target's own high-level hidden features. Exactness depends on the acceptance rule: EAGLE keeps modified rejection sampling (exact), whereas Medusa's optional \"typical acceptance\" accepts more tokens at the cost of no longer sampling strictly from \\(q\\).",
+          "kind": "connection"
+        }
+      ]
+    },
+    {
+      "id": "batching-serving",
+      "title": "Handling dynamic workloads: continuous batching and PagedAttention",
+      "blocks": [
+        {
+          "p": "Training feeds dense rectangular batches of shape \\((B, S)\\). Live inference traffic is ragged in three ways: (1) requests arrive and finish at different times, so waiting to fill a static batch hurts early arrivals; (2) sequences often share prefixes (system prompts, multiple samples per prompt); and (3) prompts and outputs have varying lengths, so padding wastes compute and memory."
+        },
+        {
+          "h": "Continuous and selective batching (Orca)"
+        },
+        {
+          "p": "Static batching freezes a group of requests until the longest one finishes, leaving finished slots idle. <strong>Continuous batching</strong> (Orca, OSDI 2022) uses <strong>iteration-level scheduling</strong>: after every single decode step, finished sequences leave and waiting requests enter immediately."
+        },
+        {
+          "anim": "contbatch"
+        },
+        {
+          "p": "Because active requests sit at different sequence lengths (for example, lengths 3, 9, and 5), Orca pairs continuous batching with <strong>selective batching</strong>:"
+        },
+        {
+          "list": [
+            "<strong>Attention</strong> runs per sequence, since each sequence attends over its own ragged KV cache",
+            "<strong>Non-attention operations</strong> (MLP, projections, layer norms) ignore sequence boundaries, so tokens concatenate into a single dense <code>[3 + 9 + 5, H] = [17, H]</code> matrix for one efficient matmul"
+          ]
+        },
+        {
+          "h": "PagedAttention and KV-cache memory management (vLLM)"
+        },
+        {
+          "p": "Pre-allocating a contiguous KV buffer up to maximum sequence length for each incoming request causes heavy waste: <strong>internal fragmentation</strong> (reserved slots the sequence never fills) and <strong>external fragmentation</strong> (unusable gaps between variable-sized allocations)."
+        },
+        {
+          "p": "<strong>PagedAttention</strong> (vLLM, Kwon et al. 2023) borrows operating-system virtual memory. Each sequence's logical KV cache is split into fixed-size <strong>blocks</strong> mapped through a block table to non-contiguous physical HBM blocks allocated on demand. External fragmentation disappears, and internal fragmentation shrinks to at most the partially filled last block of each sequence."
+        },
+        {
+          "callout": "Block indirection unlocks <strong>prefix sharing with copy-on-write</strong>: requests sharing a system prompt or sampling multiple completions for one prompt point to the same physical KV blocks, duplicating a block only when two continuations diverge. vLLM pairs paging with fused block-read and attention kernels, FlashAttention/FlashDecoding, and CUDA graphs to cut kernel-launch overhead. For multi-turn agent workloads with deep shared trees, <strong>SGLang's RadixAttention</strong> extends prefix reuse across requests via a radix tree.",
           "kind": "connection"
         },
         {
-          "callout": "Two philosophies, one goal (cut decode cost): <strong>lossless</strong> shortcuts (speculative decoding, continuous batching, paging) use systems ideas and the check-vs-generate asymmetry without changing what the model computes; <strong>lossy</strong> shortcuts (cheaper architectures, quantization, pruning/distillation) must be accuracy-validated.",
+          "callout": "Two philosophies attack the same HBM bottleneck: <strong>lossy</strong> shortcuts (KV compression, quantization, pruning/distillation) shrink what the model reads and must be accuracy-validated; <strong>lossless</strong> systems techniques (speculative sampling, continuous/selective batching, paging) recover wasted hardware without altering the target distribution.",
           "kind": "key"
         }
       ]
     }
   ],
   "takeaways": [
-    "<strong>Prefill vs decode:</strong> prefill processes the prompt in parallel (compute-bound, sets TTFT); decode emits one token per step (HBM-bandwidth-bound, sets inter-token latency and throughput).",
-    "<strong>Roofline asymmetry:</strong> vs the H100's ~295 FLOP/byte ridge point, decode MLP intensity scales as \\(B\\), whereas MHA decode-attention intensity stays at \\(S/(S{+}1) < 1\\) regardless of \\(B\\) (\\(< G\\) under GQA) because each sequence owns its KV cache.",
-    "<strong>KV cache dominates serving memory:</strong> \\(2\\cdot L\\cdot K\\cdot H\\cdot S\\cdot B\\cdot\\text{bytes}\\) (53.69 GB at \\(B{=}64, S{=}1024\\) on Llama-2-13B vs 26.03 GB weights). GQA, MQA, MLA (~57&times; smaller in DeepSeek-V2), CLA, and hybrid local attention directly buy latency, throughput, and batch capacity.",
-    "<strong>Dynamic-workload systems:</strong> larger batches trade latency for throughput; Orca's continuous/selective batching eliminates padding and head-of-line stalls, while vLLM's PagedAttention eliminates external fragmentation and enables copy-on-write prefix sharing.",
-    "<strong>Lossless speculative decoding:</strong> a draft model \\(p\\) proposes \\(k\\) tokens verified by target \\(q\\) in one parallel pass; accepting with \\(\\min(1, q/p)\\) and resampling from \\(\\text{norm}(\\max(q{-}p, 0))\\) guarantees exact samples from \\(q\\). EAGLE preserves exactness; Medusa's typical acceptance trades exactness for higher acceptance.",
-    "<strong>Lossy compression:</strong> PTQ (GPTQ, AWQ activation-salient channel scaling; watch LLM.int8() outlier overhead), structured pruning + distillation (Minitron), and sub-quadratic architectures (Mamba, hybrids, diffusion LMs) cut HBM traffic but require accuracy validation.",
-    "<strong>Lifecycle cost:</strong> training is paid once (\\(6N\\) FLOPs/token), inference on every served token (\\(2N\\) FLOPs/token) — at high traffic, inference compute rapidly overtakes training compute."
+    "<strong>Lifecycle bill:</strong> training is paid once (\\(6N\\) FLOPs/token), while inference repeats on every served token (\\(2N\\) FLOPs/token), evaluation, agent trace, and RL rollout. At ~8.6T served tokens/day against 32T training tokens, inference compute passes training compute in ~11 days.",
+    "<strong>Prefill vs decode roofline:</strong> against the H100's ~295 FLOP/byte ridge point, prefill is compute-bound (sets TTFT), while decode is HBM-bandwidth-bound: MLP intensity scales as \\(B\\), whereas MHA decode attention stays at \\(S/(S{+}1) < 1\\) regardless of \\(B\\) (\\(< G\\) under GQA) because each sequence owns its KV cache.",
+    "<strong>Latency-throughput tradeoff:</strong> on Llama 2 13B (\\(S{=}1024\\), BF16, 1&times; H100), \\(B{=}64\\) needs 53.69 GB (50.00 GiB) of KV cache vs 26.03 GB of weights (79.72 GB total), trading 3.0&times; higher latency for 21.6&times; higher throughput; \\(B{=}256\\) OOMs at 240.78 GB.",
+    "<strong>KV-cache reduction (lossy):</strong> GQA (1:5 cuts Llama 2 13B latency from 23.80 to 9.97 ms at \\(B{=}64\\) and fits \\(B{=}256\\) in 65.63 GB), MLA (~57&times; smaller at DeepSeek-V2 dims via 512-d latent + 64-d RoPE), CLA, hybrid local/global windows, and DeepSeek-V4's 1M-context CSA/DSA/HCA all trade memory directly for speed.",
+    "<strong>Quantization and pruning (lossy):</strong> affine quantization, PTQ/GPTQ, AWQ (protecting the ~0.1–1% activation-salient weight channels via channel scaling for uniform int4), and Minitron-style structured pruning + distillation cut HBM traffic but require accuracy validation.",
+    "<strong>Speculative sampling (lossless):</strong> draft \\(p\\) proposes \\(k\\) tokens verified by target \\(q\\) in one parallel pass; accepting with \\(\\min(1, q/p)\\) and resampling from \\(\\text{norm}(\\max(q{-}p, 0))\\) guarantees exact samples from \\(q\\). EAGLE keeps exactness; Medusa's typical acceptance trades it for higher acceptance.",
+    "<strong>Dynamic serving systems (lossless):</strong> Orca's continuous and selective batching eliminate static-batch idle slots and padding; vLLM's PagedAttention eliminates external fragmentation and enables copy-on-write prefix sharing (extended to agent trees by SGLang's RadixAttention)."
   ],
   "references": [
     {
-      "label": "CS336 Lecture 10 trace, Spring 2025 (Percy Liang)",
-      "url": "https://stanford-cs336.github.io/spring2025-lectures/?trace=var/traces/lecture_10.json"
+      "label": "CS336 Lecture 10 source, Spring 2026 (Percy Liang)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_10.py"
     },
     {
-      "label": "Pope et al. 2022 — Efficiently Scaling Transformer Inference",
-      "url": "https://arxiv.org/abs/2211.05102"
+      "label": "The Scaling Book — Inference",
+      "url": "https://jax-ml.github.io/scaling-book/inference/"
     },
     {
       "label": "Ainslie et al. 2023 — GQA",
@@ -405,8 +498,28 @@ registerLecture({
       "url": "https://arxiv.org/abs/2405.04434"
     },
     {
-      "label": "Leviathan et al. 2023 — Speculative decoding",
+      "label": "DeepSeek-AI 2026 — DeepSeek-V4 (1M context: CSA, DSA, HCA)",
+      "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/blob/main/DeepSeek_V4.pdf"
+    },
+    {
+      "label": "Frantar et al. 2022 — GPTQ",
+      "url": "https://arxiv.org/abs/2210.17323"
+    },
+    {
+      "label": "Lin et al. 2023 — AWQ",
+      "url": "https://arxiv.org/abs/2306.00978"
+    },
+    {
+      "label": "Muralidharan et al. 2024 — NVIDIA Minitron pruning & distillation",
+      "url": "https://arxiv.org/abs/2407.14679"
+    },
+    {
+      "label": "Leviathan et al. 2022 — Speculative decoding",
       "url": "https://arxiv.org/abs/2211.17192"
+    },
+    {
+      "label": "Chen et al. 2023 — Speculative sampling",
+      "url": "https://arxiv.org/abs/2302.01318"
     },
     {
       "label": "Cai et al. 2024 — Medusa",
@@ -417,16 +530,12 @@ registerLecture({
       "url": "https://arxiv.org/abs/2401.15077"
     },
     {
+      "label": "Yu et al. 2022 — Orca (continuous & selective batching)",
+      "url": "https://www.usenix.org/system/files/osdi22-yu.pdf"
+    },
+    {
       "label": "Kwon et al. 2023 — vLLM / PagedAttention",
       "url": "https://arxiv.org/abs/2309.06180"
-    },
-    {
-      "label": "Dettmers et al. 2022 — LLM.int8()",
-      "url": "https://arxiv.org/abs/2208.07339"
-    },
-    {
-      "label": "Lin et al. 2023 — AWQ",
-      "url": "https://arxiv.org/abs/2306.00978"
     }
   ],
   "quiz": [
@@ -446,7 +555,7 @@ registerLecture({
     {
       "id": 2,
       "section": "Intensity",
-      "q": "An accelerator delivers 600 TFLOP/s and 3 TB/s of HBM bandwidth. At about what decode batch size does a large MLP matmul in bf16 become compute-bound?",
+      "q": "An accelerator delivers 600 TFLOP/s and 3 TB/s of HBM bandwidth. At about what decode batch size does a large MLP matmul in BF16 become compute-bound?",
       "options": [
         "About 100",
         "About 200",
@@ -454,7 +563,7 @@ registerLecture({
         "About 1,800"
       ],
       "answer": 1,
-      "explain": "The ridge point is 600e12 / 3e12 = 200 FLOPs per byte. For a bf16 MLP matmul with \\(B \\ll D, F\\), the intensity is about \\(B\\), because the 2 FLOPs per multiply-add cancel the 2 bytes per element."
+      "explain": "The ridge point is 600e12 / 3e12 = 200 FLOPs per byte. For a BF16 MLP matmul with \\(B \\ll D, F\\), the intensity is about \\(B\\), because the 2 FLOPs per multiply-add cancel the 2 bytes per element."
     },
     {
       "id": 3,
@@ -485,7 +594,7 @@ registerLecture({
     {
       "id": 5,
       "section": "KV cache",
-      "q": "Llama-2-13B in bf16 has 26 GB of weights and needs about 0.84 GB of KV cache per 1,024 tokens of context. At about what batch size of 2,048-token sequences does the cache match the weights?",
+      "q": "Llama 2 13B in BF16 has 26 GB of weights and needs about 0.84 GB of KV cache per 1,024 tokens of context. At about what batch size of 2,048-token sequences does the cache match the weights?",
       "options": [
         "About 8",
         "About 16",
@@ -523,8 +632,8 @@ registerLecture({
     },
     {
       "id": 8,
-      "section": "Serving",
-      "q": "In the lecture's bandwidth-only model, raising Llama-2-13B's decode batch from 1 to 64 makes each step take 3 times as long. What happens to throughput?",
+      "section": "Throughput",
+      "q": "In the lecture's bandwidth-only model, raising Llama 2 13B's decode batch from 1 to 64 makes each step take 3 times as long. What happens to throughput?",
       "options": [
         "It rises about 192×",
         "It rises about 64×",
@@ -563,7 +672,7 @@ registerLecture({
     {
       "id": 11,
       "section": "Speculative",
-      "q": "In speculative decoding, the draft model gave its proposed token probability 0.5 and the target model gives it 0.3. With what probability is the token accepted?",
+      "q": "In speculative sampling, the draft model gave its proposed token probability 0.5 and the target model gives it 0.3. With what probability is the token accepted?",
       "options": [
         "0.15",
         "0.30",
@@ -576,12 +685,12 @@ registerLecture({
     {
       "id": 12,
       "section": "Speculative",
-      "q": "Speculative decoding runs the target model on every drafted token, so total FLOPs go up. Why does decoding still get faster?",
+      "q": "Speculative sampling runs the target model on every drafted token, so total FLOPs go up. Why does decoding still get faster?",
       "options": [
-        "The target skips its later layers when it checks a draft",
-        "One target pass reads the weights once for several tokens",
-        "The draft's KV cache replaces the target's KV cache",
-        "Accepted tokens never have to pass through the target"
+        "The target skips its later layers whenever it checks a draft",
+        "One target pass reads weights once across several tokens",
+        "The draft's KV cache replaces the target's full KV cache",
+        "Accepted tokens never have to pass through the target model"
       ],
       "answer": 1,
       "explain": "Sequential decode is limited by reading the weights from memory. Verifying \\(k\\) tokens in one parallel pass spreads a single read over the whole group, and the extra FLOPs use compute that was idle. Drafted tokens still go through the whole target model."
@@ -591,10 +700,10 @@ registerLecture({
       "section": "Speculative",
       "q": "Medusa adds decoding heads to the target and offers a “typical acceptance” rule. What does that rule give up compared with standard speculative sampling?",
       "options": [
-        "The ability to accept several tokens in a single round",
-        "The freedom to run without a separate draft model",
+        "The ability to accept several drafted tokens in one round",
+        "The option to run without a separate smaller draft model",
         "The reuse of the target's KV cache during verification",
-        "The guarantee of sampling from the target's distribution"
+        "The guarantee of sampling strictly from the target"
       ],
       "answer": 3,
       "explain": "Exactness comes from the accept-and-resample rule. Typical acceptance keeps drafts that look plausible enough under the target, which accepts more tokens but no longer reproduces the target's distribution. EAGLE keeps the exact rule."
@@ -602,20 +711,20 @@ registerLecture({
     {
       "id": 14,
       "section": "Cheaper",
-      "q": "According to LLM.int8(), why does scaling by the maximum absolute value fail when quantizing large language models?",
+      "q": "How does AWQ identify the small fraction of weights that need extra protection during low-bit post-training quantization?",
       "options": [
-        "A few outliers set the scale, so ordinary values lose precision",
-        "Softmax outputs exceed the int8 range, so attention weights saturate",
-        "Weights shift during inference, so scales computed offline go stale",
-        "Layer norms amplify rounding errors, so they compound with depth"
+        "By finding the channels that hit the largest activations",
+        "By finding the weights with the largest absolute magnitudes",
+        "By finding the layers with the highest gradient variance",
+        "By finding the heads with the widest attention entropy"
       ],
       "answer": 0,
-      "explain": "A handful of very large values stretch the range, and everything else falls into a few int8 levels. LLM.int8() computes the outlier dimensions (about 0.1% of features) in fp16 and the rest in int8."
+      "explain": "AWQ observes that ~0.1–1% of weight channels interact with unusually large activation channels, so rounding errors there cause disproportionate output error. Rather than slow mixed precision, AWQ scales those salient weight channels up and divides input activations by the same factor before uniform int4 quantization."
     },
     {
       "id": 15,
       "section": "Cheaper",
-      "q": "A model decodes at batch size 1, limited by HBM bandwidth, with a negligible KV cache. Its weights go from bf16 to int4. What does the lecture's latency model predict for time per token?",
+      "q": "A model decodes at batch size 1, limited by HBM bandwidth, with a negligible KV cache. Its weights go from BF16 to INT4. What does the lecture's latency model predict for time per token?",
       "options": [
         "Unchanged",
         "2× lower",
@@ -623,7 +732,7 @@ registerLecture({
         "8× lower"
       ],
       "answer": 2,
-      "explain": "Latency is bytes read over bandwidth, and int4 uses 0.5 bytes per weight against 2 for bf16. Real gains are smaller because of dequantization and other overhead: AWQ reports about 3.2×."
+      "explain": "Latency is bytes read over bandwidth, and INT4 uses 0.5 bytes per weight against 2 for BF16. Real gains are smaller because of dequantization and other overhead: AWQ reports about 3.2×."
     },
     {
       "id": 16,

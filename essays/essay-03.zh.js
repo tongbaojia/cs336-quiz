@@ -4,25 +4,25 @@ registerEssayZh(3, {
   "read": 3,
   "blocks": [
     {
-      "p": "把近几年的 model card 摆在一起看，会发现一件怪事：几十支团队各自关起门来训练，最后却收敛到了<em>同一种</em> LLaMA 式的 decoder。Pre-norm、RMSNorm、去掉 bias、SwiGLU、RoPE、GQA。2017 年的 Transformer 被悄悄地逐个零件换了一遍，而大家换出来的答案几乎一样。"
+      "p": "把近几年的稠密模型 card 摆在一起看，规律很醒目：几十支团队各自在不同的技术栈上训练，最后却收敛到了<em>同一种</em> LLaMA 式的 decoder。Pre-norm、RMSNorm、去掉 bias、SwiGLU、RoPE、GQA 把 2017 年的 Transformer 逐件翻新，而最近又多出两条清晰趋势：<strong>QK-norm</strong> 和<strong>混合 attention</strong>。"
     },
     {
-      "p": "先看归一化，这里的道理是 <strong>FLOPs ≠ runtime</strong>。<strong>Pre-norm</strong> 把 norm 挪进每个子层内部，让残差主干保持为不加归一化的恒等映射，梯度回传时不会衰减，于是可以用更大的学习率，深层网络的训练也更稳（就连 Gemma 2 和 Grok 的「double norm」，也没有放在残差主干上）。<strong>RMSNorm</strong> 去掉了减均值和加性 bias。在一份 BERT-large 的训练 profile 里（Ivanov et al., 2020），归一化类算子（LayerNorm 与 softmax 合计）只占 <strong>FLOPs 的约 0.17%</strong>，却因为受限于显存带宽，花掉了<strong>约 25.5% 的运行时间</strong>。砍掉看似廉价的数据搬运，比省 FLOPs 更管用。"
+      "p": "先看归一化，核心道理是 <strong>FLOPs &ne; runtime</strong>。<strong>Pre-norm</strong> 把 norm 放进子层分支，让残差主干保持为未归一化的恒等通路，梯度回传到浅层时不会衰减，也容得下更大的学习率。哪怕是较新的变体，比如 Grok 和 Gemma 2 的 double norm（\\(x + \\mathrm{Norm}(F(\\mathrm{Norm}(x)))\\)），以及 OLMo 2 和 OLMo 3 的子层后置 norm（\\(x + \\mathrm{Norm}(F(x))\\)），都把残差主干留得干干净净。<strong>RMSNorm</strong> 省掉了减均值和加性 bias。在 Ivanov et al. (2020) 的 BERT-large 训练 profile 中，归一化类算子（LayerNorm 与 softmax 合计）只占 <strong>0.17% 的 FLOPs</strong>，却因受限于显存带宽花掉了 <strong>25.5% 的运行时间</strong>。少搬数据，比省算术更见效。"
     },
     {
-      "p": "另外三处改动，分别针对容量、位置和推理时的硬件瓶颈。<strong>SwiGLU</strong> 给 FFN 加了第三个矩阵作门控，同时把隐藏层宽度从 \\(4d_{\\text{model}}\\) 缩到 <strong>\\(\\frac{8}{3}d_{\\text{model}}\\)</strong>，参数量不变，换来小而稳定的提升。<strong>RoPE</strong> 在<em>每一层</em> attention 里把 \\(Q\\) 和 \\(K\\) 的坐标两两配对做旋转，使内积只取决于相对偏移 \\(i-j\\)，不产生加性的交叉项。<strong>GQA</strong>（MQA 的推广）让 \\(H\\) 个 query head 共享 \\(G\\) 个 KV head，把 decode 阶段受限于带宽的 KV cache 缩小 \\(H/G\\) 倍：在 LLaMA-2 70B 上是 8 倍（bf16 下，每条 4K token 的序列从约 10.7&nbsp;GB 降到约 1.34&nbsp;GB），质量损失可以忽略。"
+      "p": "后面三项改动分别回应容量、位置与推理显存。<strong>SwiGLU</strong> 和 <strong>GeGLU</strong> 给 FFN 增加第三个门控矩阵，在等参数量下把隐藏层宽度从 \\(4d_{\\text{model}}\\) 缩到 <strong>\\(\\frac{8}{3}d_{\\text{model}}\\)</strong>，换来小而稳定的增益。<strong>RoPE</strong> 在<em>每一层</em> attention 中将 \\(Q\\) 和 \\(K\\) 的坐标两两旋转，让内积只取决于相对距离 \\(i - j\\)，不带加性交叉项；新模型在全局层里还会只旋转高频维（Gemma 4 的 p-RoPE）或干脆不加位置编码（Command A 的 NoPE）。<strong>GQA</strong> 让 \\(H\\) 个 query head 共享 \\(G\\) 个 KV head，把 decode 阶段的 KV cache 压低 \\(H/G\\) 倍（LLaMA-2 70B 在 bf16 下每条 4K 序列从 10.7&nbsp;GB 降到 1.34&nbsp;GB，省 8 倍）。把局部滑动窗口或线性层与定期全 attention 交替排布（OLMo 3、Command A、Gemma 4、Qwen 3.5）能再砍一截：OLMo 3 在 65,536 token 上下文中把平均 KV cache 又压低了 3.4 倍。"
     },
     {
       "math": "d_{\\text{ff}} = \\frac{8}{3} d_{\\text{model}}, \\qquad (R_i q)^{\\top}(R_j k) = q^{\\top} R_{j-i} k"
     },
     {
-      "p": "规模还会引出一个更隐蔽的杀手：<strong>softmax 爆炸</strong>。现代训练用这几招来压制 logit 暴涨：<strong>QK-norm</strong>（在 attention softmax 之前先归一化 \\(Q\\) 和 \\(K\\)）、<strong>output z-loss</strong>（惩罚 \\((\\log Z)^2\\)，防止 logit 漂移），或者 logit soft-capping。另一方面，在数万亿 token 上做 single-epoch 预训练，通常会把 dropout 设为 0，却保留 weight decay（约 0.1）。这不是为了对抗过拟合，而是为了配合余弦学习率衰减来调节优化过程。"
+      "p": "规模放大后，另一类常见故障浮出水面：<strong>softmax 爆炸</strong>。输出端的 softmax 用 <strong>z-loss</strong>（惩罚 \\(\\alpha\\log^2 Z\\)）防止平移不变的 logit 整体漂移，attention 内部则用 <strong>QK-norm</strong> 约束分数。Rybakov et al. (2024) 的对比实验显示，QK-norm 与 logit soft-capping 都能撑住更高的学习率，但只有 QK-norm 同时压低了困惑度（从 11.19 降到 10.84）；Gemma 3 因此用 QK-norm 替换了 Gemma 2 的 attention 软截断。至于正则化，数万亿 token 的单轮预训练通常把 dropout 归零，却保留约 0.1 的 weight decay，原因在于它与余弦学习率衰减配合能拿到更低的训练 loss（Andriushchenko et al., 2023）。"
     },
     {
-      "p": "注意，这些选择几乎都没有理论支撑。SwiGLU 和它的 GLU 同类<em>为什么</em>有效？Shazeer 的论文说「不作解释」（no explanation），把功劳归于「神的恩典」（divine benevolence）。真正承重的是 pre-norm 的稳定性、GQA 实打实省下的 KV cache，以及 QK-norm 和 z-loss。它们要和那些又宽又平的盆地区分开，比如 \\(d_{\\text{ff}}\\) 的精确取值、宽深比（aspect ratio，100–200）：在这些地方，大家趋同一半是因为验证过，一半是因为照抄最保险。"
+      "p": "这些演进几乎没有哪条出自严格推导。谈到门控 FFN <em>为何</em>有效，Shazeer 的论文直言「没有解释」（no explanation），把功劳记在「神的恩典」（divine benevolence）头上。读架构表时要把真正承重的部分分出来：干净的残差主干、GQA 与混合层实打实的 KV cache 收益、QK-norm 与 z-loss；至于精确的 \\(d_{\\text{ff}}\\) 倍数（1 倍到 10 倍）或宽深比（100 到 200），它们落在宽而平的盆地里，大家沿用默认值更多是顺应系统约束与稳妥惯例。"
     },
     {
-      "callout": "独立团队不约而同，是很强的证据，但不是推导。你对什么<em>应该</em>有效的直觉，放到你重跑不起的预算上，未必还靠得住。前沿架构不是定理，而是一片 ablation 的墓地，站着的是幸存者。",
+      "callout": "独立团队不约而同是有力的经验证据，却依然算不上定理。小规模下攒出的直觉，放到重跑不起的大预算里常常失灵。所谓标准 decoder，是一部把幸存者留在台面上的 ablation 档案。",
       "kind": "insight"
     }
   ]

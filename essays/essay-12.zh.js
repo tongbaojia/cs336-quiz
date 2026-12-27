@@ -4,22 +4,22 @@ registerEssayZh(12, {
   "read": 3,
   "blocks": [
     {
-      "p": "没有哪一种评估是唯一正确的。每个 benchmark 都想把一个模糊的概念（智能、有用性、安全性）变成一个具体的数字，而每个 proxy 都有漏洞。改动一些和模型毫无关系的东西，分数也会变。你要做的不是膜拜排行榜，而是弄清楚每个指标到底是怎么骗人的。"
+      "p": "没有哪一种评估是唯一正确的。每个 benchmark 都在把一个抽象概念（智能、有用性、推理、安全性）翻译成具体指标，而每个代理指标都会漏水。综合榜单、性价比前沿、人类偏好投票和 OpenRouter 上的真实付费流量，给同一批模型排出的座次各不相同。你要做的不是膜拜某一张榜单，而是看清每个指标在优化压力下会在哪儿失灵。"
     },
     {
-      "p": "先看 <strong>perplexity</strong>，教科书里的内在（intrinsic）指标：对平均每个 token 的负对数似然取 \\(\\exp\\)。它足够平滑，撑得起 scaling law（条件 perplexity \\(p(\\text{response}\\mid\\text{prompt})^{-1/|\\text{response}|}\\) 还能和下游任务衔接），但<em>换了 tokenizer 就不能比较</em>。切得更细的 tokenizer 把同一段文本切成更多、更好猜的片段，悄悄压低每个 token 的 perplexity；更粗的词表让每个 token 携带更多 bit，又会把它抬高。应该改报 <strong>bits-per-byte（BPB）</strong>。还要记住，perplexity 对每个 token 一视同仁，会把大量模型容量花在预测下游任务根本不在乎的填充词上。"
+      "p": "先看 <strong>perplexity</strong>，概率模型最直接的内在指标：平均每个 token 负对数似然的 \\(\\exp\\)。它足够平滑，能撑起 scaling laws；条件 perplexity \\(p(\\text{response}\\mid\\text{prompt})^{-1/|\\text{response}|}\\) 还能把注意力收束到真正要紧的回复 token 上。但它<em>跨 tokenizer 不可比</em>：切得更细的词表把同一段话拆成更好猜的碎片，悄悄拉低每 token 的 perplexity。跨词表比较应当改报 <strong>bits-per-byte（BPB）</strong>——还要记住，办 perplexity 榜单必须信任提交的模型输出了合法的归一化概率。"
     },
     {
-      "p": "考试题看起来更可靠，核对答案就行，直到 benchmark 饱和，各个 harness 又各算各的。按选项字母打分（<code>p('A')</code>），测的是脆弱的 symbol binding；按完整的答案字符串打分，就得做长度归一化或 PMI 归一化。这些选择对<em>同一个</em>模型的影响很大：2023 年，LLaMA-65B 的 MMLU 得分在 HELM 下是 63.7%，在 EleutherAI 的 harness 下是 48.8%。与此同时，前沿模型很快就把静态题库做穿了。<strong>MMLU-Pro</strong> 去掉有噪声的题和太简单的题，把选项从 4 个扩到最多 10 个，模型得分随之掉了 16–33 个百分点。题库还得继续加难，于是有了博士级的 <strong>GPQA</strong> 和 <strong>Humanity's Last Exam</strong>。<strong>ARC-AGI</strong> 则走了另一条路，测的是几乎不需要知识的推理。"
+      "p": "考试题表面上省心，核对标准答案就行，直到模型把题库刷穿、各家 harness 又各算各的。按选项字母打分（<code>p('A')</code>）测的是脆弱的符号绑定；按完整选项文本打分，又离不开长度或 PMI 归一化。2023 年，同一套 LLaMA-65B 权重在 MMLU 上跑出 63.7%（HELM）与 48.8%（EleutherAI harness）的巨大落差。旧题饱和后，<strong>MMLU-Pro</strong> 把选项从 4 个扩到 10 个，让模型骤降 16–33 个百分点；<strong>GPQA</strong> 请博士出「搜不到答案」的题；<strong>Humanity's Last Exam</strong> 攒起 2,500 道多模态难题。<strong>ARC-AGI</strong> 则另辟蹊径——从网格谜题演进到 ARC-AGI-3 的交互环境——试图剥离世界知识，单测纯推理。"
     },
     {
-      "p": "真实的工作很少长得像标准化考试。Percy 区分了两种情形：<em>quizzing</em>（你已经知道答案）和 <em>asking</em>（你是真的需要帮助，比如 <strong>MedHELM</strong> 里的临床任务、<strong>GDPval</strong> 里的真实职业任务）；到了后者，真实性就会和隐私正面冲突。而一旦模型开始在终端和代码库里动手（<strong>SWE-bench</strong>、<strong>Terminal-Bench</strong>），你评的就不只是权重了：\\(\\text{Agent} = \\text{LM} + \\text{Scaffold}\\)。换掉规划循环或文件记忆，一个参数都不动，分数也可能变。"
+      "p": "真实工作很少长得像选择题。追求生态效度（ecological validity）就得贴近真实场景——<strong>GDPVal</strong> 覆盖 44 个职业，<strong>MedHELM</strong> 收集 121 项临床任务，<strong>Clio</strong> 汇总真实对话模式——可越贴近真实，越容易与隐私正面相撞。安全评估（<strong>HarmBench</strong>、<strong>AIR-Bench</strong> 以及能从开源模型迁移到闭源 API 的 <strong>GCG</strong> 越狱攻击）则要面对不同语境的规范与军民两用（dual-use）能力。一旦模型进入代码库和终端动手干活（<strong>SWE-bench</strong>、<strong>Terminal-Bench</strong>、<strong>CyBench</strong>、<strong>MLE-bench</strong>），你评的就不再只是权重：\\(\\text{Agent} = \\text{LM} + \\text{Scaffold}\\)。换掉任务清单、子 agent 委派或文件记忆，哪怕一个参数不动，分数也会跟着跳。"
     },
     {
-      "p": "没有标准答案怎么办？那就用 <strong>LM-as-judge</strong>，同时也接下它的毛病：位置偏差、冗长偏差、偏爱自己的输出。AlpacaEval 2.0 算的是对 GPT-4 Turbo 的胜率，而且<em>裁判也是 GPT-4 Turbo</em>；它一直在悄悄奖励长回答，直到 2024 年默认启用基于回归的长度校正。就连由真人两两投票的 <strong>Arena Elo</strong>（\\(P(A\\succ B) = 1/(1 + 10^{(R_B - R_A)/400})\\)）也附带 bootstrap 置信区间——排名相近的一对模型需要对分数<em>差值</em>做 bootstrap 检验，而不能把点估计或粗略的区间重叠当定论——而且真实用户对文风和奉承的偏爱，不亚于对准确性的看重。"
+      "p": "遇到没有标准答案的开放式对话，只能在人类投票和 <strong>LM-as-judge</strong> 之间取舍。<strong>Arena AI</strong> 用真实两两投票拟合 Bradley–Terry Elo（\\(P(A\\succ B) = 1/(1 + 10^{(R_B - R_A)/400})\\)），相近模型必须对分数<em>差值</em>做 bootstrap 检验，而且人类偏好难免把文风、奉承和正确性混为一谈。用模型当裁判便宜可扩展，却带着位置偏差、冗长偏差和自我偏爱：<strong>AlpacaEval 2.0</strong> 用回归剥离长度影响，把与 Arena 的 Spearman 相关性从 0.94 提到 0.98；<strong>WildBench</strong> 则引入逐题 checklist 提升稳定性。"
     },
     {
-      "callout": "这一切的底层是<strong>数据污染（contamination）</strong>。前沿模型的训练语料是网络规模的，来源又不公开，公开的 benchmark 就会漏进预训练数据，分数里有一部分衡量的是记忆，不是能力。GSM1k 是一套仿照 GSM8K 重新出的题，有些模型系列在上面最多掉了 8%（不少前沿模型则几乎没掉）。新出的题（LiveCodeBench）、私有测试集、置换检验、披露规范都有帮助，但没有一个是万无一失的。买模型、衡量研究能力、做安全审计、指导下一个 checkpoint，是四件不同的事，所以任何单一指标都不够用。评估是对抗性的测量，不是记分牌。",
+      "callout": "所有榜单底下都压着<strong>有效性（validity）</strong>问题。网络规模预训练难免混入公开测试题（在仿照 GSM8K 新写的 GSM1k 上，部分模型家族最多掉了 8%）；置换检验、重叠披露、新鲜题库（LiveCodeBench）和私有测试集各有补救，却无一万无一失。即便没有数据污染，残缺的单元测试和环境漏洞照样会让分数失真，这正是 <strong>Docent</strong> 等轨迹审计工具盯住的地方。买模型、探能力、审安全、指导下一轮训练是四件不同的事——先说清你评的是 method、model 还是 agent，再把游戏规则摊在桌面上。",
       "kind": "insight"
     }
   ]

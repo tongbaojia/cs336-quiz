@@ -4,22 +4,22 @@ registerEssayZh(6, {
   "read": 3,
   "blocks": [
     {
-      "p": "正确性由编程模型保证，速度则藏在编程模型与有限硅片之间的缝隙里。规格表是营销材料，真正决定实际耗时的是库版本、张量形状和你没注意到的 kernel 启动。所以<strong>实测胜过直觉</strong>：先 warmup（跳过 JIT 编译和冷缓存），调用 <code>torch.cuda.synchronize()</code> 或使用 CUDA Events（因为 GPU 上的启动是异步的），多跑几次取平均，动代码之前先看 <code>torch.profiler</code> 或 Nsight。就连在课上，一个朴素的内联 CUDA GeLU 也能持平甚至略快于写得很干净的手写 Triton GeLU，而 PyTorch 内置算子又快过两者：最后说了算的永远是现实。"
+      "p": "正确性由编程模型保证，速度则取决于编程模型与有限硅片之间的落差。库版本、张量形状和隐式启动都会左右实际耗时，所以动代码之前必须<strong>先做 benchmark 和 profile</strong>：先 warmup 跳过编译与冷缓存，用 <strong>CUDA Events</strong> 配合 <code>torch.cuda.synchronize()</code> 测量 GPU 时间（因为 kernel 启动是异步的），多次取平均，再用 <code>torch.profiler</code> 或 Nsight 看清究竟跑了什么。哪怕是最普通的 matmul，profiler 也会显示底层随维度切换不同的 CUTLASS kernel 和 tile 形状，而小矩阵的时间则完全被固定开销垫平。"
     },
     {
-      "p": "第一个抓手是 <strong>fusion</strong>，这笔账一算就很惊人。在 eager 模式的 PyTorch 里对 \\(M \\times N\\) 矩阵写一个 <code>manual_softmax</code>，会启动五个独立的 kernel：按行求 max、相减、取 exp、按行求和、相除。总共要读 \\(5MN + 2M\\) 次、写 \\(3MN + 2M\\) 次（<strong>\\(\\approx 8MN\\)</strong> 个元素进出 HBM）。如果把整行的计算融合进一个 kernel，所有中间结果都留在片上，流量就只剩 \\(MN\\) 次读加 \\(MN\\) 次写（<strong>\\(2MN\\)</strong>）：数学完全一样，<strong>显存流量降到约 1/4</strong>。"
+      "p": "第一个抓手是 <strong>kernel fusion</strong>，把搬运的字节一算便知高低。对 \\(16{,}384 \\times 16{,}384\\) 的 fp32 张量（1.07 GB），eager 模式下的 <code>naive_gelu</code> 会启动 9 个 kernel，总共搬运 22 个完整张量（23.6 GB），kernel 耗时 3.39 ms；融合成一个 kernel 后只搬运 2 个张量（2.15 GB），流量和 kernel 耗时双双缩减 11 倍，内置算子降到 0.31 ms，<code>torch.compile</code> 生成的 Triton kernel 降到 0.34 ms，已经逼近 8 TB/s 带宽下 0.27 ms 的理论下限。按行 softmax 同理：五个独立 kernel 要读 \\(5MN + 2M\\)、写 \\(3MN + 2M\\)（共<strong>\\(\\approx 8MN\\)</strong>），融合后降到 <strong>\\(2MN\\)</strong>。"
     },
     {
-      "math": "\\text{Naive softmax HBM IO} \\approx 8MN \\;\\longrightarrow\\; \\text{Fused} = 2MN \\quad (\\approx 4\\times\\text{ cut})"
+      "math": "\\text{Naive GeLU: } 22\\text{ tensors} \\to 2\\ (11\\times) \\qquad \\text{Naive softmax: } {\\approx}8MN \\to 2MN\\ (4\\times)"
     },
     {
-      "p": "用 CUDA 手写这些，线程、coalescing、shared memory 和 <code>__syncthreads()</code> 全得自己操心。<strong>Triton</strong> 把抽象从线程提升到 <strong>block</strong>：你来定义 tile 和 mask（比如给 softmax 越界的位置填 <code>-inf</code>，这样既不会改变行最大值，也不会拉高分母，因为 \\(e^{-\\infty} = 0\\)），coalescing、shared memory 和 SM 内部的调度由 Triton 自动处理，留给你的只有跨 SM 的 grid（block 数最好 \\(\\ge 4\\times\\) SM 数，好摊薄最后一波的浪费）。如果只是一串逐元素运算，<code>torch.compile</code> 和 XLA 会自动融合；需要自定义 tiling 的时候，比如融合 matmul 和 ReLU，或者 Assignment 2 里的 FlashAttention-2，Triton 就把控制权交给你。"
+      "p": "用 CUDA 手写融合 kernel，线程划分、coalescing、shared memory 和同步全得自己操心。<strong>Triton</strong> 把思考单位抬高到 <strong>thread block</strong>：你决定 grid、tile 尺寸和 mask（softmax 越界处填 <code>-inf</code> 使 \\(e^{-\\infty}=0\\)，row sum 填 <code>0.0</code>），编译器自动处理 coalescing 和片上布局。数据超过单个 block 容量时，靠 <strong>tiling</strong> 在片上反复复用读入的数据：\\(64 \\times 64\\) 输出 tile 的 matmul 比无复用少读 64 倍 HBM，而在写回前顺手融合 ReLU，又省掉对 \\(C\\) 的一次额外读写。把 tiling、fusion 和 online softmax 拼在一起，便是 Assignment 2 中的 FlashAttention。"
     },
     {
-      "p": "再往下还有两个更隐蔽的硬件现实。第一个在 Triton 生成的 <strong>PTX</strong> 汇编里就能看到，叫 <strong>thread coarsening</strong>：即使 <code>BLOCK_SIZE = 1024</code>，Triton 也会把工作映射到更少的物理线程上（比如 128 个线程，每个线程通过向量 load 处理 8 个元素），以摊薄索引计算的开销。第二个在 PTX 里看不到，因为那里的寄存器还是虚拟的：<strong>occupancy 与 register pressure 的取舍</strong>。每个 SM 有 65,536 个 32-bit 寄存器，128 个线程 × 每线程 160 个寄存器，只放得下 3 个 block，也就是 64 个 warp 里的 12 个，<strong>occupancy 为 18.75%</strong>。不过 occupancy 本身不是目标：高寄存器占用的 tiled kernel 往往在 occupancy 较低时反而更快，因为片上复用比掩盖延迟更划算。（另外要留意 shared memory 的 32 个 bank 上的 <strong>SRAM bank conflict</strong>，用 swizzling 解决；它和 HBM 的 coalescing 是两回事。）"
+      "p": "更底层的硬件效应依然决定着速度上限。查看 Triton 生成的 <strong>PTX</strong> 汇编，可以看到编译器自动做了 <strong>thread coarsening</strong>：<code>BLOCK_SIZE = 1024</code> 的 GeLU 编译为 128 个线程，每个线程通过向量指令一次处理 8 个浮点数。寄存器用量则会限制 <strong>occupancy</strong>：每个 SM 有 65,536 个寄存器，128 线程 × 每线程 160 个寄存器只放得下 3 个 block，即 64 个 warp 中的 12 个（<strong>18.75%</strong>）；但只要单线程在片上复用足够多的数据，低 occupancy 依然可以跑得更快。两个容易混淆的访存陷阱方向正好相反：<strong>bank conflict</strong> 发生在 32 个 bank 的 SRAM 中，靠 swizzling 把访问打散；<strong>coalescing</strong> 面向 HBM 的 128-byte cache line，靠让相邻线程访问连续地址。最后，当 block 总数略高于 SM 数量的整数倍（例如在 148 个 SM 的 B200 上启动 160 个 block），<strong>wave quantization</strong> 会让最后一波中大量 SM 空转。"
     },
     {
-      "callout": "快的 kernel 靠的不是奇巧的算术，而是对每个 byte 驻留位置的一丝不苟，再用实测计时验证。先 warmup，再同步，做 profile，看 PTX，一个多余的 byte 都不搬。",
+      "callout": "高效的 GPU kernel 靠的是对每个 byte 驻留位置的一丝不苟，再用实测计时验证。先 warmup，再同步，做 profile，读 PTX，一个多余的 byte 都不搬。",
       "kind": "insight"
     }
   ]
