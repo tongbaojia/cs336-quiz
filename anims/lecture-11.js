@@ -59,7 +59,7 @@
 
   ANIMS.mupwidth = {
     title: "One Adam step at three widths: small moves add up over the fan-in",
-    note: "One output coordinate h = Σ wᵢxᵢ with n inputs of size 1 and initial weights of size 1/√n. An Adam step moves every weight by about η toward the sign of its input's contribution, the aligned worst case. The learning rates in the last step are the best of five values tried in Lingle 2024 (24-layer transformers), Tables 3 and 4 of the slides' replication study.",
+    note: "One output coordinate h = Σ wᵢxᵢ with n inputs of size 1 and initial weights of size 1/√n. An Adam step moves every weight by about η toward the sign of its input's contribution, the aligned worst case. The learning rates in the last step are the best of the values tried, 4× apart, in Lingle 2024 (24-layer transformers).",
     size: narrow => (narrow ? [340, 370] : [680, 360]),
     steps(_, narrow) {
       const cx = i => (narrow ? 62 + i * 108 : 150 + i * 200), unit = 60, zero = 262, bw = narrow ? 44 : 60, band = narrow ? 88 : 130;

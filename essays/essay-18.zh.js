@@ -4,22 +4,22 @@ registerEssayZh(18, {
   "read": 3,
   "blocks": [
     {
-      "p": "训练留给你的是一堆静态权重；<strong>推理</strong>（inference）才是把电力变成智能的实时引擎。Dan Fu 在 2026 春季的特邀讲座里提出了一个让人警醒的论点：前沿模型的推理服务，已经不能再孤立地优化某一层。每个瓶颈都会牵动整个技术栈——从多节点的流量路由，到 GPU 里的单个 streaming multiprocessor，再一路回到模型架构本身。"
+      "p": "假设你在运营一个每天处理数万亿 token 的推理服务，想让它更快。很自然的思路是找到最慢的环节，把它修好。Dan Fu 的客座讲座说明了为什么这件事总也做不完：每修好一处，瓶颈就转移到另一层。讲座沿着三层往下走：集群、GPU、模型。"
     },
     {
-      "p": "先看集群。生产环境里从来没有「平均请求」，只有长短不一的多轮会话，隐藏的推理 token、共享前缀和长 prompt 全挤在一起。现代推理服务用 <strong>disaggregated serving</strong> 把吃算力的 prefill 和吃带宽的 decode 分开，并像操作系统管理内存层级那样管理 KV cache（热数据放 GPU HBM，温数据放 CPU DRAM，冷数据放 SSD）。即便如此，把低命中的冷 prefill 和高命中的温续轮放进同一个 prefill 池，仍会造成严重的队头阻塞；只要加上 <strong>cache-aware prefill routing</strong>，把冷热流量分开，就能让服务<strong>最多快 40%</strong>（Together 测的是可持续 QPS，对比的 baseline 本身已做了 prefill/decode 分离）。而且到了生产规模，自回归会放大单元测试碰不到的 bug：某个 kernel 差一位越界，读到未初始化的 GPU 显存，就可能冒出一个莫名其妙的汉字，之后模型便连贯地用中文写完整个回答。"
+      "p": "<strong>集群。</strong>一个请求分两个阶段：prefill 读 prompt，受限于算力；decode 写回答，受限于显存带宽。把两者放到不同的 GPU 上已经是标准做法，否则一个很长的 prompt 会卡住所有正在生成的用户。但 prefill 这边仍然混着两类请求。如果一段对话平均有十轮，那么十个请求里只有一个是全新的，它可能带着一整本书；另外九个的大部分内容早就在 cache 里，却要排在这本书后面。解决办法是加一条很简单的路由规则：cache 命中少的请求发到一组 GPU，其余的发到另一组。在 Together AI 的合成负载测试里，同样的响应时间要求下，最多能多承载 35–40% 的流量。代价是 router 必须知道每台机器上缓存了什么。"
     },
     {
-      "p": "再放大到单张 GPU 内部。标准做法是一个算子一个 kernel，速度就损耗在启动间隙、中间结果往返 HBM，以及 <strong>H100 的 132 个 SM</strong>（B200 为 148 个）之间的长尾等待上。常驻的 <strong>megakernel</strong>（用 ThunderKittens 编写）把 GPU 本身当成由 SM 组成的分布式系统：一个融合后的 kernel 动态调度比算子更细的任务，Q/K/V 投影和 RoPE 还在算，就开始加载 KV cache；attention 还没结束，就预取输出投影的权重。收益接近硬件的极限速度：attention 推理 kernel <strong>加速 30–70%</strong>，decode 在讲座中达到 <strong>72% 的 H100 显存带宽利用率</strong>（最初那篇 Llama-1B 博文里是 78%）。"
+      "p": "<strong>GPU。</strong>请求分配好之后，瓶颈就到了芯片内部。模型通常由一长串小的 GPU 程序（<strong>kernel</strong>）依次执行。在两个 kernel 之间，H100 的 132 个处理单元（SM）要等最慢的那个收尾，还要等下一个 kernel 启动。提前规划好调度的 <strong>megakernel</strong> 把这一串合成一个程序，让各个步骤重叠执行，比如 query 还在算，就已经开始读 KV cache。在讲座的小型 Llama 例子里，decode 用到了 H100 显存带宽的 72%，Fu 认为已经接近物理极限。代价是人力：按 Fu 的估计，一位熟练的 kernel 工程师干一年，大约能覆盖一种 GPU、两三个模型，以及不超过 16 的 batch size。"
     },
     {
-      "p": "极限速度从来不是免费的。Megakernel 用通用性换效率，工程代价相当沉重：一位优秀的 kernel 工程师干上<strong>整整一年</strong>，大约只能覆盖 <strong>1 代硬件、2–3 个模型、batch size 1–16</strong>；batch size 到了 17，就得从头再来。就算把 NCCL collective 也直接融进 megakernel，往往还是受限于 collective 本身的延迟。知道什么时候<em>不该</em>写整模型的 megakernel，什么时候只融合 MoE 块这样的单个热点层，这门手艺就算学会了一半。"
+      "p": "<strong>模型。</strong>Kernel 接近硬件极限以后，只能让模型本身少占一些资源。<strong>Looped transformer</strong> 把同一组层反复执行几遍，深度增加了，要存的权重却没有变多。以前的 looped 模型很难训练，十个学习率里大约有九个会发散。原因在于连乘：一个数翻倍 16 次，就变成原来的 65,536 倍。加 normalization 也没能根治，因为模型一直想把数值推高，norm 又一直往下压。Fu 的团队提出了 <strong>Parcae</strong>，对反复相乘的那个矩阵加以约束，使旧状态每过一遍只会缩小（也就是让 <strong>spectral radius</strong>，即谱半径，小于 1）。770M 参数的 Parcae，效果与用同样数据训练的 1.3B Transformer 大致相当。"
     },
     {
-      "p": "调度器和 kernel 都碰到硅片的天花板之后，就该改模型本身了。<strong>Parcae</strong> 从权重占用的显存入手，做法是让 <strong>looped transformer</strong> 稳定下来：把同一个共享 block 重复执行 \\(T\\) 次，于是在参数量 \\(N\\) 和数据量 \\(D\\) 之外，循环次数 \\(T\\) 成了第三条 scaling 轴（当大部分参数都在循环里时，大致有 \\(C_{\\mathrm{train}} \\propto NDT\\)）。朴素的循环在正常学习率下经常发散；Parcae 把循环写成 \\(h_{t+1} = Ah_t + Bx + R(h_t, x)\\)，去掉非线性项 \\(R\\) 来分析稳定性，再通过 \\(A\\) 的参数化让<strong>谱半径</strong> \\(\\rho(A) = \\max_j |\\lambda_j(A)|\\) 保持在 1 以下，这样 \\(A^T\\) 就不会爆炸。有效深度与独立参数量解耦之后，推理端可以换来远超比例的收益：要存的权重更少，留给 KV cache 的 HBM 更多，用的 GPU 更少，跨 GPU 通信也更少。"
+      "p": "这同样有代价。每个 token 的计算量变大了，瓶颈也又一次转移：循环的每一遍通常都要保存自己的 KV cache，权重上省下的显存可能又被 cache 用掉。Fu 的团队后来发表了一种方法，让各遍共用一份 cache。"
     },
     {
-      "callout": "全栈推理，就是不理会组织架构图上的边界。集群路由消除流量之间的干扰，常驻 megakernel 把每个 SM 的带宽榨干，Parcae 这样的循环架构则在第一个 kernel 启动之前就改写了显存占用。硬件、kernel、调度器和模型权重是一台耦合在一起的机器——只埋头优化其中一层，不看其他层，剩下的技术栈迟早会把账单送到你面前。",
+      "callout": "这里的教训是怎样找性能问题。请求排错了队，kernel 再快也没用；模型放不进显存，路由再好也没用。每做完一次优化，都要重新测一遍整个系统，因为最慢的环节多半已经换了地方。",
       "kind": "insight"
     }
   ]

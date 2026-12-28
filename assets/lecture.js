@@ -81,7 +81,7 @@
           </div>
           <div>
             <div class="kb-gb-lbl next">Leads to</div>
-            <div class="kb-pills">${meta.next.length ? meta.next.map(n => connChip(n, "next")).join("") : `<span class="kb-muted">Capstone lecture</span>`}</div>
+            <div class="kb-pills">${meta.next.length ? meta.next.map(n => connChip(n, "next")).join("") : `<span class="kb-muted">Last stop on this path</span>`}</div>
           </div>
         </div>
       </div>` : "";

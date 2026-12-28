@@ -4,25 +4,34 @@ registerEssayZh(8, {
   "read": 3,
   "blocks": [
     {
-      "p": "用混合精度 Adam 训练 70B 模型，<strong>每个参数需要 16 bytes</strong>：还没算任何 activation，静态状态就已经超过 1.1&nbsp;TB，而一块 H100 只有 80&nbsp;GB。计算的基本单位从此变成整个<strong>数据中心</strong>，所有并行方案说的都是同一套 collective 语言，根基是一条恒等式：<strong><code>all_reduce = reduce_scatter + all_gather</code></strong>。在 \\(N\\) 卡环形拓扑上，做一次 \\(P\\) bytes 的 all-reduce 耗时 \\(2(N-1)\\alpha + \\frac{2(N-1)}{N}P/\\beta\\)：无论卡数多大，通信量都逼近 \\(2P\\)，但延迟项随 \\(N\\) 线性增长，主宰小消息。底层连线决定了哪些通信模式能跑满带宽：TPU 的环面网格（torus）跑环形通信很划算；GPU 的交换网络（switched fabric）多花光模块和功耗，换来任意两卡直达，正好承接 MoE 所需的 <code>all_to_all</code> 路由（这也促使 TPU 8i/8t 转向交换域，而 GB200 NVL72 则把 NVLink 的边界从 8 卡推到了 72 卡）。"
+      "p": "第 7 讲结束时，每张 GPU 都存着一份完整的模型。以 7.5B 参数为例，加上梯度和优化器状态，一共 120&nbsp;GB，而 H100 只有 80&nbsp;GB。多买卡也没用，因为每张卡都得装下这 120&nbsp;GB。那比它大一百倍的模型怎么训练？"
     },
     {
-      "p": "先看<strong>数据并行（DDP）</strong>和 <strong>ZeRO</strong>。DDP 切分 batch，每步对梯度做一次 <code>all_reduce</code>（\\(2\\times\\) #params）：在到达 critical batch size 之前算力线性扩展，显存却<em>一点没省</em>。把 <code>all_reduce</code> 拆成 <code>reduce_scatter</code> 加 <code>all_gather</code> 之后，<strong>ZeRO-1</strong> 把优化器状态分片到 \\(N\\) 个 rank（\\(4 + K/N\\) B/param，其中 4 是 BF16 权重加梯度，\\(K = 12\\) 是 FP32 主权重加 Adam 一、二阶矩），<strong>ZeRO-2</strong> 再把梯度分片（\\(2 + (2+K)/N\\)），通信量<em>完全不变</em>，仍是 \\(2\\times\\) #params。<strong>ZeRO-3 / FSDP</strong> 连权重也分片（\\((4+K)/N\\)），通信量升到 \\(3\\times\\) #params（两次 all-gather 加一次 reduce-scatter），边算当前层 matmul 边预取下一层权重。不过，ZeRO 1–3 都动不了 <strong>activation 显存</strong>，也照样消耗 batch size。"
+      "p": "先看哪里浪费了。每个参数的 16 bytes 里，有 12 bytes 是优化器状态，每步只用一次。而梯度做 all-reduce 做到一半时，每张卡手里正好已经有了模型某一片的梯度总和。那就让它只保存这一片的优化器状态，自己更新这一片，后半程本来要发梯度，现在改发新权重。这就是 <strong>ZeRO-1</strong>。64 张卡时，120&nbsp;GB 降到 31.4&nbsp;GB，通信量一点没多。"
     },
     {
-      "p": "想压低 activation 显存，或者跨过节点内 NVLink（H100 单向 450&nbsp;GB/s）与节点间 InfiniBand（400&nbsp;Gb/s 端口单向 50&nbsp;GB/s）之间的带宽悬崖，就得切模型本身。<strong>Tensor Parallelism（TP）</strong>沿宽度切开每层：没有 bubble，也不依赖大 batch，但前向、反向各两次阻塞式 all-reduce（每层每卡传 \\(8\\,b\\,s\\,h\\frac{t-1}{t}\\) 个值）把它牢牢钉在高速域内（8 卡机上通常 \\(\\text{TP} \\le 8\\)）。<strong>Pipeline Parallelism（PP）</strong>按层跨节点切分，只需点对点传 \\(bsh\\) 大小的 activation，代价是 \\(p\\) 个 stage、\\(m\\) 个 micro-batch 时产生占有效计算 <strong>\\((p-1)/m\\) 的 bubble</strong>（1F1B 把 activation 缓存压到 \\(O(p)\\)，zero-bubble 调度则把权重梯度计算填进空闲缝隙）。"
+      "p": "<strong>FSDP</strong> 做得更彻底，连权重也分开存。每一层要用时才取来，用完就丢。这样每张卡只剩 1.9&nbsp;GB，通信量多出一半，但大部分可以趁上一层还在计算时传完。"
     },
     {
-      "p": "只用 TP 时，每层仍有 \\(10\\,sbh\\) bytes 的逐点 activation（norm、dropout mask、block 输入）在每个 rank 上各存一份。搭配 <strong>Sequence Parallelism（SP）</strong>沿序列维切分这些逐点操作，把原来的 all-reduce 拆成 all-gather 和 reduce-scatter，通信量零增加；再结合 FlashAttention 或对平方级 attention 项做选择性重算，每层 activation 显存终于按 \\(1/t\\) 线性下降到 <strong>\\(34\\,sbh/t\\) bytes</strong>。前沿训练还多了两条新轴：<strong>Expert Parallelism（EP）</strong>把完整 expert 放到不同卡上，用 <code>all_to_all</code> 路由 token，保住大矩阵乘法效率（并通过 grid folding 把 attention 和 MoE 的并行网格解耦）；<strong>Context Parallelism（CP / Ring Attention）</strong>让 KV block 绕环流转，使百万级长序列装得下，且平方级 attention 计算正好盖住线性传输开销。"
+      "p": "那为什么不到此为止？因为 FSDP 切的仍然是 <strong>batch</strong>。卡越多，batch 就越大，而大到一定程度以后，再加大 batch 几乎不能减少训练步数。另外，它也不管 activation，也就是留给 backward 用的中间结果。"
     },
     {
-      "math": "\\mathrm{AllReduce} = \\mathrm{AllGather}\\!\\circ\\!\\mathrm{ReduceScatter}, \\qquad \\frac{T_{\\text{bubble}}}{T_{\\text{useful}}} = \\frac{p-1}{m}, \\qquad \\text{Act}_{\\text{TP+SP}} = \\frac{34\\,sbh}{t}\\;\\text{bytes}"
+      "p": "所以大规模训练还要切模型本身。切法有两种，长处和短处刚好相反。<strong>Tensor parallelism</strong> 把每一层按宽度切开，不需要更大的 batch，但每层要停下来交换四次结果。有个实验从 8 张卡加到 16 张，通信出了机器，单卡速度一下子掉了 43%。<strong>Pipeline parallelism</strong> 让每张卡负责几层，要传的东西很少，慢链路也够用，但流水线开头灌满、结尾排空时，总有卡闲着。设有 \\(p\\) 段，batch 切成 \\(m\\) 份："
     },
     {
-      "p": "<strong>3D 与 4D 并行</strong>遵循一套由「单卡全局 batch（global batch per chip）」主导的清晰配法：先在高速域内用 TP+SP 或 EP，放不下再跨节点加 PP，剩余卡全部交给 DP，到了长上下文阶段再把部分 DP 换成 CP。从 32 卡到数万卡，从 Llama 3 405B 到 DeepSeek-V3 和 Qwen3，这套层级让单卡利用率始终大致持平。"
+      "math": "\\frac{\\text{空闲时间}}{\\text{有效时间}} \\;=\\; \\frac{p-1}{m}"
     },
     {
-      "callout": "整套并行方案其实只用两种货币计价：数据并行一族按 <strong>#params</strong> 算（DDP / ZeRO-1 / 2 是 \\(2\\times\\)，FSDP 是 \\(3\\times\\)），模型、expert 和 context 并行按 <strong>activation</strong>（\\(bsh\\)）算，一切都受同一道带宽悬崖支配。选并行布局，归根结底是在显存、带宽和 batch size 这三样稀缺资源里，挑你最花得起的那一项。",
+      "p": "8 段配 8 份，浪费的时间几乎和干活的时间一样多；切成 56 份，就只有八分之一。所以 pipeline 同样想要大 batch。像 DeepSeek-V3 的 DualPipe 这样的新调度会重叠 forward 和 backward 来进一步压缩气泡，代价是占用更多 activation 显存。"
+    },
+    {
+      "p": "没有哪种方法是免费的，所以要把每一种用在它便宜的地方。机器内部用 tensor parallelism，最多 8 张卡；装不下就用 pipeline 加机器，直到装得下；剩下的卡全部用来做 data parallelism。Llama 3 405B 就是这么做的：8 &times; 16 &times; 128 = 16,384 张 GPU。"
+    },
+    {
+      "p": "新一代模型换了切的对象，思路没变。MoE 把一个个完整的 expert 放在不同的卡上，让 token 自己跑过去。输入特别长时，就用 <strong>context parallelism</strong> 直接切序列。Llama 3 训练到 131K token 时，模型副本从 128 份减到 8 份，腾出来的卡让每条序列分摊到 16 张 GPU 上。"
+    },
+    {
+      "callout": "以后看到一种新的并行方案，先问它花掉的是什么：<strong>显存</strong>、<strong>带宽</strong>，还是 <strong>batch size</strong>。这里的每种方法，都是省下其中一样，拿另一样来付账。",
       "kind": "insight"
     }
   ]

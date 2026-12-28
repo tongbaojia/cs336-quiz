@@ -19,7 +19,7 @@
 
 **Question:** Given a model, how "good" is it?
 
-Before choosing training data, we must decide what behavior we want. Percy Liang's central thesis is that **there is no one true evaluation** (`lecture_12.py:28,373`). Evaluation steers the field; its **core challenge** (`lecture_12.py:42`) is translating an **abstract construct** (intelligence, helpfulness, reasoning, safety) into a **concrete metric** without losing validity under optimization pressure.
+Before choosing training data, we must decide what behavior we want. The central thesis is that **there is no one true evaluation** (`lecture_12.py:28,373`). The **core challenge** (`lecture_12.py:42`) is to turn an **abstract construct** (intelligence, helpfulness, reasoning, safety) into a **concrete metric** that still measures it once people optimize for the number.
 
 Four distinct operational definitions of "good" yield different rankings (`lecture_12.py:44–57`):
 1. **Aggregate benchmarks:** composite capability scores (Artificial Analysis Intelligence Index).
@@ -42,7 +42,7 @@ A language model defines a probability distribution $p(x)$ over sequences of tok
 - **Classic in-distribution paradigm:** train on a dataset's train split, evaluate perplexity on its test split (Penn Treebank/WSJ, WikiText-103, One Billion Word Benchmark). Pure CNNs+LSTMs improved 1BW perplexity from **51.3 → 30.0** ([Jozefowicz et al., 2016](https://arxiv.org/abs/1602.02410)).
 - **GPT-2 shift (2019):** trained on WebText (40 GB text linked from Reddit) and evaluated **zero-shot** (out-of-distribution) on standard datasets. Transfer beat in-domain specialists on small datasets (PTB: 35.76 vs. 46.54), not on large ones (1BW: 42.16 vs. 21.8).
 - **"Perplexity is all you need" (maximalist view):** expected cross-entropy decomposes as $H(t) + D_{\text{KL}}(t \| p)$, so perplexity reaches its unique floor $\exp(H(t))$ in nats (the lecture says "$H(t)$" for short) iff $p = t$, in which case $p(\text{solution} \mid \text{problem})$ solves every task.
-- **"Perplexity is maybe more than you need":** in *"Stanford was founded in 1885"*, full-sequence perplexity penalizes every token including irrelevant ones like *"founded"*. **Conditional perplexity** focuses scoring on the response: $p(\text{response} \mid \text{prompt})^{-1/|\text{response}|}$ (note `lecture_12.py:90` omits the minus sign; see §9).
+- **"Perplexity is maybe more than you need":** in *"Stanford was founded in 1885"*, full-sequence perplexity counts every token, including ones like *"founded"* that say little about knowledge. **Conditional perplexity** scores only the response: $p(\text{response} \mid \text{prompt})^{-1/|\text{response}|}$ (sign corrected; see §9).
 - **"Perplexity in disguise":** **LAMBADA** (predict the final word of a passage requiring broad context) and **HellaSwag** (multiple-choice sentence completion by likelihood).
 - **Leaderboard trust warning:** a perplexity leaderboard must *trust* submitted models to output valid normalized probabilities summing to 1, whereas downstream task accuracy inspects black-box generated text.
 - **Tokenizer comparability:** Per-token perplexity depends on vocabulary granularity. Comparing models with different tokenizers requires normalizing by raw UTF-8 bytes (**bits-per-byte**, BPB); see [Lecture 01](01-overview-tokenization.md).
@@ -55,12 +55,12 @@ A language model defines a probability distribution $p(x)$ over sequences of tok
 | **GPQA** ([Rein et al., 2023](https://arxiv.org/abs/2311.12022)) | "Google-proof" 4-choice Q&A (448 questions in main set) written by **61 PhD contractors** from Upwork | PhD experts: **65%**; non-experts (30 min + Google): **34%**; GPT-4: **39%** (`lecture_12.py:130–135`) |
 | **Humanity's Last Exam (HLE)** ([Phan et al., 2025](https://arxiv.org/abs/2501.14249)) | **2,500 questions**, multimodal, MC + short-answer | **$500K prize pool** + co-authorship; filtered by frontier LLMs across multiple review stages (`lecture_12.py:139–144`) |
 
-*Note on MC scoring (companion supplement):* Answer-letter scoring ($p(\text{'A'})$ vs. $p(\text{'B'})$) tests symbol binding and differs from cloze/answer-text likelihood (which requires length normalization by token/byte, or unconditional PMI normalization as in GPT-3). The same weights on MMLU can move by several points across harnesses and shot counts; a [2023 Hugging Face analysis](https://huggingface.co/blog/open-llm-leaderboard-mmlu) traced large gaps (e.g., LLaMA-65B: 63.7% on HELM vs. 48.8% on EleutherAI) to letter vs. full-text scoring.
+*Note on MC scoring (companion supplement):* three rules are in use. (1) Compare the probabilities of the letters A–D. (2) Compare the likelihood of each full answer text, normalized by tokens, by bytes, or by the option's unconditional likelihood (as in GPT-3). (3) Let the model generate, then parse its choice. The rule can move the score a lot: in a [2023 Hugging Face comparison](https://huggingface.co/blog/open-llm-leaderboard-mmlu), the same LLaMA-65B weights scored **63.6%** with the original MMLU code, **63.7%** with HELM, and **48.8%** with the EleutherAI harness of January 2023. The first two look for the answer letter; the third compared the likelihood of the letter plus the full answer text. The harness has been updated since.
 
 ### 3.3 Chat Benchmarks & Judges (Open-Ended)
 Prompt example (`lecture_12.py:157`): *"I would like to make a beet salad with goat cheese. What kind of herbs would work well and what would not work well?"* — no single ground-truth string.
 - **Arena AI (formerly Chatbot Arena)** ([Chiang et al., 2024](https://arxiv.org/abs/2403.04132)): Random internet visitor submits a real prompt, sees anonymized responses from two random models, and votes on which is better. Elo / Bradley–Terry ratings are fit by maximum likelihood (`lecture_12.py:165–182`). Dynamic and does not require every model to answer every prompt, *but* uncontrolled user population (bias/spam), conflates style with correctness, and rewards **sycophancy** when users cannot verify answers.
-- **AlpacaEval / AlpacaEval 2.0** ([Dubois et al., 2024](https://arxiv.org/pdf/2404.04475)): **805 instructions**; win rate vs. GPT-4 Preview judged by GPT-4 Preview (potential self-preference bias). Early LLM judges favored longer responses, causing leaderboard gaming; **AlpacaEval 2.0** uses regression-based length debiasing, raising Spearman correlation with Arena from 0.94 to 0.98 (`lecture_12.py:184–192`).
+- **AlpacaEval** ([Dubois et al., 2024](https://arxiv.org/pdf/2404.04475)): **805 instructions**; win rate vs. GPT-4 Preview judged by GPT-4 Preview (potential self-preference bias). The judge favored longer responses, which invited gaming. The **length-controlled** win rate in AlpacaEval 2.0 fits a regression and predicts the preference with the length difference set to zero, raising Spearman correlation with Arena from 0.94 to 0.98 (`lecture_12.py:184–192`).
 - **WildBench** ([Lin et al., 2024](https://arxiv.org/pdf/2406.04770)): **1,024 examples** sourced from **1M human-chatbot conversations**; GPT-4 Turbo judge with a **checklist** (CoT for judging), strongly correlated with Arena (`lecture_12.py:194–199`).
 - **IFEval** ([Zhou et al., 2023](https://arxiv.org/abs/2311.07911); companion supplement): programmatic verifiable format constraints (cheap, automated, ignores semantic quality).
 - **Takeaways:** Pairwise comparisons between similar answers carry higher signal than absolute ratings; rubrics/checklists improve reliability for both human and LM judges; swap-and-average cancels position bias.
@@ -69,9 +69,9 @@ Prompt example (`lecture_12.py:157`): *"I would like to make a beet salad with g
 $$\text{Agent} = \text{Language Model} + \text{Agent Scaffold}$$
 Evaluating what LMs **do** (tool use, multi-turn iteration) always scores the model and scaffold together (`lecture_12.py:212,254`).
 - **SWE-Bench** ([Jimenez et al., 2023](https://arxiv.org/abs/2310.06770)): **2,294 tasks** across **12 Python repositories**; given codebase + issue, submit a PR graded by unit tests.
-- **Terminal-Bench** ([arXiv:2601.11868](https://arxiv.org/abs/2601.11868)): universal computer terminal environments; **229 tasks** crowdsourced from 93 contributors (**89 tasks** in Terminal-Bench 2.0), graded by container end-state tests.
+- **Terminal-Bench** ([arXiv:2601.11868](https://arxiv.org/abs/2601.11868)): universal computer terminal environments; **229 tasks** crowdsourced from 93 contributors (**89 tasks** in Terminal-Bench 2.0), graded by container end-state tests. The authors estimate that an expert needs under an hour for 48.6% of the 2.0 tasks and under a day for 95.9%.
 - **CyBench** ([Zhang et al., 2024](https://arxiv.org/abs/2408.08926)): **40 Capture the Flag (CTF)** cybersecurity tasks; uses human first-solve time as difficulty proxy.
-- **MLE-Bench** ([Chan et al., 2024](https://arxiv.org/abs/2410.07095)): **75 Kaggle competitions** requiring data processing, model training, and experimentation.
+- **MLE-Bench** ([Chan et al., 2024](https://arxiv.org/abs/2410.07095)): **75 Kaggle competitions** requiring data processing, model training, and experimentation. The scaffold effect is large: GPT-4o won a medal in **8.7%** of competitions with AIDE, **4.4%** with OpenHands, and **0.8%** with MLAB.
 - **Four modern agent scaffold pillars** (`lecture_12.py:244–249`):
   1. **Explicit planning:** maintain a todo list that gets checked off.
   2. **Hierarchical delegation:** sub-agents run in clean, scoped contexts and return only results.
@@ -88,12 +88,12 @@ Evaluating what LMs **do** (tool use, multi-turn iteration) always scores the mo
 ### 3.6 Safety Benchmarks & Dual-Use
 - **HarmBench** ([Mazeika et al., 2024](https://arxiv.org/abs/2402.04249)): **510 harmful behaviors** violating laws or norms.
 - **AIR-Bench** ([Zeng et al., 2024](https://arxiv.org/abs/2407.17436)): regulatory frameworks and company policies; **314 risk categories, 5,694 prompts**.
-- **Jailbreaking — GCG** (Greedy Coordinate Gradient; [Zou et al., 2023](https://arxiv.org/pdf/2307.15043)): discrete optimization of adversarial suffixes that transfer from open-weight models (Llama) to closed APIs (GPT-4).
+- **Jailbreaking — GCG** (Greedy Coordinate Gradient; [Zou et al., 2023](https://arxiv.org/pdf/2307.15043)): discrete optimization of adversarial suffixes on open-weight models (Vicuna and Guanaco, both LLaMA fine-tunes) that transfer to closed APIs. GPT-4 complied with 8% of plain harmful requests and about half of those with an attack.
 - **Contextual & dual-use risks:** safety varies across laws, politics, and norms and covers hallucinations, sycophancy, crime assistance, inequality, and critical-thinking erosion. Capable cybersecurity agents (e.g., **Mythos**) are **dual-use**: equally capable of offensive intrusion and defensive penetration testing (`lecture_12.py:306–311`).
 
 ### 3.7 Realism (Ecological Validity) & Validity (Contamination & Quality)
 - **Ecological validity:** how well an evaluation captures real-world use (`lecture_12.py:315–335`):
-  - **GDPVal** (OpenAI, [arXiv:2510.04374](https://arxiv.org/pdf/2510.04374)): **44 occupations** from top **9 US GDP sectors**, authored by professionals with ~14 years experience.
+  - **GDPval** (OpenAI, [arXiv:2510.04374](https://arxiv.org/pdf/2510.04374)): **44 occupations** from top **9 US GDP sectors**, authored by professionals with ~14 years experience.
   - **MedHELM** ([arXiv:2505.23802](https://arxiv.org/abs/2505.23802)): **121 clinical tasks** from **29 clinicians**, mixing public and private datasets.
   - **Clio** (Anthropic, [arXiv:2412.13678](https://arxiv.org/abs/2412.13678)): uses LMs to aggregate usage patterns from real user chats without exposing private text.
   - *Core tension:* realism and privacy directly conflict.
@@ -145,7 +145,7 @@ With $P(A \succ B) = \sigma(\beta_A - \beta_B)$, $R = \frac{400}{\ln 10}\beta \a
 - 95% normal-approximation accuracy margin on $n$ independent questions: $\pm 1.96\sqrt{p(1-p)/n}$.
 - Unbiased $\text{pass@}k$ estimator (Chen et al., 2021) for $c$ passing samples out of $n \ge k$:
 $$\widehat{\text{pass@}k} = \mathbb{E}_{\text{problems}}\!\left[1 - \frac{\binom{n - c}{k}}{\binom{n}{k}}\right] = \mathbb{E}_{\text{problems}}\!\left[1 - \prod_{i=n-c+1}^{n}\left(1 - \frac{k}{i}\right)\right]$$
-Compare $\text{pass@}k$ or majority-vote scores only at matched test-time compute budget $n$.
+Compare $\text{pass@}k$ scores only at the same $k$, and majority-vote scores only at the same number of samples.
 
 ---
 
@@ -173,7 +173,7 @@ def bits_per_byte(logits, targets, n_bytes):
 2. **Do not confuse ARC and ARC-AGI:** AI2 Reasoning Challenge (grade-school science MC) vs. François Chollet's ARC-AGI (abstraction puzzles / interactive environments).
 3. **Agent benchmark attribution:** swapping the scaffold (planning, delegation, file memory, context engineering) moves SWE-Bench/Terminal-Bench scores on identical model weights (`lecture_12.py:254`).
 4. **Realism vs. privacy:** the most ecologically valid evaluations (clinical records, internal codebases, live chats) often cannot be published (`lecture_12.py:335`).
-5. **LM-judge conflicts of interest:** AlpacaEval judged win rate against GPT-4 Preview *with* GPT-4 Preview; verbosity bias invited gaming until length-controlled regression (AlpacaEval 2.0).
+5. **LM-judge conflicts of interest:** AlpacaEval judges the win rate against GPT-4 Preview *with* GPT-4 Preview, and it rewarded long answers until the length-controlled win rate.
 6. **Fresh-eval timestamps are not airtight:** copying across the web means post-cutoff timestamps do not guarantee zero contamination (`lecture_12.py:355`).
 
 ---
@@ -199,7 +199,7 @@ def bits_per_byte(logits, targets, n_bytes):
 | **Chat / Arena** | Chatbot Arena, IFEval, WildBench ($r = 0.95$) | Renamed **Arena AI**; adds explicit **Elo equation** and **AlpacaEval 2.0** length debiasing; drops standalone IFEval block |
 | **Agents** | SWE-Bench, CyBench, MLE-Bench | Adds **Terminal-Bench** (229 tasks, 89 in v2.0) and 4-part **agent scaffold** breakdown |
 | **Reasoning** | ARC-AGI-1 & ARC-AGI-2 | Adds **ARC-AGI-3** (March 2026 interactive environments) |
-| **Realism** | Clio, MedHELM | Adds **GDPVal** (OpenAI, 44 occupations / 9 sectors); fixes MedHELM arXiv link |
+| **Realism** | Clio, MedHELM | Adds **GDPval** (OpenAI, 44 occupations / 9 sectors); fixes MedHELM arXiv link |
 | **Validity** | Routes 1–2 (exchangeability, reporting norms) | Adds **Route 3 (fresh evals: LiveCodeBench, UncheatableEval)**, **Route 4 (private evals)**, and **Docent** for trace auditing |
 | **Safety** | HarmBench, AIR-Bench, GCG, US/UK AISI, capability vs. propensity | Trims AISI section; cites **Mythos** as dual-use cybersecurity agent example |
 
@@ -208,6 +208,7 @@ def bits_per_byte(logits, targets, n_bytes):
 ## 9. Errata in the Official Materials
 
 - Spring 2026 [`lecture_12.py:90`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_12.py#L90): conditional perplexity is written as `p(response | prompt)^(1/|response|)`. That is the geometric-mean *probability*; perplexity is its reciprocal, so the exponent should be $-1/|\text{response}|$.
+- Spring 2026 [`lecture_12.py:304`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_12.py#L304): GCG is said to transfer from "Llama". The transferred suffixes in the paper were optimized on Vicuna and Guanaco, which are fine-tunes of LLaMA.
 - Spring 2025 [`lecture_12.py:328`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_12.py#L328): the MedHELM link pointed to Clio (`2412.13678`); fixed in 2026 to [arXiv:2505.23802](https://arxiv.org/abs/2505.23802).
 
 ---
@@ -217,4 +218,4 @@ def bits_per_byte(logits, targets, n_bytes):
 - **Official lecture source:** [`lecture_12.py`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_12.py) (Spring 2025 archive: [`lecture_12.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_12.py))
 - **Community notes:** [narain1 (Spring 2026)](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-12.md), [Qihong Ruan (Spring 2025)](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec12.md)
 - **Companion lesson and quiz:** [Lecture 12](https://tongbaojia.github.io/cs336-quiz/lecture.html?id=12)
-- Key papers cited: MMLU ([2009.03300](https://arxiv.org/abs/2009.03300)), MMLU-Pro ([2406.01574](https://arxiv.org/abs/2406.01574)), GPQA ([2311.12022](https://arxiv.org/abs/2311.12022)), HLE ([2501.14249](https://arxiv.org/abs/2501.14249)), Chatbot Arena ([2403.04132](https://arxiv.org/abs/2403.04132)), LC-AlpacaEval ([2404.04475](https://arxiv.org/pdf/2404.04475)), WildBench ([2406.04770](https://arxiv.org/pdf/2406.04770)), SWE-Bench ([2310.06770](https://arxiv.org/abs/2310.06770)), Terminal-Bench ([2601.11868](https://arxiv.org/abs/2601.11868)), CyBench ([2408.08926](https://arxiv.org/abs/2408.08926)), MLE-Bench ([2410.07095](https://arxiv.org/abs/2410.07095)), HarmBench ([2402.04249](https://arxiv.org/abs/2402.04249)), AIR-Bench ([2407.17436](https://arxiv.org/abs/2407.17436)), GCG ([2307.15043](https://arxiv.org/pdf/2307.15043)), Clio ([2412.13678](https://arxiv.org/abs/2412.13678)), MedHELM ([2505.23802](https://arxiv.org/abs/2505.23802)), GDPVal ([2510.04374](https://arxiv.org/pdf/2510.04374)), Contamination Exchangeability ([2310.17623](https://arxiv.org/pdf/2310.17623)), Platinum Benchmarks ([2502.03461](https://arxiv.org/abs/2502.03461)), DataComp-LM ([2406.11794](https://arxiv.org/abs/2406.11794)).
+- Key papers cited: MMLU ([2009.03300](https://arxiv.org/abs/2009.03300)), MMLU-Pro ([2406.01574](https://arxiv.org/abs/2406.01574)), GPQA ([2311.12022](https://arxiv.org/abs/2311.12022)), HLE ([2501.14249](https://arxiv.org/abs/2501.14249)), Chatbot Arena ([2403.04132](https://arxiv.org/abs/2403.04132)), LC-AlpacaEval ([2404.04475](https://arxiv.org/pdf/2404.04475)), WildBench ([2406.04770](https://arxiv.org/pdf/2406.04770)), SWE-Bench ([2310.06770](https://arxiv.org/abs/2310.06770)), Terminal-Bench ([2601.11868](https://arxiv.org/abs/2601.11868)), CyBench ([2408.08926](https://arxiv.org/abs/2408.08926)), MLE-Bench ([2410.07095](https://arxiv.org/abs/2410.07095)), HarmBench ([2402.04249](https://arxiv.org/abs/2402.04249)), AIR-Bench ([2407.17436](https://arxiv.org/abs/2407.17436)), GCG ([2307.15043](https://arxiv.org/pdf/2307.15043)), Clio ([2412.13678](https://arxiv.org/abs/2412.13678)), MedHELM ([2505.23802](https://arxiv.org/abs/2505.23802)), GDPval ([2510.04374](https://arxiv.org/pdf/2510.04374)), Contamination Exchangeability ([2310.17623](https://arxiv.org/pdf/2310.17623)), Platinum Benchmarks ([2502.03461](https://arxiv.org/abs/2502.03461)), DataComp-LM ([2406.11794](https://arxiv.org/abs/2406.11794)).

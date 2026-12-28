@@ -10,36 +10,36 @@ registerLecture({
     "PPO",
     "DPO"
   ],
-  "overview": "Pretraining produces a broad next-token predictor (GPT-3), not a controllable assistant (ChatGPT). Lecture 15 covers the artisanal data and optimization stack that bridges that gap — <strong>supervised fine-tuning (SFT)</strong> from FLAN to agentic tool-use traces, <strong>mid-training</strong> in the learning-rate decay phase, <strong>RLHF preference data</strong> across human experts and AI judges, <strong>PPO</strong> and its closed-form supervised sibling <strong>DPO</strong>, and the twin hazards of <strong>reward over-optimization</strong> and <strong>mode collapse</strong>.",
+  "overview": "A pretrained model continues text. This lecture turns it into an assistant that follows instructions. <strong>Supervised fine-tuning (SFT)</strong> trains on example answers, and <strong>mid-training</strong> moves some of that data into the end of pretraining. <strong>RLHF</strong> learns from human comparisons instead, through <strong>PPO</strong> or the simpler <strong>DPO</strong>. The last section shows what goes wrong when a learned reward is optimized too hard.",
   "sections": [
     {
       "id": "base-to-instruct",
       "title": "From base model to instruction follower",
       "blocks": [
         {
-          "p": "Pretraining maximizes likelihood over web text, giving a model that <em>continues</em> documents rather than following complex instructions or respecting safety boundaries. Post-training does not manufacture intelligence from a weak base model; it extracts and steers behaviors already latent in pretraining. This lecture moves from a GPT-3-style base model to an instruction-following assistant; Lecture 16 takes the next step to reasoning models."
+          "p": "Ask a base model a question and it may answer it. It may also write three more questions, because both are plausible web text. Pretraining taught it to <em>continue</em> documents. Post-training draws out and steers abilities that pretraining already put there, so that the model does what you ask. This lecture gets from GPT-3 to something like ChatGPT; Lecture 16 goes on to reasoning models."
         },
         {
-          "p": "Unlike architecture or systems design, frontier post-training is artisanal and poorly documented. Algorithms are public, while data mixtures, rubrics, and quality-control pipelines are trade secrets — and most open-source recipes rely heavily on distillation from stronger models. Older pre-ChatGPT papers such as Stiennon et al. (2020), Anthropic HH (Bai et al. 2022), and InstructGPT (Ouyang et al. 2022) therefore still provide the clearest public look at annotation instructions and RLHF mechanics."
+          "p": "The algorithms are public. The data mixtures, rating instructions and quality control mostly are not, and many open recipes lean on answers from stronger models. That is why the lecture still uses papers from 2020 to 2022, such as InstructGPT: they show how the labeling was actually done."
         },
         {
-          "p": "The canonical pipeline (InstructGPT) has two stages: <strong>imitation</strong> (supervised fine-tuning, SFT) followed by <strong>optimization</strong> (RLHF). Mechanically, SFT is standard teacher-forced cross-entropy on curated \\((x, y)\\) pairs, usually with the loss masked to assistant tokens only so the prompt acts purely as conditioning:"
+          "p": "InstructGPT set the basic order. First <strong>imitate</strong> good answers (SFT), then <strong>optimize</strong> for what people prefer (RLHF). Newer recipes start feeding in instruction data at the end of pretraining (mid-training) and add RL for reasoning (Lecture 16). SFT itself is the pretraining loss on pairs of a prompt \\(x\\) and a good answer \\(y\\), usually counted only on the answer's tokens:"
         },
         {
           "math": "\\mathcal{L}_{\\mathrm{SFT}}(\\theta) \\;=\\; -\\,\\mathbb{E}_{(x,y)\\sim\\mathcal{D}}\\!\\left[\\,\\sum_{t=1}^{|y|}\\log \\pi_\\theta\\!\\left(y_t \\mid x,\\, y_{<t}\\right)\\right]"
         },
         {
-          "callout": "Because SFT uses the exact same next-token loss as pretraining, almost all leverage lives in the <strong>training data</strong>. Conceptually, SFT works best as persona, format, and interface selection — pulling out capabilities the base model already acquired during pretraining.",
+          "callout": "SFT uses the same next-token loss as pretraining, so nearly everything depends on the <strong>data</strong>. It is best at choosing persona, format and interface, and works with abilities the base model already has.",
           "kind": "key"
         }
       ]
     },
     {
       "id": "sft-data",
-      "title": "SFT data: evolution, style, hallucinations, and safety",
+      "title": "SFT data: style, hallucination and safety",
       "blocks": [
         {
-          "p": "Open instruction-tuning corpora trace three clear shifts: from terse NLP benchmarks to conversational prose (<em>chattiness</em>), toward richer expert <em>detail</em>, and most recently toward structured <em>tool use</em> and agent traces:"
+          "p": "Open instruction data has moved from terse academic tasks to chat, then to longer and more detailed answers, and recently to tool use and agent traces:"
         },
         {
           "table": {
@@ -78,7 +78,7 @@ registerLecture({
           }
         },
         {
-          "p": "On modern multi-turn agent traces, the assistant writes only a small fraction of the context while system prompts, tool lists, and file outputs make up the rest. Masking the loss to assistant turns (including tool calls and turn-ending tokens) stops the model from spending most of its gradient practicing to hallucinate user requests and file contents:"
+          "p": "In an agent trace, the assistant writes only a small part of the text. The rest is system prompt, tool lists and file contents. So the loss is counted only on the assistant's turns, including tool calls and the token that ends a turn. Without this mask, most of the gradient would teach the model to invent user requests and file contents:"
         },
         {
           "anim": "lossmask"
@@ -87,23 +87,23 @@ registerLecture({
           "h": "Style is not capability"
         },
         {
-          "p": "Instruction corpora differ dramatically in verbosity: in Wang et al. (2023), average completion length spans <strong>31.2</strong> for Flan V2 and <strong>64.6</strong> for Alpaca up to <strong>212.5</strong> for OpenAssistant and <strong>357.8</strong> for ShareGPT. Preference evaluations are heavily confounded by style — Dubois et al. (2023) found humans preferred longer outputs <strong>62%</strong> of the time (simulated GPT judges <strong>64%</strong>) and outputs with bulleted lists <strong>69%</strong> of the time. On LLaMA 13B, Flan V2 achieved <strong>50.6%</strong> MMLU (0-shot) but only <strong>3.2%</strong> AlpacaEval win rate, whereas ShareGPT got <strong>49.3%</strong> MMLU and <strong>70.5%</strong> AlpacaEval. Separate style control from capability control when evaluating post-training."
+          "p": "Longer answers win comparisons. In AlpacaFarm (Dubois et al. 2023), people preferred the longer answer <strong>62%</strong> of the time, and simulated GPT judges <strong>64%</strong>. Now fine-tune LLaMA 13B on two datasets (Wang et al. 2023). ShareGPT's answers average 358 tokens, Flan V2's only 31. On AlpacaEval, where a GPT judge compares answers, the ShareGPT model wins 70.5% and the Flan model 3.2%. On MMLU, a knowledge test, they score 49.3% and 50.6%. A preference score alone cannot tell you which model knows more, so measure style and capability separately."
         },
         {
           "h": "Tail knowledge and hallucination"
         },
         {
-          "p": "Consider an OpenAssistant answer about monopsony that ends with an academic citation (<em>Bivens &amp; Mishel 2013</em>). Training on it teaches two things at once: that specific fact, and the behavioral template 'emit a formal citation when asked.' Schulman (2023) argued that cloning answers the base model does not know teaches the <em>behavior</em> of hallucination. Gekhman et al. (2024; cited as 2023 on the slides) confirmed this on closed-book QA: unknown facts are fitted much more slowly than known ones, and once training pushes past ~10 epochs to fit them, dev accuracy drops as hallucination rises. Policy-dependent RL feedback can in principle reward citations only when the model's internal state knows the fact, though RL cannot create knowledge that is absent."
+          "p": "One OpenAssistant answer about monopsony ends with a citation, <em>Bivens &amp; Mishel 2013</em>. Training on it teaches two things: that one fact, and the habit of ending with a citation. If the base model has never seen the paper, the habit is the easier one to learn. Gekhman et al. (2024) measured this on closed-book questions. Unknown facts were learned much more slowly than known ones, and once training ran long enough to fit them, the model got worse at other questions. RL can do better in principle, since it rewards a citation only when the model gets it right, but it cannot supply missing knowledge."
         },
         {
-          "callout": "Adding factually <strong>correct</strong> SFT demonstrations can still lower truthfulness. When the base model lacks the tail fact, it generalizes the confident citation format faster than the knowledge, and applies that format to future questions it cannot answer.",
+          "callout": "A factually <strong>correct</strong> example can still make a model less truthful. If the base model lacks the fact, it learns the confident format and uses it on questions it cannot answer.",
           "kind": "pitfall"
         },
         {
           "h": "Safety tuning: violation rate vs. false refusal"
         },
         {
-          "p": "Safety SFT navigates a Pareto trade-off between <strong>violation rate</strong> (complying with malicious prompts) and <strong>false refusal rate</strong> (refusing benign queries such as 'how do I kill a Python process?'). Larger models separate adversarial from borderline prompts more cleanly (Llama 3 70B dominates 8B across the curve). Tulu 3 exposes a full open safety pipeline: mining real user interactions from <strong>WildChat</strong> (1M chat logs) and jailbreak tactics (WildTeaming) to build ~64k safety examples across CoCoNot (10,983), WildJailbreak (26,356), and WildGuardMix (26,356). Yet first-order steering is remarkably data-efficient: Bianchi et al. (2023) showed just <strong>~500</strong> targeted safety examples sharply cut unsafe compliance across malicious, hate-speech, and harm benchmarks, even though fine-grained long-tail policies still demand scale."
+          "p": "Safety tuning has two error rates. The <strong>violation rate</strong> counts harmful requests the model helps with. The <strong>false refusal rate</strong> counts harmless ones it declines, such as 'how do I kill a Python process?'. Lowering one tends to raise the other, and larger models separate the two kinds of request better. The first gains are cheap: about <strong>500</strong> safety examples sharply cut harmful answers in Bianchi et al. (2023). The borderline cases take more. Tulu 3 uses about 64,000 examples, many of them built from jailbreak tactics found in real chat logs."
         }
       ]
     },
@@ -112,20 +112,20 @@ registerLecture({
       "title": "Mid-training: scaling instruction data in the decay phase",
       "blocks": [
         {
-          "p": "At small academic scale, SFT is a standard gradient-descent loop. When you have large compute and want to scale up instruction, math, and code supervision without catastrophic forgetting, the modern solution is <strong>mid-training</strong> (or two-phase training), publicized in MiniCPM and JetMoE and now standard across frontier models:"
+          "p": "Suppose you have far more instruction, math and code data than a short SFT run can use. Training on it alone for a long time makes the model forget what pretraining taught it. <strong>Mid-training</strong> mixes this data into the last part of pretraining instead, while the learning rate is falling. MiniCPM and JetMoE described it in 2024, and it is now common practice:"
         },
         {
           "list": [
-            "<strong>Stage 1 (stable pretraining):</strong> train on broad web and code corpora at the peak learning rate.",
-            "<strong>Stage 2 (mid-training / LR decay):</strong> mix curated high-quality data and instruction corpora directly into the pretraining stream during learning-rate annealing, typically with <em>unmasked</em> next-token prediction.",
-            "<strong>Stage 3 (final SFT):</strong> run a short, focused response-masked SFT round."
+            "<strong>Stable pretraining:</strong> broad web text and code at the peak learning rate.",
+            "<strong>Mid-training (learning-rate decay):</strong> the same stream, with curated and instruction data mixed in. The loss usually covers every token.",
+            "<strong>Final SFT:</strong> a short run on conversations, with the loss only on the assistant's turns."
           ]
         },
         {
-          "p": "MiniCPM's published mixture shows the shift clearly. Its stable stage is bulk web and code (25% CommonCrawl Chinese, 25% Code Pretrain, 24% Dolma, 15% C4, 8% Pile, 1% each Open Web Math, ArXiv, and peS2o). Its decay stage cuts raw web share and injects Wikipedia (6.7%), mixed SFT (4.8%), Baidu Baike (4.5%), Code SFT (3.8%), Knowledge SFT, UltraChat, Math SFT, and Stack Exchange QA. Because modern 'base' models already train on chat corpora during decay, the line between pretraining and post-training has largely blurred."
+          "p": "MiniCPM published both mixtures. The stable stage is web text, code and a little math and science. In the decay stage the raw web share shrinks, and Wikipedia (6.7%), mixed SFT data (4.8%) and code SFT data (3.8%) come in. So a modern 'base' model has already seen chat data, and the line between pretraining and post-training is blurry."
         },
         {
-          "callout": "<strong>Decay as a data-mixture lab.</strong> Because the decay stage is far shorter than full pretraining (teams can run roughly 10 decay ablations for the cost of one full pretraining run) and sits closest to deployment at low learning rate, labs ablate candidate domains during decay, rank downstream gains, and feed those quality signals back into the main pretraining mix. You still cannot pretrain solely on high-quality sources like Wikipedia or Stack Exchange because they run out of tokens.",
+          "callout": "<strong>The decay stage is also a cheap data lab.</strong> It is much shorter than pretraining, so a team can test roughly 10 mixtures for the price of one full run, and use the results to improve the main pretraining mix too. Training on the best sources alone is not an option, because there is not enough Wikipedia.",
           "kind": "insight"
         }
       ]
@@ -135,7 +135,7 @@ registerLecture({
       "title": "From imitation to optimization, and RLHF data",
       "blocks": [
         {
-          "p": "SFT is generative modeling: fit \\(\\hat{p}(y\\mid x) \\approx p^*(y\\mid x)\\) to imitate a demonstrator distribution, errors included. RLHF shifts to <strong>optimization</strong>: treat the LM as a policy and maximize expected reward \\(\\mathbb{E}_{y\\sim\\pi}[R(x,y)]\\). A reward-maximizing policy no longer has to preserve the full distribution — it can put all its mass on a single high-scoring answer."
+          "p": "SFT imitates. Its target is the distribution of answers that people wrote, mistakes included. RLHF optimizes. It treats the model as a <strong>policy</strong>, something that acts and gets a score, and maximizes the expected reward \\(\\mathbb{E}_{y\\sim\\pi}[R(x,y)]\\). Nothing in that goal asks it to keep the whole distribution: it may put all its mass on one high-scoring answer."
         },
         {
           "table": {
@@ -152,7 +152,7 @@ registerLecture({
               ],
               [
                 "Supervision",
-                "gold demonstrations (write the answer)",
+                "demonstrations (write the answer)",
                 "pairwise or scalar preferences (judge answers)"
               ],
               [
@@ -169,84 +169,96 @@ registerLecture({
           }
         },
         {
-          "h": "Why optimize: the generation–verification gap"
+          "h": "Why optimize: judging is easier than writing"
         },
         {
-          "p": "People do not always write the output they prefer when judging. In Zhang et al. (2023) on news summarization, overall preference split evenly (<strong>50.4%</strong> freelance writers vs. <strong>49.6%</strong> Instruct Davinci, with low inter-annotator agreement \\(\\alpha=0.07\\)), and one annotator who had written reference summaries still preferred the LM's summaries <strong>57.0%</strong> of the time. In domains such as mathematical proofs (e.g., DeepSeekMath-V2), verifying an answer is also dramatically easier than generating it."
+          "p": "People can recognize a better answer than they can write, and they don't always write what they would prefer. In a news-summarization study (Zhang et al. 2023), raters compared summaries by paid freelance writers with a language model's and split almost evenly, 50.4% to 49.6%. One of the raters had also written summaries for the study, and still chose the model's 57% of the time. In math the gap is clearer: checking a proof is usually much easier than finding one. This is the <strong>generation–verification gap</strong>."
         },
         {
-          "h": "Collecting preference data: rubrics, experts, and pitfalls"
+          "h": "Collecting preference data"
         },
         {
-          "p": "A standard RLHF pipeline samples multiple completions from the SFT model (often at temperature 1) and asks raters to compare them. InstructGPT asked raters to balance <em>helpful, truthful, and harmless</em>; leaked Google Bard guidelines scored <em>helpfulness</em> and <em>presentation</em> on a Likert scale (and sparked a labor dispute over fact-checking long answers in under a minute)."
+          "p": "The usual setup samples several answers from the SFT model and asks raters which is better. InstructGPT's raters looked for <em>helpful, truthful and harmless</em> answers. Working conditions limit what such labels can say: Google Bard's raters protested that they had to fact-check long answers in under a minute."
         },
         {
-          "p": "Modern annotation is a two-tier <strong>pyramid</strong> rather than purely low-wage crowdwork. An Oxford Economics survey of ScaleAI/Outlier workers (\\(n\\approx 911\\)) found <strong>44%</strong> held bachelor's degrees, <strong>32%</strong> master's, and <strong>9%</strong> PhDs, with modal age 35–44. For white-collar tasks, labs recruit bespoke specialists — OpenAI's Project Stagecraft (via Handshake AI) hired 3,000–4,000 freelancers at \\(\\ge\\)$50/hr, with highly skilled legal, medical, and engineering experts earning midpoints around <strong>$115–$120/hr</strong> — even as low-paid overseas crowdwork (<$2/hr for toxicity filtering) persists."
+          "p": "Cheap crowdwork still exists, but more of the work now goes to educated and specialist raters. In a survey of one platform, Scale AI's Outlier, 44% had a bachelor's degree, 32% a master's and 9% a doctorate. Highly skilled legal, medical and engineering raters in the US earn roughly $115 to $120 an hour. Three problems remain:"
         },
         {
           "list": [
-            "<strong>Verification &amp; covert AI use:</strong> preventing remote raters from pasting prompts into an LLM is notoriously hard, and inter-annotator agreement measures <em>variance</em>, not <em>bias</em> (if everyone uses the same LLM, agreement is high while bias is hidden).",
-            "<strong>Demographic imprint:</strong> Santurkar et al. (2023) showed base models aligned closest to Protestant/Catholic poll distributions, whereas RLHF models shifted toward Buddhist, Hindu, and atheist opinions — mirroring InstructGPT's annotator pool (heavily Southeast Asian and US West Coast). Subtle preferences can also transfer subliminally through synthetic data.",
-            "<strong>Experts vs. crowdworkers:</strong> Hosking, Blunsom, and Bartolo (2024) found crowdworkers missed <strong>16.2%–22.3%</strong> more factuality errors than experts on assertive responses, while overweighting surface formatting."
+            "<strong>Hidden AI use:</strong> raters can paste the task into a chatbot, and it is hard to stop them. High agreement does not rule it out. Agreement measures <em>variance</em>, and raters who all ask the same model share its <em>bias</em>.",
+            "<strong>Who the raters are:</strong> on opinion polls, base models answered most like Protestant and Catholic respondents, while RLHF models moved toward Buddhist, Hindu and atheist ones (Santurkar et al. 2023). About half of InstructGPT's labelers were Southeast Asian.",
+            "<strong>Confident errors:</strong> crowdworkers reported fewer factual errors than experts did, by 16 percentage points on normal answers and 22 points on answers written in an assertive tone (Hosking et al. 2024)."
           ]
         },
         {
-          "h": "AI feedback (RLAIF) and length amplification"
+          "h": "AI feedback (RLAIF)"
         },
         {
-          "p": "Strong LMs are surprisingly effective pairwise judges: GPT-4 reached <strong>0.98</strong> Spearman rank correlation (\\(R^2=0.87\\)) with human system rankings at roughly <strong>10× lower cost</strong>. Open projects catching up to the frontier — UltraFeedback, Zephyr 7B (after human vendor labeling proved too slow and costly), and Tulu 3 (scoring 4 criteria with GPT-4o) — rely heavily on AI feedback, while Constitutional AI (Bai et al. 2022) bootstraps safety via self-critique, revision, and RLAIF. Pushing <em>beyond</em> the frontier still requires human specialists or verifiable environments. Both human and AI preferences also drive severe <strong>length amplification</strong> (Chen et al. 2024; Singhal et al. 2024, where RLHF expanded a 59-token SFT answer into a 243-token one)."
+          "p": "Human labels are slow and expensive, so many projects let a strong model be the judge. In AlpacaFarm, ranking systems by simulated GPT votes gave nearly the same order as human votes (Spearman correlation 0.98) at roughly a tenth of the cost. Zephyr 7B and Tulu 3 were trained on AI preferences. Constitutional AI also has the model critique and revise its own answers against written principles. This is a good way to catch up with a stronger model. Getting past it needs human experts or tasks a program can check."
+        },
+        {
+          "p": "Human and AI judges share one weakness: both like length. In one example, RLHF turned a 59-token answer into a 243-token one (Singhal et al. 2024)."
         }
       ]
     },
     {
       "id": "reward-modeling",
-      "title": "Reward modeling, KL leash, and PPO",
+      "title": "Reward model, KL leash and PPO",
       "blocks": [
         {
-          "p": "Given pairwise preferences \\((x, y_w, y_l)\\), we fit a scalar reward model \\(r_\\phi\\) under the <strong>Bradley-Terry</strong> choice model (Stiennon et al. 2020), turning reward differences into preference probabilities via a sigmoid:"
+          "p": "You cannot maximize a pile of comparisons directly. The <strong>Bradley-Terry</strong> model turns them into scores. Each answer gets a scalar reward \\(r_\\phi\\), and the chance that one answer beats another depends only on the difference. A gap of 0 is a coin flip; a gap of 2 means the better answer wins about 88% of the time:"
         },
         {
           "math": "P\\!\\left(y_w \\succ y_l \\mid x\\right) \\;=\\; \\sigma\\!\\left(r_\\phi(x,y_w)-r_\\phi(x,y_l)\\right) \\;=\\; \\frac{1}{1+\\exp\\!\\left(-\\left(r_\\phi(x,y_w)-r_\\phi(x,y_l)\\right)\\right)}"
         },
         {
+          "p": "The <strong>reward model</strong> is a language model with a scalar output, trained to make the observed choices likely:"
+        },
+        {
           "math": "\\mathcal{L}_{\\mathrm{RM}}(\\phi) \\;=\\; -\\,\\mathbb{E}_{(x,\\,y_w,\\,y_l)\\sim\\mathcal{D}}\\!\\left[\\log \\sigma\\!\\left(r_\\phi(x,y_w)-r_\\phi(x,y_l)\\right)\\right]"
         },
         {
-          "p": "Next, optimize the LM policy \\(\\pi_\\theta\\) against \\(r_\\phi\\). Because \\(r_\\phi\\) is only reliable near the SFT data it was trained on, unconstrained maximization quickly drifts off-distribution and exploits RM blind spots. Adding a <strong>reverse-KL penalty</strong> to the frozen SFT reference policy \\(\\pi_{\\mathrm{ref}}\\) keeps the policy on a leash:"
+          "p": "Now train the policy to maximize \\(r_\\phi\\). The reward model has only seen answers close to what the SFT model writes, so a policy that wanders off finds answers it scores far too high. The remedy is to charge for wandering. The <strong>KL divergence</strong> measures how far the policy's distribution is from a reference, here the frozen SFT model \\(\\pi_{\\mathrm{ref}}\\):"
         },
         {
           "math": "\\max_{\\pi_\\theta}\\;\\; \\mathbb{E}_{x\\sim\\mathcal{D}}\\!\\left[\\,\\mathbb{E}_{y\\sim\\pi_\\theta(\\cdot\\mid x)}\\!\\left[r_\\phi(x,y)\\right] \\;-\\; \\beta\\,\\mathbb{D}_{\\mathrm{KL}}\\!\\left(\\pi_\\theta(\\cdot\\mid x)\\;\\|\\;\\pi_{\\mathrm{ref}}(\\cdot\\mid x)\\right)\\right]"
         },
         {
-          "callout": "\\(\\beta\\) sets the leash tightness. Reverse KL \\(\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\) is estimated on-policy from \\(y\\sim\\pi_\\theta\\) and is mode-seeking: it heavily penalizes putting mass where \\(\\pi_{\\mathrm{ref}}\\approx 0\\). Too small a \\(\\beta\\) lets the policy exploit RM errors; too large pins it to SFT.",
+          "callout": "\\(\\beta\\) sets how tight the leash is: too small and the policy exploits the reward model's errors, too large and it stays the SFT model. The policy comes first in this KL (the 'reverse' direction). It can therefore be estimated from the policy's own samples, and it punishes answers that \\(\\pi_{\\mathrm{ref}}\\) finds very unlikely.",
           "kind": "key"
         },
         {
           "chart": "leash"
         },
         {
-          "p": "In iterative RLHF, sampling from the updated policy exposes those blind spots so new human labels can close them:"
+          "p": "The other remedy is fresh labels. Samples from the updated policy show where the reward model is wrong, and new comparisons correct it:"
         },
         {
           "anim": "rlhfloop"
         },
         {
-          "h": "Optimizing on-policy: Policy Gradients → TRPO → PPO"
+          "h": "Policy gradient, TRPO, PPO"
         },
         {
-          "p": "Maximizing \\(\\mathbb{E}_{\\pi_\\theta}[r_\\phi]\\) treats generation as a contextual bandit with a terminal reward (plus a per-token KL penalty). Vanilla policy gradients are unbiased but high-variance and demand fresh, expensive rollouts on every step. <strong>TRPO</strong> reuses a rollout batch for multiple updates using importance ratios \\(\\rho_t = \\pi_\\theta/\\pi_{\\theta_{\\mathrm{old}}}\\) subject to a local KL trust region \\(\\le \\delta\\). <strong>PPO</strong> (Schulman et al. 2017) replaces that constrained step with a cheap clipped surrogate:"
+          "p": "The reward scores finished text, and you cannot backpropagate through the sampling step that produced it. The <strong>policy gradient</strong> avoids this: sample answers, then raise the log-probability of each in proportion to its reward."
         },
         {
           "math": "\\nabla_\\theta\\,\\mathbb{E}_{z\\sim\\pi_\\theta}\\!\\left[R(z)\\right] \\;=\\; \\mathbb{E}_{z\\sim\\pi_\\theta}\\!\\left[\\,R(z)\\,\\nabla_\\theta \\log \\pi_\\theta(z)\\,\\right]"
         },
         {
-          "math": "\\mathcal{L}_{\\mathrm{PPO}}(\\theta) = \\mathbb{E}_t\\!\\left[\\min\\!\\left(\\rho_t\\,\\hat{A}_t,\\; \\mathrm{clip}\\!\\left(\\rho_t,\\,1-\\epsilon,\\,1+\\epsilon\\right)\\hat{A}_t\\right)\\right], \\quad \\rho_t = \\frac{\\pi_\\theta(a_t\\mid s_t)}{\\pi_{\\theta_{\\mathrm{old}}}(a_t\\mid s_t)}"
+          "p": "This is noisy, and every update needs new samples, which are slow to generate. <strong>TRPO</strong> reuses one batch for several updates. It reweights by the ratio \\(\\rho_t\\) of new to old probability and limits the KL between the old and new policies. Enforcing that limit is complicated, so <strong>PPO</strong> (Schulman et al. 2017) clips the ratio instead. It maximizes:"
         },
         {
-          "p": "Stiennon et al. (2020) initialize a separate value network (critic) from the RM so value updates do not corrupt the policy early in training. InstructGPT adds a pretraining log-likelihood mix \\(+\\gamma\\,\\mathbb{E}_{x\\sim\\mathcal{D}_{\\mathrm{pretrain}}}[\\log\\pi_\\theta(x)]\\) (<strong>PPO-ptx</strong>) to curb regressions on public NLP benchmarks, achieving the landmark result that human raters preferred its <strong>1.3B</strong> model to <strong>175B</strong> GPT-3."
+          "math": "L^{\\mathrm{CLIP}}(\\theta) = \\mathbb{E}_t\\!\\left[\\min\\!\\left(\\rho_t\\,\\hat{A}_t,\\; \\mathrm{clip}\\!\\left(\\rho_t,\\,1-\\epsilon,\\,1+\\epsilon\\right)\\hat{A}_t\\right)\\right], \\quad \\rho_t = \\frac{\\pi_\\theta(a_t\\mid s_t)}{\\pi_{\\theta_{\\mathrm{old}}}(a_t\\mid s_t)}"
         },
         {
-          "callout": "Keep the two KL roles distinct: \\(\\beta\\,\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\) is a <strong>global</strong> anchor to the frozen SFT model, whereas TRPO's trust region (approximated by PPO's clip \\(\\epsilon\\)) is a <strong>local</strong> step bound around the rollout policy \\(\\pi_{\\theta_{\\mathrm{old}}}\\). PPO's operational pain — 4 models in memory (actor, critic, ref, RM), rollouts, and sensitive hyperparameters — motivates DPO (next) and critic-free GRPO (Lecture 16; full PyTorch mechanics in the Extra policy-gradients lecture).",
+          "p": "The <strong>advantage</strong> \\(\\hat{A}_t\\) says how much better things went than expected. The expectation comes from a second network, the <strong>critic</strong>. For a good token (\\(\\hat{A}_t>0\\)), raising \\(\\rho_t\\) above \\(1+\\epsilon\\) earns nothing more, so the gradient there is zero."
+        },
+        {
+          "p": "InstructGPT also mixes the pretraining loss back in (<strong>PPO-ptx</strong>), because RLHF alone made the model worse at standard NLP tasks. Raters preferred the resulting 1.3B model to the 175B GPT-3."
+        },
+        {
+          "callout": "<strong>What PPO gives and what it costs.</strong> It scores fresh answers from the current policy, and it works with any scalar reward. In return you hold four large models in memory (policy, critic, reference, reward model), wait for slow generation and tune sensitive hyperparameters. Note the two separate limits: the KL penalty is a <strong>global</strong> anchor to the frozen SFT model, and the clip is a <strong>local</strong> limit around the policy that generated the batch. These costs led to DPO (next) and to GRPO, which has no critic (Lecture 16).",
           "kind": "connection"
         }
       ]
@@ -256,22 +268,25 @@ registerLecture({
       "title": "DPO: RLHF without the reward model",
       "blocks": [
         {
-          "p": "Can we drop PPO and on-policy rollouts altogether? Simple shortcuts underperform: prepending <code>[GOOD]</code>/<code>[BAD]</code> control tokens in SFT, training only on preferred answers, or sampling 1,024 completions and taking the best under an RM either ignore the winner–loser contrast or burn huge inference compute. <strong>DPO</strong> (Rafailov et al. 2023) removes both the explicit reward model and the rollout loop with one clean assumption: let \\(\\pi\\) range <em>nonparametrically</em> over all distributions. The KL-regularized objective then has a closed-form maximizer (the same exponential-tilting identity used in Kimi k1.5), which we invert for the <strong>implied reward</strong>:"
+          "p": "Can you skip RL? People tried simpler routes. Put a <code>[GOOD]</code> or <code>[BAD]</code> token in front of answers and run SFT, or run SFT on the preferred answers only: neither worked well. Sample 1,024 answers and keep the one the reward model likes best: this works, but you pay for 1,024 generations on every request."
+        },
+        {
+          "p": "<strong>DPO</strong> (Rafailov et al. 2023) removes the reward model and the sampling loop. Assume the policy can be any distribution at all (<em>nonparametric</em>). The KL-regularized objective then has an exact solution: take the reference and multiply each answer's probability by \\(e^{r/\\beta}\\), then normalize. Read the formula backwards and every policy has an <strong>implied reward</strong>:"
         },
         {
           "math": "\\pi^{\\star}(y\\mid x) = \\frac{1}{Z(x)}\\,\\pi_{\\mathrm{ref}}(y\\mid x)\\,\\exp\\!\\left(\\tfrac{1}{\\beta}\\,r(x,y)\\right) \\;\\;\\Longrightarrow\\;\\; r(x,y) = \\beta\\log\\frac{\\pi^{\\star}(y\\mid x)}{\\pi_{\\mathrm{ref}}(y\\mid x)} + \\beta\\log Z(x)"
         },
         {
-          "p": "Plug this implied reward into the Bradley-Terry likelihood. Because the intractable partition function \\(Z(x)\\) depends only on the prompt \\(x\\), it cancels in \\(r(x,y_w)-r(x,y_l)\\), leaving a supervised logistic loss directly in \\(\\pi_\\theta\\):"
+          "p": "Put this reward into Bradley-Terry. The normalizer \\(Z(x)\\) sums over all possible answers and cannot be computed, but it depends only on the prompt, so it cancels in \\(r(x,y_w)-r(x,y_l)\\). What remains is a supervised loss on preference pairs:"
         },
         {
           "math": "\\mathcal{L}_{\\mathrm{DPO}}(\\theta) = -\\,\\mathbb{E}_{(x,y_w,y_l)\\sim\\mathcal{D}}\\!\\left[\\log\\sigma\\!\\left(\\beta\\log\\frac{\\pi_\\theta(y_w\\mid x)}{\\pi_{\\mathrm{ref}}(y_w\\mid x)} - \\beta\\log\\frac{\\pi_\\theta(y_l\\mid x)}{\\pi_{\\mathrm{ref}}(y_l\\mid x)}\\right)\\right]"
         },
         {
-          "math": "\\nabla_\\theta\\mathcal{L}_{\\mathrm{DPO}}(\\theta) = -\\,\\beta\\,\\mathbb{E}_{(x,y_w,y_l)\\sim\\mathcal{D}}\\!\\left[\\sigma\\!\\left(\\hat r_\\theta(x,y_l)-\\hat r_\\theta(x,y_w)\\right)\\!\\left(\\nabla_\\theta\\log\\pi_\\theta(y_w\\mid x)-\\nabla_\\theta\\log\\pi_\\theta(y_l\\mid x)\\right)\\right], \\quad \\hat r_\\theta(x,y)=\\beta\\log\\frac{\\pi_\\theta(y\\mid x)}{\\pi_{\\mathrm{ref}}(y\\mid x)}"
+          "p": "The gradient shows what this does. Raise the winner \\(y_w\\), lower the loser \\(y_l\\), and weight the pair by how badly the implied reward ranks it now:"
         },
         {
-          "p": "The gradient form is the clearest way to read DPO: take a positive step on \\(y_w\\) and a negative step on \\(y_l\\), scaled by how badly the implied reward currently mis-ranks the pair:"
+          "math": "\\nabla_\\theta\\mathcal{L}_{\\mathrm{DPO}}(\\theta) = -\\,\\beta\\,\\mathbb{E}_{(x,y_w,y_l)\\sim\\mathcal{D}}\\!\\left[\\sigma\\!\\left(\\hat r_\\theta(x,y_l)-\\hat r_\\theta(x,y_w)\\right)\\!\\left(\\nabla_\\theta\\log\\pi_\\theta(y_w\\mid x)-\\nabla_\\theta\\log\\pi_\\theta(y_l\\mid x)\\right)\\right], \\quad \\hat r_\\theta(x,y)=\\beta\\log\\frac{\\pi_\\theta(y\\mid x)}{\\pi_{\\mathrm{ref}}(y\\mid x)}"
         },
         {
           "code": "import torch.nn.functional as F\n\n# per-sequence summed log-probs (COMPLETION tokens only; prompt & padding masked;\n# ref_logp_* computed under frozen pi_ref with torch.no_grad())\nlogr_w = policy_logp_w - ref_logp_w   # log [ pi_theta(y_w|x) / pi_ref(y_w|x) ]\nlogr_l = policy_logp_l - ref_logp_l   # log [ pi_theta(y_l|x) / pi_ref(y_l|x) ]\nmargin = beta * (logr_w - logr_l)     # implicit-reward margin (r_hat_w - r_hat_l)\nloss   = -F.logsigmoid(margin).mean() # init (pi == ref): -logsigmoid(0) == ln 2 ≈ 0.693",
@@ -284,59 +299,93 @@ registerLecture({
           "chart": "dpopush"
         },
         {
-          "h": "DPO in practice: outer loops, variants, and PPO comparisons"
+          "h": "DPO in practice"
         },
         {
-          "p": "Production open models such as Llama 3 pair DPO with an <strong>expert-iteration outer loop</strong>: generate \\(K\\) candidates per prompt, rejection-sample with an RM into fresh SFT data, run DPO on pairwise preferences, and repeat across rounds. Two notable variants evaluated in Tulu 3 adjust the margin: <strong>SimPO</strong> drops \\(\\pi_{\\mathrm{ref}}\\) entirely, using length-averaged log-probabilities \\(\\frac{\\beta}{|y|}\\log\\pi_\\theta(y\\mid x)\\) minus a target margin \\(\\gamma\\); <strong>length-normalized DPO</strong> keeps \\(\\pi_{\\mathrm{ref}}\\) but divides each log-ratio by \\(|y|\\) to curb length hacking."
+          "p": "DPO needs two models and an ordinary training loop, so it spread quickly. Two variants change the score. <strong>Length-normalized DPO</strong> divides each log-ratio by the answer's length \\(|y|\\), so a long answer no longer gets a large score from its length alone. <strong>SimPO</strong> also drops the reference model: it compares \\(\\frac{\\beta}{|y|}\\log\\pi_\\theta(y\\mid x)\\) for the two answers and asks for a margin \\(\\gamma\\)."
         },
         {
-          "callout": "<strong>Empirical results are fragile.</strong> Even from the same research group (AI2), Ivison et al. (2024) found well-tuned PPO (<strong>62.8</strong>) beat DPO (<strong>61.0</strong>), whereas Tulu 3's sweep put length-normalized DPO (<strong>57.3</strong>) ahead of PPO (<strong>55.5</strong>), standard DPO (<strong>55.2</strong>), and SimPO (<strong>52.9</strong>). The practical takeaway: contrastive preference gradients are a strong, simple default, and tuning details often outweigh the choice of optimizer.",
+          "p": "The weakness is stale data. The pairs came from an earlier model, and as the policy moves it trains on answers it would no longer write. The loss also sees only the margin, which can grow while <em>both</em> answers become less likely. Llama 3 therefore ran DPO in an outer loop of six rounds: sample from the current model, add the best answers to the SFT data, collect new preference pairs, train again."
+        },
+        {
+          "table": {
+            "head": [
+              "Method",
+              "Models in memory",
+              "Pros",
+              "Cons"
+            ],
+            "rows": [
+              [
+                "<strong>PPO</strong>",
+                "4 (policy, critic, reference, reward model)",
+                "trains on its own fresh answers; works with any scalar reward",
+                "memory, slow generation, delicate tuning"
+              ],
+              [
+                "<strong>Offline DPO</strong> and its variants",
+                "2 (policy, reference); 1 for SimPO",
+                "one supervised loss; no reward model, critic or sampling",
+                "pairs go stale; margin can grow while \\(\\pi_\\theta(y_w\\mid x)\\) falls"
+              ],
+              [
+                "<strong>Iterated DPO</strong> (Llama 3)",
+                "2 during DPO, plus a reward model between rounds",
+                "pairs come from a recent policy, without PPO's machinery",
+                "needs new samples and new preference labels each round"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "<strong>Which one wins?</strong> Two studies from the same institute (AI2) disagree. In Ivison et al. (2024), PPO beat DPO on a 13B model, 62.2 to 61.0. In Tulu 3's comparison, SimPO (at most 52.9), DPO (55.2) and PPO (at most 55.5) all scored below the 55.7 of the model they started from. Only length-normalized DPO beat it, with 57.3, and it was also tuned the most. Data and tuning can matter more than the choice of algorithm.",
           "kind": "insight"
         }
       ]
     },
     {
       "id": "pitfalls",
-      "title": "Reward over-optimization, mode collapse, and calibration",
+      "title": "Over-optimization, mode collapse and calibration",
       "blocks": [
         {
-          "p": "RLHF optimizes a learned <em>proxy</em>, and proxies obey Goodhart's law: push hard enough and proxy reward keeps climbing while true quality turns downward."
+          "p": "The reward model stands in for what people want. Push on it hard enough and its score keeps rising while real quality falls. This is Goodhart's law: a measure that becomes a target stops being a good measure."
         },
         {
-          "callout": "<strong>Reward-model over-optimization.</strong> Gao et al. (2023) measured scaling laws across 3M–3B proxy RMs trained on noiseless labels from a synthetic 'gold' RM: proxy and gold still diverge as KL grows (due to finite RM capacity and data), larger RMs delay the turn, and a KL penalty behaves like early stopping rather than lifting the gold-vs-KL frontier. AlpacaFarm (Dubois et al. 2023) observed the same rise-and-fall across Expert Iteration, Best-of-\\(n\\), and PPO under human preferences and noisy LM judges, but not under a noiseless single-prompt GPT-4 judge — confirming preference noise is a second major driver.",
+          "callout": "<strong>Measured in a controlled setting.</strong> Gao et al. (2023) let a 6B 'gold' reward model play the human, trained smaller proxies on its labels, and optimized against the proxies. As the policy moved away from its start, the proxy's score kept rising while the gold score rose and then fell. Larger proxies delayed the fall. A KL penalty only acted like stopping early. AlpacaFarm saw the same rise and fall with human labels, and with simulated labels that had noise added, but not with a clean GPT-4 judge. So label noise is a second cause.",
           "kind": "pitfall"
         },
         {
           "chart": "goodhart"
         },
         {
-          "h": "Mode collapse, entropy loss, and uncalibration"
+          "h": "Mode collapse and lost calibration"
         },
         {
-          "p": "Because RLHF turns a generative model into a reward-maximizing policy, probability mass collapses onto a few high-scoring responses. Models lose diversity, drop sharply in output entropy (Santurkar et al. showed <code>text-davinci-003</code> spiking near zero entropy), and lose calibration by default. In the GPT-4 technical report, RLHF PPO cut accuracy slightly from <strong>0.82</strong> to <strong>0.78</strong> while degrading expected calibration error (ECE) tenfold from <strong>0.007</strong> to <strong>0.074</strong>; Anthropic's 52B RLHF model similarly became severely overconfident at \\(T=1\\) and required temperature scaling (\\(T=2.5\\)) to recover calibration."
+          "p": "A policy that maximizes reward has no reason to stay varied. Its probability piles up on a few high-scoring answers, and its output becomes repetitive. It also loses <strong>calibration</strong>. A calibrated model that says 80% is right 80% of the time. On an MMLU subset, GPT-4's expected calibration error (the average gap between confidence and accuracy) went from 0.007 before post-training to 0.074 after it. For Anthropic's 52B RLHF model, raising the temperature to 2.5 repaired most of the damage."
         },
         {
           "list": [
-            "Keep the KL budget tight and <strong>early-stop</strong> on an independent evaluation metric, not proxy reward.",
-            "<strong>Ensemble</strong> reward models or add length/uncertainty controls to resist exploiting any single RM's blind spots.",
-            "Mix in pretraining loss (PPO-ptx) to limit regressions on general capabilities."
+            "Limit the KL, and <strong>stop early</strong> using a measure that is independent of the reward model.",
+            "Combine several reward models, or penalize length, so that one model's blind spot pays less.",
+            "Mix in the pretraining loss (PPO-ptx) to protect general skills."
           ]
         },
         {
-          "callout": "Over-optimization here comes from optimizing a <em>learned</em> reward, and mode collapse starves exploration. If we replace the learned RM with a <em>verifiable</em> reward (exact math answers, unit tests), we can scale RL compute much further — provided we preserve enough entropy to explore hard solutions. That is RLVR, the subject of Lecture 16.",
+          "callout": "Over-optimization happens because the reward is <em>learned</em>. When a program can check the answer, the reward is much harder to fool and RL can use far more compute, as long as the policy stays varied enough to explore. That is RLVR, the subject of Lecture 16.",
           "kind": "note"
         }
       ]
     }
   ],
   "takeaways": [
-    "Post-training is artisanal and data-dominated: SFT uses response-masked cross-entropy to surface latent pretraining behaviors across chat, detail, and agentic tool-use traces (Nemotron).",
-    "Style confounds preference evals (Flan V2: 50.6% MMLU / 3.2% AlpacaEval vs. ShareGPT: 49.3% / 70.5%; humans prefer longer answers 62% and lists 69% of the time); SFT on unknown tail facts induces hallucination (Gekhman et al.); ~500 targeted safety examples sharply cut unsafe compliance, balancing violation rate against false refusal.",
-    "Mid-training mixes high-quality and instruction data into the LR decay stage (unmasked, as in MiniCPM/JetMoE) before a short SFT round, scaling instruction tuning without forgetting and giving labs a ~10× cheaper ablation testbed for data mixtures.",
-    "RLHF shifts from imitation to reward maximization, exploiting the generation–verification gap (Zhang et al. 2023; proof checking) with preference data from a two-tier specialist pyramid ($50–$120/hr experts alongside crowdwork) and RLAIF judges (GPT-4 Spearman 0.98) — while guarding against demographic shifts, expert-vs-crowd gaps, and length inflation.",
-    "Bradley-Terry RM + reverse-KL leash \\(\\max\\,\\mathbb{E}[r_\\phi] - \\beta\\,\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\) is optimized on-policy with PPO/PPO-ptx (1.3B beat 175B GPT-3 on human preference), keeping the global \\(\\pi_{\\mathrm{ref}}\\) leash distinct from PPO's local clip around \\(\\pi_{\\theta_{\\mathrm{old}}}\\).",
-    "DPO inverts the nonparametric optimum \\(\\pi^*\\propto\\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\), cancelling \\(Z(x)\\) in Bradley-Terry for a supervised pairwise loss (init \\(\\ln 2\\approx 0.693\\)) whose gradient weights \\(\\nabla\\log\\pi(y_w)-\\nabla\\log\\pi(y_l)\\) by \\(\\sigma(\\hat r_l-\\hat r_w)\\); Llama 3 iterates it with rejection sampling, and Tulu 3 highlights SimPO and length-normalized DPO.",
-    "Learned-reward RLHF hits Goodhart over-optimization (Gao et al.; AlpacaFarm) and mode collapse — slashing entropy and degrading calibration (GPT-4 ECE 0.007 → 0.074) — setting up verifiable rewards in Lecture 16."
+    "Post-training steers abilities the base model already has. SFT uses the pretraining loss on example answers, counted on the assistant's tokens only, so the data decides the result.",
+    "Judges, human or AI, like long answers. A model can win 70.5% on AlpacaEval and know no more than one that wins 3.2%.",
+    "SFT on facts the base model doesn't know teaches the confident format without the fact. About 500 safety examples cut harmful answers sharply; watch false refusals at the same time.",
+    "Mid-training mixes curated and instruction data into the learning-rate decay stage. It adds much more of this data without forgetting, and makes data experiments about 10 times cheaper.",
+    "RLHF fits a Bradley-Terry reward model to comparisons, then maximizes \\(\\mathbb{E}[r_\\phi]-\\beta\\,\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\). It can beat the demonstrators because judging is easier than writing.",
+    "PPO reuses samples safely by clipping the probability ratio. It needs four large models; the KL leash to \\(\\pi_{\\mathrm{ref}}\\) and the clip around \\(\\pi_{\\theta_{\\mathrm{old}}}\\) are different limits.",
+    "DPO inverts \\(\\pi^*\\propto\\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\), so \\(Z(x)\\) cancels and a supervised loss on pairs is left. Its weakness is stale pairs, which is why Llama 3 repeats it over several rounds.",
+    "A learned reward optimized too hard goes up while quality goes down. RLHF also narrows the outputs and hurts calibration."
   ],
   "references": [
     {
@@ -428,12 +477,12 @@ registerLecture({
       "q": "On LLaMA 13B, two SFT mixes score ~50% on MMLU, yet one wins 70% on AlpacaEval while the other wins 3%, with completions 10× longer. What is the main lesson?",
       "options": [
         "AlpacaEval measures deeper reasoning that MMLU fails to capture",
-        "Style and verbosity strongly sway preference judges without raising capability",
-        "Longer completions always improve factual accuracy on open-ended tasks",
+        "Style and length sway preference judges without adding capability",
+        "Longer completions reliably boost factual accuracy on open-ended tasks",
         "Human raters are immune to length effects, unlike GPT-based judges"
       ],
       "answer": 1,
-      "explain": "Wang et al. saw Flan V2 (50.6% MMLU, 3.2% AlpacaEval) vs. ShareGPT (49.3% MMLU, 70.5% AlpacaEval), and Dubois et al. showed both humans (62%) and GPT judges (64%) favor longer outputs. Evaluate style separately from capability."
+      "explain": "ShareGPT and Flan V2 score 49.3% and 50.6% on MMLU, yet 70.5% and 3.2% on AlpacaEval. Equal knowledge and very different length point to style. It is tempting to say AlpacaEval sees deeper reasoning, but both humans (62%) and GPT judges (64%) are known to prefer the longer answer."
     },
     {
       "id": 3,
@@ -443,10 +492,10 @@ registerLecture({
         "The model learns the citation fast and repeats it on unrelated topics",
         "The model refuses future questions about papers it actually knows",
         "The model absorbs the new fact but forgets general formatting rules",
-        "The model generalizes the confident citation format and invents references"
+        "The model picks up the citing habit and makes up other references"
       ],
       "answer": 3,
-      "explain": "The template ('emit a formal citation') generalizes faster than an unknown tail fact. Gekhman et al. showed unknown facts are learned slowly and that fitting them drives up hallucination on other questions."
+      "explain": "'End with a citation' is easier to learn than a fact the base model has never seen. Claiming the citation is learned fast has it backwards: Gekhman et al. found that unknown facts are learned slowly, and that fitting them makes the model hallucinate more on other questions."
     },
     {
       "id": 4,
@@ -456,23 +505,23 @@ registerLecture({
         "False refusals on benign prompts that share sensitive keywords",
         "Loss of all coding and math ability from updating on 500 examples",
         "A sudden jump in output length across all non-safety prompts",
-        "Complete failure to refuse any jailbreak not seen verbatim in training"
+        "Failure to refuse any jailbreak not seen word for word in training"
       ],
       "answer": 0,
-      "explain": "Safety SFT balances violation rate against false refusal rate (for example, refusing 'how do I kill a Python process?'). Bianchi et al. showed ~500 examples give broad safety gains, while fine-grained boundaries still need broader data."
+      "explain": "The two error rates pull against each other: a model that refuses more also refuses questions such as 'how do I kill a Python process?'. Refusals do carry over to new harmful prompts, since Bianchi et al. saw broad gains from about 500 examples."
     },
     {
       "id": 5,
       "section": "Mid-training",
       "q": "Why do teams mix high-quality and instruction data into the learning-rate decay phase (mid-training) and run ablations there?",
       "options": [
-        "Decay runs mask prompt tokens, which cuts memory cost by half",
-        "Decay runs are ~10× shorter and curb forgetting while scaling SFT",
-        "High-quality corpora like Wikipedia have enough tokens for full pretraining",
-        "Mid-training removes the need for any preference optimization afterward"
+        "The loss skips prompt tokens there, which cuts memory cost by half",
+        "It adds instruction data with less forgetting, and tests cost ~10× less",
+        "High-quality sources like Wikipedia are large enough for all of pretraining",
+        "It teaches preferences directly, so RLHF or DPO is no longer needed"
       ],
       "answer": 1,
-      "explain": "Mixing instruction and curated data with pretraining text during decay scales instruction tuning without catastrophic forgetting, and shorter decay runs make data-mixture ablations affordable. Mid-training is unmasked and Wikipedia lacks tokens for full pretraining."
+      "explain": "Mixed with pretraining text at a falling learning rate, instruction data can grow without catastrophic forgetting, and the stage is short enough to compare mixtures. The loss usually covers all tokens there, Wikipedia is far too small, and final SFT and preference training still follow."
     },
     {
       "id": 6,
@@ -494,11 +543,11 @@ registerLecture({
       "options": [
         "Crowdworkers prefer bulleted lists over plain paragraphs in summaries",
         "A reward model fits its training pairs well but fails on new prompts",
-        "A writer prefers the language model's summary to the one they wrote",
+        "A rater who also wrote summaries mostly picks the model's instead",
         "A policy takes more compute to sample a summary than to score one"
       ],
       "answer": 2,
-      "explain": "In Zhang et al. (2023), a freelance writer who had written reference summaries preferred Instruct Davinci's summaries 57% of the time, showing judging can outstrip writing."
+      "explain": "In Zhang et al. (2023), one annotator who had also written summaries for the study preferred the model's over human ones 57% of the time: people can prefer what they would not write. The bulleted-list result shows a style bias in judging, and the sampling-versus-scoring compute gap is about models, not humans."
     },
     {
       "id": 8,
@@ -507,11 +556,11 @@ registerLecture({
       "options": [
         "Agreement only works for Likert scales and fails on pairwise rankings",
         "High agreement implies annotators had too much time per comparison",
-        "Crowdworkers always disagree with experts on formatting and style",
+        "Crowdworkers mostly disagree with experts on formatting and style",
         "Agreement measures variance, not shared bias or covert LLM use"
       ],
       "answer": 3,
-      "explain": "Inter-annotator agreement tracks consistency, not truth: all raters can share formatting bias, miss factuality errors on assertive outputs (Hosking et al. found 16–22% gaps vs. experts), or consult the same LLM."
+      "explain": "Agreement measures consistency. Raters can share the same bias, such as trusting a confident tone, or all ask the same chatbot. On assertive answers, crowdworkers reported 22 percentage points fewer factual errors than experts did (Hosking et al. 2024)."
     },
     {
       "id": 9,
@@ -550,7 +599,7 @@ registerLecture({
         "1.2, with zero gradient"
       ],
       "answer": 3,
-      "explain": "\\(\\min(1.5,\\,1.2)=1.2\\). Because the clipped branch is constant in \\(\\theta\\), this term removes the incentive to raise \\(\\rho\\) further without actively pulling it back."
+      "explain": "\\(\\min(1.5,\\,1.2)=1.2\\). The clipped branch is a constant, so its gradient is zero. Clipping removes the incentive to raise \\(\\rho\\) further; it does not pull \\(\\rho\\) back, which is why 'pulling lower' is wrong."
     },
     {
       "id": 12,
@@ -563,7 +612,7 @@ registerLecture({
         "The preference pairs, the critic, and the reward model"
       ],
       "answer": 1,
-      "explain": "DPO trains directly on preference pairs using \\(\\pi_\\theta\\) and the frozen \\(\\pi_{\\mathrm{ref}}\\), removing the explicit reward model, value critic, and on-policy sampling loop."
+      "explain": "DPO trains on preference pairs with the policy and the frozen \\(\\pi_{\\mathrm{ref}}\\). The reference stays because the loss compares each answer's probability with it. Only variants such as SimPO drop it too."
     },
     {
       "id": 13,
@@ -571,12 +620,12 @@ registerLecture({
       "q": "Why does DPO never have to evaluate the partition function \\(Z(x)\\) from \\(\\pi^*(y\\mid x)\\)?",
       "options": [
         "It equals 1 whenever \\(\\pi_\\theta\\) is initialized from \\(\\pi_{\\mathrm{ref}}\\)",
-        "It is independent of the prompt, so its gradient with respect to \\(\\theta\\) is zero",
+        "It is independent of the prompt, so its gradient in \\(\\theta\\) is zero",
         "It depends only on the prompt \\(x\\), so it cancels in \\(r(x,y_w)-r(x,y_l)\\)",
         "It is approximated by a single Monte Carlo sample from \\(\\pi_{\\mathrm{ref}}\\)"
       ],
       "answer": 2,
-      "explain": "The implied reward is \\(\\beta\\log(\\pi^*/\\pi_{\\mathrm{ref}})+\\beta\\log Z(x)\\). Because \\(Z(x)\\) is identical for \\(y_w\\) and \\(y_l\\) on the same prompt, it cancels in the Bradley-Terry difference."
+      "explain": "The implied reward is \\(\\beta\\log(\\pi^*/\\pi_{\\mathrm{ref}})+\\beta\\log Z(x)\\). \\(Z(x)\\) does change with the prompt, but both answers in a pair share the same prompt, so it cancels in the difference."
     },
     {
       "id": 14,
@@ -602,20 +651,20 @@ registerLecture({
         "Both scores fall immediately because the KL term dominates"
       ],
       "answer": 1,
-      "explain": "Even with noiseless gold labels, finite proxy RM capacity and data let the policy find outputs the proxy over-scores (Goodhart's law): proxy reward keeps climbing while gold quality turns down."
+      "explain": "The policy finds answers the proxy scores too high, so the proxy keeps climbing while the gold score turns down (Goodhart's law). Claiming the gold score keeps rising while the proxy falls swaps the two. The gold labels had no noise here, so a small proxy with limited data is enough to cause it."
     },
     {
       "id": 16,
       "section": "Pitfalls",
       "q": "GPT-4's expected calibration error jumped from 0.007 (pretrained) to 0.074 after RLHF PPO, and RLHF models show sharp entropy drops. Why does this happen?",
       "options": [
-        "Bradley-Terry rewards only accept two tokens per prompt, shrinking the vocabulary",
-        "The KL leash forces the model to copy the SFT distribution with lower confidence",
-        "Masking prompt tokens during SFT removes the model's ability to estimate probabilities",
-        "Maximizing reward concentrates mass on high-scoring modes rather than modeling a distribution"
+        "Bradley-Terry scores two answers at a time, which shrinks the vocabulary",
+        "The KL leash makes the model copy the SFT distribution less confidently",
+        "Masking prompt tokens in SFT removes the ability to estimate probabilities",
+        "Maximizing reward piles mass on a few answers, whatever their true odds"
       ],
       "answer": 3,
-      "explain": "RLHF optimizes a policy for expected reward rather than matching a data distribution, causing mode collapse, lower entropy, and overconfident, uncalibrated probabilities — which also hurts exploration in later RLVR."
+      "explain": "Pretraining rewards honest probabilities. RLHF rewards only the score, so mass moves to the highest-scoring answers and confidence stops matching accuracy. The KL leash works against this by holding the policy near the SFT model."
     }
   ]
 });

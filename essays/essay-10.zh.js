@@ -4,22 +4,25 @@ registerEssayZh(10, {
   "read": 3,
   "blocks": [
     {
-      "p": "一块 H100 在 BF16 下能跑到约 989 TFLOP/s，可生成文本时，它大部分时间都闲着，在等显存。推理的核心瓶颈在于搬运字节，而不在算力本身。推理分成两个阶段，脾气正好相反，难的只有一个。"
+      "p": "一块 H100 每秒能做约 990 万亿次运算，但只为一个用户生成文本时，用上的还不到 1%。瓶颈在显存带宽。以 Llama 2 13B 为例，每生成一个 token，都要把 26 GB 权重完整读一遍，而读进来的每个字节平均只做约一次运算。要让这块芯片满负荷工作，每个字节得对应约 295 次运算。"
     },
     {
-      "p": "<strong>Prefill</strong> 一次吃进整个 prompt：一个大 matmul，和训练一样是 compute-bound，它决定了 <strong>time-to-first-token</strong>（TTFT）。<strong>Decode</strong> 则一次只吐出一个 token，而 token \\(t{+}1\\) 必须等 token \\(t\\)，没法在时间维度上并行。每一步都要把<em>整个</em>模型从 HBM 里读一遍，只为做一次矩阵-向量乘法：arithmetic intensity 约为 1，而 H100 要约 295 FLOPs/byte 才吃得饱。更糟的是，batching 能救 MLP 的 intensity（\\(I \\approx B\\)），因为所有序列共用同一份权重；却救不了 MHA 的 decode attention，它始终停在 \\(S/(S{+}1) < 1\\)（即便换成 group size 为 \\(G\\) 的 GQA 也仍 \\(< G\\)），因为每条序列都有自己的 cache。"
+      "p": "读 prompt 时没有这个问题。所有 token 都是已知的，权重读一遍就能同时处理全部 token。这个阶段叫 <strong>prefill</strong>，算力能用满。写回答的阶段叫 <strong>decode</strong>：后一个 token 要等前一个出来才能算，所以每个 token 都得重新读一遍权重。"
     },
     {
-      "p": "除了权重之外，很快占据带宽大头的是 <strong>KV cache</strong>：每一层、每个 KV head、每个历史 token 的 key 和 value 都存下来，省去 \\(O(T^3)\\) 的重复计算。以 Llama 2 13B 为例，batch 64、context 1,024 时，光 KV cache 就有 <strong>53.7 GB</strong>（50.0 GiB），是 <strong>26.0 GB</strong> 权重的两倍多，合计 79.7 GB，刚好顶到 80 GB H100 的上限。受限于显存带宽的 decode 延迟正比于每步读取的字节数除以 HBM 带宽，所以在这个 batch size 下，真正决定账单的是 cache。"
+      "p": "最容易想到的办法是把很多用户合成一个 batch，分摊每次读权重的开销。这在一定范围内有效：按只考虑带宽的简单模型估算，batch 为 64 时总吞吐提高约 22 倍，每个用户等一个 token 的时间变成 3 倍。再往上，显存就不够了。为了不重算前文，模型要给每个对话保存一份 <strong>KV cache</strong>，每 1,024 个 token 占 0.84 GB。64 份就是 53.7 GB，是权重的两倍，80 GB 的显存就此占满。而且 cache 是每个对话独有的，batch 再大也分摊不了。"
     },
     {
-      "p": "所有有损的捷径，削减的都是这些字节。<strong>GQA</strong> 和 <strong>MQA</strong> 让多个 query 共享 KV head；DeepSeek 的 <strong>MLA</strong> 把 key 和 value 投影到 512 维低秩 latent 外加 64 维解耦 RoPE，DeepSeek-V4 又进一步用稀疏和压缩注意力撑起 1M 上下文；<strong>量化</strong>（FP8、INT4、GPTQ）让每次读权重的字节数更少，AWQ 则根据 activation 找出最关键的约 0.1–1% 权重 channel，在统一 INT4 量化前先放大对应权重、同时按相同比例缩小输入 activation 以压低舍入误差；结构化 <strong>pruning 加 distillation</strong> 则直接剪掉冗余结构再把精度修回来。还有一招是<em>无损</em>的，直接利用 prefill 与 decode 的不对称：<strong>speculative sampling</strong> 先让便宜的 draft model 猜 \\(k\\) 个 token，再由 target model 一次并行验证全部 \\(k\\) 个，权重只读一遍；经过修正的 rejection sampling 保证输出分布与目标分布 \\(q(x)\\) 完全一致。"
+      "p": "所以现在的做法沿三个方向继续推进。第一，<strong>少读一些字节</strong>。Grouped-query attention（GQA）让几个 query head 共用一组 key 和 value，简单，但精度可能略降。DeepSeek 的 MLA 只缓存一个压缩后的小向量，大小约为完整 cache 的 1/57，质量基本不降，代价是模型结构更复杂。权重也可以从 16 bit 压到 8 bit 或 4 bit。早期直接这么做，大模型会坏掉：少数特别大的 activation 把量化范围撑得很宽，其余数值的精度就没了。AWQ 这类方法会专门保护与这些 activation 相乘的权重。"
     },
     {
-      "p": "真实流量还有最后一重麻烦：请求异步到达，长短不一，还常常共享前缀。于是 serving 引擎把推理做成了一个操作系统。<strong>Continuous batching</strong> 每个 decode step 都重新组 batch，序列一完成就移出，配合 <strong>selective batching</strong> 把长短不一的 token 拼成一整块做 MLP。vLLM 的 <strong>PagedAttention</strong> 借用虚拟内存分页来存放 KV block，几乎没有碎片，还能用 copy-on-write 共享 prompt；SGLang 的 <strong>RadixAttention</strong> 则把前缀复用延伸到 agent 的树状调用里。把吃算力的 prefill 和吃带宽的 decode 拆到不同 worker 池里，超长 prompt 就不会卡住正在进行的生成。"
+      "p": "第二，<strong>每读一遍权重，多产出几个 token</strong>。Speculative sampling 先让一个小的 draft model 猜几个 token，再由大模型一次性检查。配合一套严格的接受与重采样规则，输出分布和原来完全一致。检查用的是原本闲着的算力，所以 batch 大到算力不再有富余时，收益就会消失。"
     },
     {
-      "callout": "训练只付一次钱，推理却是每个 token 都要付，没有尽头。把模型整个生命周期的开销加起来，尤其算上内部 trace 几乎没有上限的 agent 任务，推理算力会远远甩开训练：OpenAI 每天处理约 8.6T token，而 DeepSeek-V4 整个预训练用了 32T token（算上反向传播的 3 倍开销，约 11 天推理算力就追平训练）。这个没人觉得优雅的阶段，按美元算，才是产品本身。说到底，真的全是显存的事。",
+      "p": "第三，<strong>别浪费 batch 里的位置和显存</strong>。Continuous batching 在某个请求结束后立刻补上新请求，大家不必等最长的那条回答写完。PagedAttention 把 cache 切成小块，用多少分多少；以前的系统会提前预留一大片，其中真正存了 token 的只有 20–38%。还剩一个冲突：有人发来很长的 prompt 时，正在生成的用户都会被卡住。因此大规模部署会把 prefill 和 decode 放到不同的 GPU 上，代价是每个请求的 cache 都要通过高速链路传过去。"
+    },
+    {
+      "callout": "训练的钱只花一次，decode 的钱却是模型每写一个 token 就花一次，所以才有这么多工作围着这一步转。以后看到新的推理优化，先问它属于哪一类：少读字节、每次多产出 token，还是让 batch 保持满载。然后再问代价是什么。",
       "kind": "insight"
     }
   ]

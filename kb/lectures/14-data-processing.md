@@ -30,7 +30,7 @@
 
 ### 3.1 Transformation: HTML & PDF to Text
 Raw data is not plain text; it arrives as HTML pages, PDFs (drawing commands with glyph coordinates), or repository trees.
-- **HTML → text:** strip boilerplate (navigation, ads, footers) and linearize main content. Rule-based tools (`resiliparse`, `trafilatura`, `jusText`, `lynx`) are fast enough to run on an entire crawl, though inherently lossy (images, nested tables). Extractor choice moves downstream accuracy: in DCLM's controlled comparison, `resiliparse` outperformed `trafilatura`, and Common Crawl's pre-extracted WET trailed clearly.
+- **HTML → text:** strip boilerplate (navigation, ads, footers) and linearize main content. Rule-based tools (`resiliparse`, `trafilatura`, `jusText`, `lynx`) are fast enough to run on an entire crawl, though inherently lossy (images, nested tables). Extractor choice moves downstream accuracy. DCLM trained the same 1.4B-parameter model on each extractor's output (CORE = the 22 least noisy tasks, EXTENDED = all 53; higher is better): `trafilatura` 24.5 / 12.5, `resiliparse` 24.1 / 13.4, Common Crawl's WET files 20.7 / 12.2. DCLM chose `resiliparse` because it is ~8× faster at similar scores.
 - **PDFs — FinePDFs (Hugging Face, 2025):** yielded **>3T tokens** from files making up only **~0.6%** of Common Crawl.
   1. **Refetch:** Common Crawl truncated files at 1 MB (5 MB since 2025), cutting off ~2% of HTML pages and **25.6%** of PDFs in a 2023 crawl (a truncated PDF usually cannot open). Of 303M refetch candidates, 162M downloaded and 137M were real PDFs.
   2. **Route:** a small XGBoost classifier routes scans to **RolmOCR** (VLM, ~5 pages/s on H100) and embedded-text PDFs to **Docling** (quantized CPU, ~1.4 s/page).
@@ -47,7 +47,7 @@ Language ID, quality filtering, and toxicity filtering share one template: given
 - **KenLM perplexity:** $\mathrm{perplexity}(x) = \exp(-\ln p(x) / N_{\text{tok}})$. Low perplexity means "reads like $T$." Trap: `kenlm.Model.score()` returns $\log_{10} p$, so compute `10 ** (-score / n)`.
 - **fastText:** averages word + hashed word-$n$-gram embeddings into one linear head, running fast on CPUs. For $K$ classes with hidden dim $H$, parameters are $H(V+K)$ vs. $V \cdot K$ for bag-of-words; for binary filtering ($K=2$) it is simply a fast linear classifier.
 - **Heuristic vs. model-based camps:** C4, Gopher, RefinedWeb, FineWeb, and Dolma avoid trained quality classifiers to limit classifier bias; GPT-3, LLaMA, and DCLM use model-based filtering, which has become the norm.
-- **Prompt-labeled target sets (`phi-1`):** instead of naming an existing corpus for $T$, prompt a strong LM to rate a sample of $R$ and train a cheap classifier to cover the rest. `phi-1` had GPT-4 rate ~100K Python files from The Stack for educational value, then trained a random forest on code-model embeddings. On HumanEval, a 350M model jumped from **12.19% @ 96K steps** (unfiltered) to **17.68% @ 36K steps** (filtered). *(The lecture cites 1.3B; the paper reports this table at 350M.)*
+- **Prompt-labeled target sets (`phi-1`):** instead of naming an existing corpus for $T$, prompt a strong LM to rate a sample of $R$ and train a cheap classifier to cover the rest. `phi-1` had GPT-4 rate ~100K Python samples from The Stack and StackOverflow for educational value, then trained a random forest on code-model embeddings. On HumanEval, a 350M model jumped from **12.19% @ 96K steps** (unfiltered) to **17.68% @ 36K steps** (filtered). FineWeb-Edu did the same for web text: Llama-3-70B scored 460K pages from 0 to 5, and pages a small classifier scored ≥ 3 were kept.
 
 ### 3.3 Filtering Applications & Scale-Dependent Cutoffs
 - **Language ID (`lid.176.bin`):** fastText over **176 languages** (trained on Wikipedia, Tatoeba, SETimes); Dolma keeps $p(\text{English}) \ge 0.5$. Works well on long text; struggles on short text, dialects, close pairs (Malay vs. Indonesian), and code-switching.
@@ -57,27 +57,27 @@ Language ID, quality filtering, and toxicity filtering share one template: given
   - **LLaMA / RedPajama:** linear classifier with positives = pages *referenced* by Wikipedia.
   - **DCLM:** fastText trained on OpenHermes-2.5 + ELI5 positives, keeping roughly the top **10%**.
 - **Toxicity (Dolma):** fastText bigram classifiers trained on Wikipedia talk-page Jigsaw comments (six categories: `toxic`, `severe_toxic`, `obscene`, `threat`, `insult`, `identity_hate`), removing flagged sentences rather than whole documents.
-- **No cutoff is best at every scale:** A quality classifier has no intrinsic notion of quality—the positive set *is* the definition. Moreover, optimal strictness depends on training duration. In a 157M-parameter run over 100 WARC files, DCLM-filtered text drops loss faster early, then rereads its small pool and overfits, while the full unfiltered pool finishes *lower*. Nemotron-CC noted that FineWeb-Edu and DCLM discard ~90% of input, starving long runs: a 10B-token run over a 10B filtered subset reads it once, whereas a 200B-token run reads it 20 times (vs. 2 times over the 100B raw pool).
+- **No cutoff is best at every scale:** A quality classifier has no intrinsic notion of quality—the positive set *is* the definition. Moreover, optimal strictness depends on training duration. In a 157M-parameter run over 100 WARC files, DCLM-filtered text drops loss faster early, then rereads its small pool and overfits, while the full unfiltered pool finishes *lower* (the filtered run's loss turns up after about four passes). Nemotron-CC noted that FineWeb-Edu and DCLM discard ~90% of input, starving long runs: a 10B-token run over a 10B filtered subset reads it once, whereas a 200B-token run reads it 20 times (vs. 2 times over the 100B raw pool).
 
 ### 3.4 Deduplication: Exact, Bloom Filters, MinHash & LSH
-**Why deduplicate** ([Lee et al., 2021](https://arxiv.org/abs/2107.06499)): (1) less wasted compute (same or better accuracy in fewer steps), (2) **~10× less verbatim memorization** (copyright/privacy), (3) less train–test leakage (**4.6%** of C4 validation docs had a near-duplicate in train). One 61-word wedding product blurb appears **61,036 times** in C4.
+**Why deduplicate** ([Lee et al., 2021](https://arxiv.org/abs/2107.06499)): (1) less wasted compute (same or better accuracy in fewer steps), (2) **~10× less verbatim memorization** (copyright/privacy), (3) less train–test leakage (**4.6%** of C4 validation docs had a near-duplicate in train). One 61-word blurb for wedding designs appears **61,036 times** in C4.
 
 **Design space:** (1) *Item* (sentence, paragraph, document), (2) *Match rule* (exact, shared sub-item, fraction of shared sub-items), (3) *Action* (remove all vs. remove all but one). Comparing all pairs across $10^9$ docs requires $\sim 5 \times 10^{17}$ pairs, so hashing buys linear time (and runs *across* sources).
 - **Hash functions:** fast non-cryptographic (`MurmurHash`/`mmh3`, `CityHash`, `DJB2`) beat slow cryptographic hashes (`SHA-256`) because a rare collision only costs one document.
 - **Exact dedup:** MapReduce sort + group-by hash, keep one per bucket. Precise and scalable, misses near-duplicates (`'Hello!'` vs `'hello'`). C4 removes repeated **3-sentence spans**, which catches copied passages but can leave incoherent holes mid-article.
-- **Bloom filters (streaming exact dedup):** bit array of length $m$ with $k$ hash functions; insert + query (no delete). **One-sided error:** `"no"` is guaranteed; `"yes"` can be a false positive. Dolma deduplicates paragraphs at $f = 10^{-15}$ using ~50 hashes and ~72 bits (**9 bytes**) per paragraph.
+- **Bloom filters (streaming exact dedup):** bit array of length $m$ with $k$ hash functions; insert + query (no delete). **One-sided error:** `"no"` is guaranteed; `"yes"` can be a false positive. Each factor of 10 in $f$ costs ~4.8 bits per item. Dolma deduplicates paragraphs at $f = 10^{-6}$: ~20 hashes and ~29 bits (**3.6 bytes**) per paragraph.
 - **MinHash + LSH (near-duplicates):** represent each document as a set of word $n$-grams (shingles) and measure **Jaccard similarity** $J(A, B) = |A \cap B| / |A \cup B|$. A random hash induces a random permutation, so $\Pr[\min_{x \in A} h(x) = \min_{x \in B} h(x)] = J(A, B)$. **LSH** arranges $n = b \cdot r$ MinHashes into **$b$ bands of $r$ rows** and flags a pair iff *some* band matches in *all* $r$ rows (AND within band, OR across bands). More rows $r$ steepen the S-curve and push the threshold right (stricter); more bands $b$ push it left (looser).
 - **Suffix arrays:** MinHash catches whole-document similarity; for copied passages inside otherwise distinct documents, Lee et al. use a suffix array to remove exact repeats of $\ge 50$ tokens.
 
 ### 3.5 Data Mixing
 Given clean sources (web, code, papers, books, Wikipedia—or cells of a topic × quality grid as in Nemotron and OLMo), training samples source $s$ with probability $p(s)$. Simple baselines: intuition, uniform ($p(s) \propto 1$), proportional ($p(s) \propto N_s$), or **temperature sampling** $p(s) \propto N_s^{1/\tau}$ interpolating between proportional ($\tau = 1$) and uniform ($\tau = \infty$).
 - **Hidden epoching trap:** weights hide repetition counts, $\text{epochs}(s) = p(s)\,T_{\text{train}} / N_s$. A 50/50 split of 10T low-quality and 10B high-quality tokens over a 1T-token run reads the low pool 0.05 times and the high pool **50 times** (severe overfitting).
-- **UniMax** ([arXiv:2304.09151](https://arxiv.org/abs/2304.09151)): sample uniformly subject to a hard **epoch cap $C$** per source, $p(s)\,T_{\text{train}}/N_s \le C$, redistributing leftover budget to larger sources (at $C = 4$ above, the 10B pool gets 40B tokens = 4% of the run).
+- **UniMax** ([arXiv:2304.09151](https://arxiv.org/abs/2304.09151)): sample uniformly subject to a hard **epoch cap $C$** per source, $p(s)\,T_{\text{train}}/N_s \le C$, redistributing leftover budget to larger sources. Up to ~4 epochs, repeated text is nearly as good as new ([Muennighoff et al., 2305.16264](https://arxiv.org/abs/2305.16264)); at $C = 4$ above, the 10B pool gets 40B tokens = 4% of the run.
 - **Regression-based mixing — RegMix & Olmix:**
   1. Sample candidate mixtures (e.g., Dirichlet) and train a small proxy model on each.
   2. Fit a regressor (linear, log-linear, or boosted trees) from mixture weights to downstream eval loss.
   3. Optimize predicted loss and train the full model on the winner.
-  - **RegMix** ([arXiv:2407.01492](https://arxiv.org/abs/2407.01492)): 512 proxies of 1M params on 1B tokens each (~2% of a 1B run's FLOPs).
+  - **RegMix** ([arXiv:2407.01492](https://arxiv.org/abs/2407.01492)): 512 proxies of 1M params on 1B tokens each (~2% of a 1B run's FLOPs). Olmix reports that the public RegMix code trains models closer to 15M.
   - **Olmix** ([arXiv:2602.12237](https://arxiv.org/abs/2602.12237), OLMo 3): found 1M proxies too small (rank correlation 0.73 with 1B models vs. **0.90** for 30M proxies); recommends at least $3(m+1)$ proxy runs for $m$ sources (~150 runs for 50 sources) and caps epochs during optimization.
   - **Failure modes:** overfitting to the eval suite, extrapolation at simplex boundaries, and scale transfer failure.
 - **Simulated epoching** ([arXiv:2501.11747](https://arxiv.org/abs/2501.11747)): a 10B-token proxy at 90% high-quality reads the 10B pool 0.9× and looks great, hiding the 90× repetition a 1T run suffers. Fix: **shrink every source pool by the same ratio** as the proxy run ($10\text{B}/1\text{T} = 1/100 \implies$ 100B and 100M pools) so the proxy feels identical epoch pressure and chooses a balanced mix (~70/30). Mirrors $\mu\text{P}$'s principle of making small scale look like large scale (caveat: tiny sources can shrink too small to evaluate).
@@ -85,9 +85,10 @@ Given clean sources (web, code, papers, books, Wikipedia—or cells of a topic �
 ### 3.6 Post-Training & Synthetic Data
 Post-training data mirrors evaluation tasks via three ingredients: **environments**, **tasks/prompts**, and **teacher responses**.
 - **Reasoning — OpenThoughts3** ([arXiv:2506.04178](https://arxiv.org/abs/2506.04178)): **1.2M examples** built from ablations across 27 code, 21 math, and 14 science sources. Key findings:
-  - Top 1–2 sources per domain beat mixing many (+~5 pts on code over mixing 16).
+  - Top 1–2 sources per domain beat mixing many (for code questions, 2 sources beat 16 by ~5 points averaged over the benchmarks).
+  - Filtering questions helped: keep those an LLM rates hard (code) or answers at length (math, science).
   - Sampling **16 responses/prompt** scales cheaply (~75K prompts → 1.2M examples).
-  - **Stronger model $\neq$ better teacher:** QwQ-32B taught better than DeepSeek-R1 despite lower benchmark scores.
+  - **Stronger model $\neq$ better teacher:** QwQ-32B taught ~2 points better than DeepSeek-R1 (code 1.9, math 2.6) although R1 scores higher on several benchmarks. The paper gives no cause.
   - Answer filtering did not beat keeping all responses.
 - **Software engineering — the environment bottleneck:** installing and testing historical commits across thousands of Docker images is painful. Datasets span a spectrum of realism vs. convenience:
 
@@ -108,7 +109,8 @@ Post-training data mirrors evaluation tasks via three ingredients: **environment
 Given $m$ bits, $k$ independent hash functions, and $n$ inserted items:
 $$f = \left(1 - \left(1 - \frac{1}{m}\right)^{kn}\right)^k \approx \left(1 - e^{-kn/m}\right)^k, \qquad k^{\star} = \frac{m}{n}\ln 2 \implies f^{\star} \approx 2^{-k^{\star}}$$
 - At $k^{\star}$, half the bits are set; adding more hashes fills the bit array and increases false positives.
-- **Dolma ($f = 10^{-15}$):** $k^{\star} = -\log_2(10^{-15}) \approx 50$ hashes; $m/n = k^{\star}/\ln 2 \approx 72$ bits (~9 bytes/paragraph).
+- **Dolma dedup ($f = 10^{-6}$):** $k^{\star} = -\log_2(10^{-6}) \approx 20$ hashes; $m/n = k^{\star}/\ln 2 \approx 29$ bits (~3.6 bytes per paragraph, or ~108 GB for 30B paragraphs).
+- **Dolma test-set decontamination ($f = 10^{-15}$):** $k^{\star} \approx 50$ hashes; $m/n \approx 72$ bits (9 bytes).
 
 ### 4.2 Jaccard, MinHash & LSH S-Curve
 $$J(A, B) = \frac{|A \cap B|}{|A \cup B|}, \qquad \Pr[h_{\min}(A) = h_{\min}(B)] = J(A, B)$$
@@ -178,7 +180,7 @@ def get_prob_collision(sim, b, r):
 - **Evaluation ([Lecture 12](12-evaluation.md)):** defines downstream benchmarks that validate extractors, filters, and data mixtures.
 - **Data Curation ([Lecture 13](13-data-curation.md)):** provides the raw crawls (Common Crawl, GitHub, arXiv) and copyright/ToS boundaries entering this pipeline.
 - **Alignment & RLVR ([Lecture 15](15-alignment-sft-rlhf.md), [Lecture 16](16-alignment-rlvr.md)):** synthetic reasoning and SWE trajectories (OpenThoughts3, SWE-Zero, SWE-rebench) supply SFT and agentic RL data.
-- **Assignment:** [Assignment 4: Data](../assignments.md) — HTML extraction, fastText language ID + heuristic/quality filters, and MinHash + LSH deduplication.
+- **Assignment:** [Assignment 4: Data](../assignments.md) — HTML extraction, fastText language ID, heuristic and quality filters, exact line and MinHash + LSH deduplication, then training on the filtered data.
 - **Course maps & references:** [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md) · [2025 vs. 2026](../editions-2025-vs-2026.md).
 
 ---
@@ -196,6 +198,7 @@ def get_prob_collision(sim, b, r):
 - `lecture_14.py:371`: the UniMax cap omits the denominator; epochs are $p(s) \cdot \text{num\_training\_tokens} / \text{num\_tokens}(s) \le C$.
 - `lecture_14.py:401`: the comment "More mass on high quality data" was carried over from the earlier example; the line puts 0.7 on the low-quality source.
 - `lecture_14.py:126` (`phi-1`): the HumanEval comparison (12.19% vs. 17.68%) is for the paper's **350M**-parameter models, not 1.3B.
+- Dolma's Bloom rate in the 2025 version: the script gives $10^{-15}$ for paragraph dedup. Dolma's [published configs](https://github.com/allenai/dolma/tree/main/configs) use $10^{-6}$ for paragraph and document dedup and $10^{-15}$ for removing test data.
 - `lecture_14.py:97` ("OpenMathText"): the dataset in [2310.06786](https://arxiv.org/abs/2310.06786) is named **OpenWebMath**.
 - `lecture_14.py:313` (Lee et al. 2021 LSH): the script writes `b = 20, r = 450` (bands, rows) because Lee et al. swap the two letters ($r = 450$ bands, $b = 20$ rows/band). In MMDS notation, `b = 20, r = 450` gives $s^\star = 0.9934$ and $P_{\text{collide}}(0.8) \approx 10^{-43}$; the true Lee et al. setting is **$b = 450$ bands of $r = 20$ rows** ($s^\star = 0.7368$, $P_{\text{collide}}(0.8) = 0.9946$).
 - From the 2025 version of `lecture_14.py` (for readers inspecting the older demos): `:85` called `math.exp(-score / num_tokens)` on KenLM's base-10 `score()` and double-counted `<s>`/`</s>`; `:97` described CCNet's split as per-paragraph rather than per-page; `:332` inverted Dolma's `hate` positive/negative classes (`{unlabeled, obscene}` is negative); `:462, :475` computed Bloom filter FDR instead of FPR (`num_mistakes / len(non_items)`) and `:517, :525` omitted `table.setall(0)` on `bitarray(num_bins)`.
@@ -206,6 +209,6 @@ def get_prob_collision(sim, b, r):
 
 - **Added transformation:** dedicated HTML-extraction (DCLM) and PDF-extraction (**FinePDFs**: refetching, RolmOCR vs. Docling routing) section at the start.
 - **Streamlined filtering & added scale dependence:** dropped the standalone KenLM, fastText, and **DSIR** code walkthroughs in favor of the unified framework plus an explicit **scale-dependent filtering** section (strict cutoffs overfit long runs).
-- **Removed Bloom filter walkthrough from the script** (retained above and in Assignment 4 for completeness).
+- **Removed Bloom filter walkthrough from the script** (kept above, because it is still the standard way to remove exact duplicates at scale). Assignment 4 counts hashed lines instead.
 - **Added data mixing:** hidden epoching (50× example), **UniMax**, **RegMix**, **Olmix**, and **simulated epoching**.
 - **Added post-training & synthetic data:** **OpenThoughts3**, **SWE-smith**, **SWE-rebench**, **SWE-Zero / SWE-Hero**, and **SWE-ZERO-12M** (replacing 2025's earlier post-training data coverage in Lecture 13).

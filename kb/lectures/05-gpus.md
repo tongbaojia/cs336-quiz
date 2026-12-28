@@ -39,7 +39,7 @@ Because **compute (especially matrix multiplication) scaled far faster than memo
 ### 2. GPU Execution Model (SIMT)
 - **Streaming Multiprocessor (SM):** Independent compute unit (108 on A100, 132 on H100 SXM, 148 on B200). Each SM contains streaming processors (SPs / "CUDA cores"), tensor cores, registers, and on-chip shared memory.
 - **Software → hardware hierarchy:**
-  1. **Thread:** Runs on one SP lane with its own private registers under **SIMT** (Single Instruction, Multiple Threads).
+  1. **Thread:** Runs on one streaming processor (CUDA core) with its own private registers under **SIMT** (Single Instruction, Multiple Threads).
   2. **Warp (32 consecutive threads):** Issued as one instruction on an SM; threads exchange register values via warp shuffles.
   3. **Block (group of warps):** Pinned to one SM from start to finish, sharing that SM's shared memory with cheap synchronization (e.g., 256 threads = 8 warps across 4 warp schedulers). Cross-block communication goes through global memory (HBM).
   4. **Grid:** All blocks spread across all SMs.
@@ -47,21 +47,21 @@ Because **compute (especially matrix multiplication) scaled far faster than memo
 - **Lever 1 — Control divergence (the only non-memory lever):** If threads within one warp take different `if/else` paths, the SM executes both branches sequentially with non-matching lanes masked off. (In the slide's 8-thread example, 3 instructions per thread across 5 or 6 warp issues gives 60% or 50% lane utilization; since Volta, per-thread program counters allow interleaving.) Branches that diverge *between* warps cost nothing extra.
 
 ### 3. GPU Memory Hierarchy & Coalescing
-SRAM is roughly ~8× faster than DRAM and ~100× more expensive per byte (slide summary). H100 figures:
+SRAM is roughly 8× faster than DRAM and 100× more expensive per byte (slide summary). Sizes and bandwidths below are for the H100; the latencies come from a table on the slides that doesn't name its GPU:
 
 | Level | Scope | Size | Whole-Chip Bandwidth | Approximate Latency (Slides) |
 | --- | --- | --- | --- | --- |
 | **Registers** | One thread | 256 KB / SM | ~400 TB/s (est.) | ~1 cycle |
-| **Shared Memory / L1 (SRAM)** | One block / SM | 256 KB / SM (up to 228 KB shared) | ~33 TB/s (est.) | ~20–33 cycles |
+| **Shared Memory / L1 (SRAM)** | One block / SM | 256 KB / SM | ~33 TB/s (est.) | ~19–33 cycles |
 | **L2 Cache (SRAM)** | Whole GPU | 50 MB | ~5.5 TB/s measured (up to ~12 TB/s) | ~200 cycles |
-| **Global Memory (HBM / DRAM)** | Whole GPU | 80 GB | 3.35 TB/s | ~290 cycles (400–800 in practice) |
+| **Global Memory (HBM / DRAM)** | Whole GPU | 80 GB | 3.35 TB/s | ~290 cycles |
 
 - **Factory vs. warehouse (Horace He):** On-chip compute + SRAM is a fast factory with a tiny floor; HBM is a huge warehouse down a narrow road. Bring data in once, reuse it heavily, and ship results back once.
 - **Lever 5 — Memory coalescing:** DRAM reads return contiguous **bursts** ($\ge 128$ bytes in practice = 32 fp32 values) because copying a DRAM row to sense amplifiers is the slow step. A warp's accesses are **coalesced** when **consecutive threads access consecutive addresses** in the same burst. For a row-major fp32 matrix with 4,096 columns: thread $i$ reading column $i$ of one row fits in 1 burst (coalesced); thread $i$ reading row $i$ of one column strides by 16 KB and triggers 32 bursts.
 
 ### 4. Tensor Cores, TPUs, and the Memory Wall
 - **Tensor Cores** (since Volta): specialized matmul circuits making matrix multiplies **>10× faster** than standard FP32 cores (~990 dense bf16 TFLOP/s vs. 67 fp32 TFLOP/s on H100).
-- **TPUs (convergent blueprint):** Lightweight control, big matmul unit (**MXU**, a weight-stationary **systolic array** of $128\times 128$ multiply-add cells, or $256\times 256$ from v6e on), and fast on-chip memory (**VMEM**).
+- **TPUs (same core, fewer and larger units):** Light control, big matmul unit (**MXU**, a weight-stationary **systolic array** of $128\times 128$ multiply-add cells up to v5, $256\times 256$ from v6e on), and fast on-chip memory (**VMEM**).
   - **Terminology trap:** NVIDIA "tensor core" = one matmul circuit inside an SM; Google "TensorCore" = the entire processor core.
   - **Architecture comparison:**
     | GPU | TPU | H100 | TPU v5p |
@@ -69,17 +69,17 @@ SRAM is roughly ~8× faster than DRAM and ~100× more expensive per byte (slide 
     | SM | TensorCore | 132 | 2 |
     | Warp scheduler | VPU slot | 528 | 8 |
     | Tensor core | MXU (matrix unit) | 528 | 8 |
-    | Shared memory | VMEM | 32 MB | 128 MB |
-    | Registers | Vector registers | 32 MB | 256 KB |
+    | Shared memory | VMEM | ~33 MB (`256 KB × 132`) | 128 MB |
+    | Registers | Vector registers | ~33 MB (`256 KB × 132`) | 256 KB |
     | Peak bf16 | — | 990 TFLOP/s | 459 TFLOP/s |
     | HBM bandwidth | — | 3.35 TB/s | 2.8 TB/s |
-  - Dividing peak by matmul units gives ~1.9 TFLOP/s per H100 tensor core vs. ~57 TFLOP/s per TPU MXU (30× larger per unit). TPUs have **no warps, only blocks**, saving scheduler/register silicon while requiring the compiler (XLA) to schedule data movement ahead of time. Non-multiples of the systolic array width require padding (e.g., $128\times 130$ takes two loads on a $128\times 128$ MXU). Multi-chip networking differences are covered in [Lecture 8](08-parallelism-at-scale.md).
+  - Dividing peak by matmul units gives ~1.9 TFLOP/s per H100 tensor core vs. ~57 TFLOP/s per TPU MXU (30× larger per unit). TPUs have **no warps, only blocks**: the chip is simpler, and the compiler has to plan every load ahead of time. GPUs run most programs without such a plan, but their speed is harder to predict. Non-multiples of the systolic array width require padding (e.g., $128\times 130$ takes two loads on a $128\times 128$ MXU). Multi-chip networking differences are covered in [Lecture 8](08-parallelism-at-scale.md).
 - **Memory wall (Gholami et al. 2024):** Over 20 years, server peak FLOP/s grew **60,000×** (3.0× / 2 yr), DRAM bandwidth **100×** (1.6× / 2 yr), and interconnect bandwidth **30×** (1.4× / 2 yr).
 
 ### 5. Low Precision & Blackwell Microscaling (Lever 2)
 Halving bit width halves memory traffic and roughly doubles tensor-core throughput. Mixed precision keeps matmul inputs low-precision while accumulating sums in **FP32** (precision-sensitive ops: sums, softmax, norms, weight updates; range-sensitive ops: `exp`, `log`, `pow`, losses stay in FP32 or BF16 since FP16 overflows at 65,504).
 - **FP8 flavors:** **E4M3** (finer precision, max 448) vs. **E5M2** (wider range, max 57,344).
-- **Microscaling formats (Blackwell tensor cores):** Assign one scale factor per short block of elements so a single outlier cannot crush the rest of a tensor:
+- **Microscaling formats (Blackwell tensor cores):** Assign one scale factor per short block of elements so a single outlier only hurts its neighbors. With one scale per tensor, in 4 bits everything below 1/24 of the largest value would become zero:
   | Format | Element | Scale factor | Bits / value |
   | --- | --- | --- | ---: |
   | **MXFP8** | E4M3 | 1 power-of-two (E8M0) per 32 values | 8.25 |
@@ -87,7 +87,7 @@ Halving bit width halves memory traffic and roughly doubles tensor-core throughp
   | **NVFP4** | E2M1 | 1 E4M3 scale per 16 values | 4.50 |
   4-bit E2M1 represents 16 values: $\pm\{0, 0.5, 1, 1.5, 2, 3, 4, 6\}$.
 - **Transpose complication:** Because block scales group 32 neighbors along one axis, transposing breaks the grouping. NVIDIA's MXFP8 recipe therefore quantizes each BF16 tensor twice (along rows for forward, along columns for backward).
-- **End-to-end speedup & quality:** Only large linear-layer matmuls (Q/K/V/O projections, MLP) run in FP8 while attention matmuls, norms, softmax, and activations stay in BF16, so FP8 typically yields **~20–30%** faster training steps rather than 2×. MXFP8 matched BF16 within 0.5% validation PPL on an 8B / 15T-token run (Mishra et al. 2025); NVFP4 matched FP8 on 12B / 10T tokens keeping the first 2 and last 8 blocks in BF16.
+- **End-to-end speedup & quality:** Only large linear-layer matmuls (Q/K/V/O projections, MLP) run in FP8 while attention matmuls, norms, softmax, and activations stay in BF16, so FP8 typically yields **~20–30%** faster training steps rather than 2×. MXFP8 matched BF16 within 0.5% validation PPL on an 8B / 15T-token run (Mishra et al. 2025); NVFP4 stayed within 1% of FP8 loss for most of a 12B hybrid Mamba-Transformer run on 10T tokens and ended about 1.5% higher, keeping the first 2 and last 8 blocks in BF16.
 
 ### 6. Fusion, Recomputation, Tiling, and Wave Quantization (Levers 3, 4, 6)
 - **Operator fusion (Lever 3):** Combines sequential kernels so intermediates never return to HBM. Example: $\sin^2 x + \cos^2 x$ launches **5 eager kernels** (11 full-array transfers) vs. **1 fused kernel** (2 transfers: 1 read, 1 write), automated by `torch.compile`.

@@ -1,6 +1,22 @@
-# CS336 Assignments Guide (Spring 2025)
+# CS336 Assignments Guide
 
-Reference for the **5 Spring 2025 assignments** (plus optional Assignment 5 Part 2). Schedule dates and official links come from the [Spring 2025 course site](https://cs336.stanford.edu/spring2025/); deliverables and pitfalls synthesize the official lecture syllabus (`lecture_01.py`, lectures L01–L17) and [Qihong Ruan's assignment guides](https://github.com/QihongRuan/stanford-cs336-notes/tree/main/assignments).
+> **Edition.** The detailed guide below still describes the **Spring 2025** handouts. The Spring 2026 versions changed enough to matter, so read this section first and work from the 2026 handouts if you are doing the assignments now.
+
+## What changed in Spring 2026
+
+| # | Assignment | 2026 handout | What is different |
+|---:|---|---|---|
+| **1** | Basics | [code](https://github.com/stanford-cs336/assignment1-basics/tree/main) · [PDF](https://github.com/stanford-cs336/assignment1-basics/blob/main/cs336_assignment1_basics.pdf) | Same project. Time budgets are now given for one B200 instead of an H100, and the leaderboard limit is 45 minutes on one B200, using only the provided OpenWebText data. |
+| **2** | Systems | [code](https://github.com/stanford-cs336/assignment2-systems/tree/main) · [PDF](https://github.com/stanford-cs336/assignment2-systems/blob/main/cs336_assignment2_systems.pdf) | Adds activation checkpointing and a full FSDP implementation. Bucketing gradients for DDP is no longer required. |
+| **3** | Scaling | [code](https://github.com/stanford-cs336/assignment3-scaling/tree/main) · [PDF](https://github.com/stanford-cs336/assignment3-scaling/blob/main/cs336_assignment3_scaling.pdf) | The API runs real training jobs. You get 12 B200-hours of experiments to choose a model for a 48 B200-hour run. |
+| **4** | Data | [code](https://github.com/stanford-cs336/assignment4-data/tree/main) · [PDF](https://github.com/stanford-cs336/assignment4-data/blob/main/cs336_assignment4_data.pdf) | You filter WET files that were already reduced to English, then train on the result with 8 B200s for 16,384 steps. |
+| **5** | Alignment & Reasoning RL | [code](https://github.com/stanford-cs336/assignment5-alignment/tree/main) · [PDF](https://github.com/stanford-cs336/assignment5-alignment/blob/main/cs336_spring2026_assignment5_alignment.pdf) | The required part is prompting and then GRPO for OLMo-2-1B on GSM8K. SFT and DPO are both in the [optional supplement](https://github.com/stanford-cs336/assignment5-alignment/blob/main/cs336_spring2026_assignment5_supplement_safety_rlhf.pdf). |
+
+---
+
+# Spring 2025 guide
+
+Schedule dates and links come from the [Spring 2025 course site](https://cs336.stanford.edu/spring2025/). Deliverables and pitfalls draw on the lectures and [Qihong Ruan's assignment guides](https://github.com/QihongRuan/stanford-cs336-notes/tree/main/assignments).
 
 ---
 

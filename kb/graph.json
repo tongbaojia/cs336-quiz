@@ -1,7 +1,7 @@
 {
   "meta": {
     "total_nodes": 32,
-    "total_edges": 557
+    "total_edges": 548
   },
   "nodes": [
     {
@@ -45,7 +45,7 @@
       "path": "dependency-graph.md",
       "type": "reference",
       "in_degree": 28,
-      "out_degree": 30,
+      "out_degree": 25,
       "lecture_in_degree": 19,
       "lecture_out_degree": 20
     },
@@ -89,9 +89,9 @@
       "id": "lectures/03-architectures-hyperparameters",
       "path": "lectures/03-architectures-hyperparameters.md",
       "type": "lecture",
-      "in_degree": 19,
+      "in_degree": 20,
       "out_degree": 14,
-      "lecture_in_degree": 9,
+      "lecture_in_degree": 10,
       "lecture_out_degree": 7
     },
     {
@@ -125,7 +125,7 @@
       "id": "lectures/07-parallelism-in-code",
       "path": "lectures/07-parallelism-in-code.md",
       "type": "lecture",
-      "in_degree": 15,
+      "in_degree": 14,
       "out_degree": 14,
       "lecture_in_degree": 6,
       "lecture_out_degree": 7
@@ -134,7 +134,7 @@
       "id": "lectures/08-parallelism-at-scale",
       "path": "lectures/08-parallelism-at-scale.md",
       "type": "lecture",
-      "in_degree": 19,
+      "in_degree": 20,
       "out_degree": 15,
       "lecture_in_degree": 10,
       "lecture_out_degree": 8
@@ -143,7 +143,7 @@
       "id": "lectures/09-scaling-laws-basics",
       "path": "lectures/09-scaling-laws-basics.md",
       "type": "lecture",
-      "in_degree": 21,
+      "in_degree": 20,
       "out_degree": 15,
       "lecture_in_degree": 10,
       "lecture_out_degree": 8
@@ -161,7 +161,7 @@
       "id": "lectures/11-scaling-laws-details",
       "path": "lectures/11-scaling-laws-details.md",
       "type": "lecture",
-      "in_degree": 20,
+      "in_degree": 19,
       "out_degree": 18,
       "lecture_in_degree": 9,
       "lecture_out_degree": 11
@@ -170,7 +170,7 @@
       "id": "lectures/12-evaluation",
       "path": "lectures/12-evaluation.md",
       "type": "lecture",
-      "in_degree": 19,
+      "in_degree": 18,
       "out_degree": 15,
       "lecture_in_degree": 8,
       "lecture_out_degree": 8
@@ -188,7 +188,7 @@
       "id": "lectures/14-data-processing",
       "path": "lectures/14-data-processing.md",
       "type": "lecture",
-      "in_degree": 20,
+      "in_degree": 19,
       "out_degree": 14,
       "lecture_in_degree": 9,
       "lecture_out_degree": 7
@@ -206,9 +206,9 @@
       "id": "lectures/16-alignment-rlvr",
       "path": "lectures/16-alignment-rlvr.md",
       "type": "lecture",
-      "in_degree": 19,
+      "in_degree": 20,
       "out_degree": 15,
-      "lecture_in_degree": 9,
+      "lecture_in_degree": 10,
       "lecture_out_degree": 8
     },
     {
@@ -236,7 +236,7 @@
       "in_degree": 5,
       "out_degree": 5,
       "lecture_in_degree": 1,
-      "lecture_out_degree": 1
+      "lecture_out_degree": 3
     },
     {
       "id": "lectures/20-policy-gradients-2025",
@@ -251,16 +251,16 @@
       "id": "units/01-basics",
       "path": "units/01-basics.md",
       "type": "unit",
-      "in_degree": 10,
-      "out_degree": 21,
-      "lecture_in_degree": 5,
-      "lecture_out_degree": 12
+      "in_degree": 8,
+      "out_degree": 17,
+      "lecture_in_degree": 4,
+      "lecture_out_degree": 8
     },
     {
       "id": "units/02-systems",
       "path": "units/02-systems.md",
       "type": "unit",
-      "in_degree": 13,
+      "in_degree": 12,
       "out_degree": 22,
       "lecture_in_degree": 7,
       "lecture_out_degree": 13
@@ -269,7 +269,7 @@
       "id": "units/03-scaling-laws",
       "path": "units/03-scaling-laws.md",
       "type": "unit",
-      "in_degree": 8,
+      "in_degree": 7,
       "out_degree": 17,
       "lecture_in_degree": 2,
       "lecture_out_degree": 10
@@ -278,7 +278,7 @@
       "id": "units/04-data",
       "path": "units/04-data.md",
       "type": "unit",
-      "in_degree": 8,
+      "in_degree": 7,
       "out_degree": 15,
       "lecture_in_degree": 3,
       "lecture_out_degree": 9
@@ -287,9 +287,9 @@
       "id": "units/05-alignment",
       "path": "units/05-alignment.md",
       "type": "unit",
-      "in_degree": 10,
+      "in_degree": 8,
       "out_degree": 16,
-      "lecture_in_degree": 5,
+      "lecture_in_degree": 4,
       "lecture_out_degree": 10
     }
   ],
@@ -577,27 +577,27 @@
     {
       "source": "big-picture.md",
       "target": "lectures/01-overview-tokenization.md",
-      "count": 3
-    },
-    {
-      "source": "big-picture.md",
-      "target": "lectures/02-pytorch-resource-accounting.md",
-      "count": 6
-    },
-    {
-      "source": "big-picture.md",
-      "target": "lectures/03-architectures-hyperparameters.md",
       "count": 4
     },
     {
       "source": "big-picture.md",
+      "target": "lectures/02-pytorch-resource-accounting.md",
+      "count": 8
+    },
+    {
+      "source": "big-picture.md",
+      "target": "lectures/03-architectures-hyperparameters.md",
+      "count": 6
+    },
+    {
+      "source": "big-picture.md",
       "target": "lectures/04-attention-alternatives-moe.md",
-      "count": 3
+      "count": 6
     },
     {
       "source": "big-picture.md",
       "target": "lectures/05-gpus.md",
-      "count": 5
+      "count": 7
     },
     {
       "source": "big-picture.md",
@@ -622,42 +622,42 @@
     {
       "source": "big-picture.md",
       "target": "lectures/10-inference.md",
-      "count": 8
+      "count": 11
     },
     {
       "source": "big-picture.md",
       "target": "lectures/11-scaling-laws-details.md",
-      "count": 5
+      "count": 7
     },
     {
       "source": "big-picture.md",
       "target": "lectures/12-evaluation.md",
-      "count": 1
-    },
-    {
-      "source": "big-picture.md",
-      "target": "lectures/13-data-curation.md",
-      "count": 2
-    },
-    {
-      "source": "big-picture.md",
-      "target": "lectures/14-data-processing.md",
-      "count": 2
-    },
-    {
-      "source": "big-picture.md",
-      "target": "lectures/15-alignment-sft-rlhf.md",
       "count": 3
     },
     {
       "source": "big-picture.md",
+      "target": "lectures/13-data-curation.md",
+      "count": 3
+    },
+    {
+      "source": "big-picture.md",
+      "target": "lectures/14-data-processing.md",
+      "count": 4
+    },
+    {
+      "source": "big-picture.md",
+      "target": "lectures/15-alignment-sft-rlhf.md",
+      "count": 5
+    },
+    {
+      "source": "big-picture.md",
       "target": "lectures/16-alignment-rlvr.md",
-      "count": 2
+      "count": 5
     },
     {
       "source": "big-picture.md",
       "target": "lectures/18-guest-dan-fu-inference-2026.md",
-      "count": 6
+      "count": 8
     },
     {
       "source": "big-picture.md",
@@ -667,7 +667,7 @@
     {
       "source": "big-picture.md",
       "target": "lectures/20-policy-gradients-2025.md",
-      "count": 4
+      "count": 5
     },
     {
       "source": "big-picture.md",
@@ -797,7 +797,7 @@
     {
       "source": "dependency-graph.md",
       "target": "assignments.md",
-      "count": 21
+      "count": 20
     },
     {
       "source": "dependency-graph.md",
@@ -917,31 +917,6 @@
     {
       "source": "dependency-graph.md",
       "target": "lectures/20-policy-gradients-2025.md",
-      "count": 1
-    },
-    {
-      "source": "dependency-graph.md",
-      "target": "units/01-basics.md",
-      "count": 1
-    },
-    {
-      "source": "dependency-graph.md",
-      "target": "units/02-systems.md",
-      "count": 1
-    },
-    {
-      "source": "dependency-graph.md",
-      "target": "units/03-scaling-laws.md",
-      "count": 1
-    },
-    {
-      "source": "dependency-graph.md",
-      "target": "units/04-data.md",
-      "count": 1
-    },
-    {
-      "source": "dependency-graph.md",
-      "target": "units/05-alignment.md",
       "count": 1
     },
     {
@@ -1087,7 +1062,7 @@
     {
       "source": "formulas.md",
       "target": "lectures/04-attention-alternatives-moe.md",
-      "count": 2
+      "count": 3
     },
     {
       "source": "formulas.md",
@@ -1727,7 +1702,7 @@
     {
       "source": "lectures/08-parallelism-at-scale.md",
       "target": "lectures/07-parallelism-in-code.md",
-      "count": 2
+      "count": 3
     },
     {
       "source": "lectures/08-parallelism-at-scale.md",
@@ -1912,7 +1887,7 @@
     {
       "source": "lectures/10-inference.md",
       "target": "lectures/18-guest-dan-fu-inference-2026.md",
-      "count": 1
+      "count": 2
     },
     {
       "source": "lectures/10-inference.md",
@@ -2277,7 +2252,7 @@
     {
       "source": "lectures/15-alignment-sft-rlhf.md",
       "target": "lectures/16-alignment-rlvr.md",
-      "count": 4
+      "count": 5
     },
     {
       "source": "lectures/15-alignment-sft-rlhf.md",
@@ -2541,17 +2516,17 @@
     },
     {
       "source": "lectures/19-guests-without-recordings.md",
+      "target": "lectures/03-architectures-hyperparameters.md",
+      "count": 1
+    },
+    {
+      "source": "lectures/19-guests-without-recordings.md",
+      "target": "lectures/16-alignment-rlvr.md",
+      "count": 1
+    },
+    {
+      "source": "lectures/19-guests-without-recordings.md",
       "target": "lectures/18-guest-dan-fu-inference-2026.md",
-      "count": 1
-    },
-    {
-      "source": "lectures/19-guests-without-recordings.md",
-      "target": "units/01-basics.md",
-      "count": 1
-    },
-    {
-      "source": "lectures/19-guests-without-recordings.md",
-      "target": "units/05-alignment.md",
       "count": 1
     },
     {
@@ -2607,7 +2582,7 @@
     {
       "source": "lectures/20-policy-gradients-2025.md",
       "target": "lectures/15-alignment-sft-rlhf.md",
-      "count": 1
+      "count": 2
     },
     {
       "source": "lectures/20-policy-gradients-2025.md",
@@ -2657,7 +2632,7 @@
     {
       "source": "units/01-basics.md",
       "target": "lectures/01-overview-tokenization.md",
-      "count": 6
+      "count": 4
     },
     {
       "source": "units/01-basics.md",
@@ -2667,12 +2642,12 @@
     {
       "source": "units/01-basics.md",
       "target": "lectures/03-architectures-hyperparameters.md",
-      "count": 7
+      "count": 5
     },
     {
       "source": "units/01-basics.md",
       "target": "lectures/04-attention-alternatives-moe.md",
-      "count": 7
+      "count": 6
     },
     {
       "source": "units/01-basics.md",
@@ -2681,32 +2656,12 @@
     },
     {
       "source": "units/01-basics.md",
-      "target": "lectures/07-parallelism-in-code.md",
-      "count": 1
-    },
-    {
-      "source": "units/01-basics.md",
-      "target": "lectures/09-scaling-laws-basics.md",
+      "target": "lectures/08-parallelism-at-scale.md",
       "count": 1
     },
     {
       "source": "units/01-basics.md",
       "target": "lectures/10-inference.md",
-      "count": 1
-    },
-    {
-      "source": "units/01-basics.md",
-      "target": "lectures/11-scaling-laws-details.md",
-      "count": 1
-    },
-    {
-      "source": "units/01-basics.md",
-      "target": "lectures/12-evaluation.md",
-      "count": 1
-    },
-    {
-      "source": "units/01-basics.md",
-      "target": "lectures/14-data-processing.md",
       "count": 1
     },
     {
@@ -2787,12 +2742,12 @@
     {
       "source": "units/02-systems.md",
       "target": "lectures/07-parallelism-in-code.md",
-      "count": 5
+      "count": 6
     },
     {
       "source": "units/02-systems.md",
       "target": "lectures/08-parallelism-at-scale.md",
-      "count": 6
+      "count": 7
     },
     {
       "source": "units/02-systems.md",
@@ -2817,7 +2772,7 @@
     {
       "source": "units/02-systems.md",
       "target": "lectures/18-guest-dan-fu-inference-2026.md",
-      "count": 2
+      "count": 4
     },
     {
       "source": "units/02-systems.md",
@@ -2887,7 +2842,7 @@
     {
       "source": "units/03-scaling-laws.md",
       "target": "lectures/09-scaling-laws-basics.md",
-      "count": 6
+      "count": 9
     },
     {
       "source": "units/03-scaling-laws.md",
@@ -2897,7 +2852,7 @@
     {
       "source": "units/03-scaling-laws.md",
       "target": "lectures/11-scaling-laws-details.md",
-      "count": 7
+      "count": 10
     },
     {
       "source": "units/03-scaling-laws.md",
@@ -2972,17 +2927,17 @@
     {
       "source": "units/04-data.md",
       "target": "lectures/12-evaluation.md",
-      "count": 6
+      "count": 7
     },
     {
       "source": "units/04-data.md",
       "target": "lectures/13-data-curation.md",
-      "count": 3
+      "count": 5
     },
     {
       "source": "units/04-data.md",
       "target": "lectures/14-data-processing.md",
-      "count": 6
+      "count": 8
     },
     {
       "source": "units/04-data.md",
@@ -3062,7 +3017,7 @@
     {
       "source": "units/05-alignment.md",
       "target": "lectures/15-alignment-sft-rlhf.md",
-      "count": 3
+      "count": 2
     },
     {
       "source": "units/05-alignment.md",
@@ -3072,12 +3027,12 @@
     {
       "source": "units/05-alignment.md",
       "target": "lectures/17-multimodal.md",
-      "count": 1
+      "count": 2
     },
     {
       "source": "units/05-alignment.md",
       "target": "lectures/20-policy-gradients-2025.md",
-      "count": 5
+      "count": 6
     }
   ]
 }

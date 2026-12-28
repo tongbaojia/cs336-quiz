@@ -9,20 +9,20 @@ registerLecture({
     "DPO",
     "RLHF"
   ],
-  "overview": "Alignment as optimization: once a response can be scored, policy gradients steer the LM toward higher expected reward. This extra lecture (kept from Spring 2025 alongside Lecture 16 and Assignment 5) builds the stack from scratch in PyTorch — <strong>REINFORCE</strong> (score-function gradient), variance-reducing <strong>baselines/advantages</strong>, the <strong>PPO</strong> clipped surrogate, critic-free <strong>GRPO</strong> + Schulman's \\(k_3\\) KL estimator — and synthesizes <strong>DPO</strong>, which collapses KL-regularized RLHF into a single supervised pairwise loss.",
+  "overview": "Once a response can be scored, how do you train on the score? You can't differentiate through a unit test, so policy gradients sample responses and make the high-scoring ones more likely. This extra lecture builds that up in steps: <strong>REINFORCE</strong> is the basic estimator, <strong>baselines</strong> make it less noisy, <strong>PPO</strong> reuses expensive samples, and <strong>GRPO</strong> gets its baseline without a second network. It ends with <strong>DPO</strong>, which skips sampling altogether when all you have is preference pairs.",
   "sections": [
     {
       "id": "rl-setup",
       "title": "RL for language models: the setup",
       "blocks": [
         {
-          "p": "Frame post-training as a tiny MDP over tokens. The <strong>state</strong> \\(s\\) is the prompt plus the response generated so far; an <strong>action</strong> \\(a\\) is the next token; the <strong>transition</strong> is deterministic, \\(s' = s + a\\); and the <strong>policy</strong> \\(\\pi_\\theta(a \\mid s)\\) is just a (fine-tuned) language model. For notation we let \\(a\\) denote the entire response and \\(R(s, a)\\) the terminal reward."
+          "p": "Reinforcement learning describes a problem with a few pieces, and a language model fits them easily. The <strong>state</strong> \\(s\\) is the prompt plus the response so far. An <strong>action</strong> \\(a\\) is the next token. The <strong>transition</strong> just appends it, \\(s' = s + a\\). The <strong>policy</strong> \\(\\pi_\\theta(a \\mid s)\\) is the language model itself. From here on, \\(a\\) stands for the entire response and \\(R(s, a)\\) for its score, given once at the end."
         },
         {
           "list": [
-            "<strong>Outcome reward</strong>: scores the whole response, not per token — e.g. whether the final answer is correct.",
+            "<strong>Outcome reward</strong>: scores the whole response, for example whether the final answer is correct.",
             "<strong>Verifiable reward</strong>: deterministic to compute (unit tests, exact match), so there is no learned reward model to over-optimize. The checker itself can still be exploited (weak tests, leaked answers).",
-            "Discounting and bootstrapping are less applicable here: one terminal reward, deterministic dynamics.",
+            "Much of classical RL (discounting, estimating future rewards along the way) matters less here, because there is one reward, at the end, and nothing random in the environment.",
             "States are just token strings (unlike robotics), so you can return to any state and branch from it. That makes planning and test-time search possible, at the cost of extra inference."
           ]
         },
@@ -30,16 +30,12 @@ registerLecture({
           "math": "J(\\theta) = \\mathbb{E}_{\\,s \\sim p(\\cdot),\\; a \\sim \\pi_\\theta(\\cdot \\mid s)}\\big[\\, R(s, a) \\,\\big]"
         },
         {
-          "callout": "<strong>Objective:</strong> maximize expected reward \\(J(\\theta) = \\mathbb{E}[R]\\), the expectation taken over prompts \\(s\\) and sampled response tokens \\(a \\sim \\pi_\\theta\\). Everything below is a way to estimate \\(\\nabla_\\theta J\\) with low enough variance to actually learn.",
+          "callout": "<strong>Objective:</strong> maximize the expected reward \\(J(\\theta) = \\mathbb{E}[R]\\), averaged over prompts \\(s\\) and responses \\(a \\sim \\pi_\\theta\\). The work is in estimating \\(\\nabla_\\theta J\\) from few samples.",
           "kind": "key"
         },
         {
-          "callout": "The whole pitch of RL over SFT: <em>if you can measure it, you can optimize it.</em> SFT can only imitate demonstrations; RL on a verifiable reward is not tied to them. DeepSeek-R1-Zero produced long chain-of-thought reasoning from rule-based accuracy and format rewards, with no reasoning demonstrations.",
+          "callout": "Percy Liang's summary: <em>if you can measure it, you can optimize it.</em> SFT can only imitate demonstrations, so someone has to write good answers first. RL needs only a way to score answers. DeepSeek-R1-Zero produced long chain-of-thought reasoning from rule-based accuracy and format rewards, with no reasoning demonstrations.",
           "kind": "insight"
-        },
-        {
-          "quote": "If you can measure it, you can optimize it.",
-          "cite": "Percy Liang, CS336 Policy Gradients (Spring 2025)"
         }
       ]
     },
@@ -48,24 +44,27 @@ registerLecture({
       "title": "Policy gradient / REINFORCE",
       "blocks": [
         {
-          "p": "We want \\(\\nabla_\\theta J\\), but \\(a\\) is sampled <em>from</em> \\(\\pi_\\theta\\), so the parameter appears in the sampling distribution. The <strong>log-derivative (REINFORCE) trick</strong> moves the gradient inside the expectation using \\(\\nabla_\\theta \\pi = \\pi\\, \\nabla_\\theta \\log \\pi\\):"
+          "p": "The obvious move is gradient ascent on \\(J\\). The difficulty is that \\(\\theta\\) affects \\(J\\) only through which responses get sampled, and you can't differentiate through a sampling step or a unit test. The <strong>log-derivative trick</strong> gets around this with the identity \\(\\nabla_\\theta \\pi = \\pi\\, \\nabla_\\theta \\log \\pi\\), which turns the gradient back into an average over samples:"
         },
         {
           "math": "\\begin{aligned} \\nabla_\\theta J &= \\int p(s)\\, \\nabla_\\theta \\pi_\\theta(a \\mid s)\\, R(s,a) \\\\ &= \\int p(s)\\, \\pi_\\theta(a \\mid s)\\, \\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s,a) \\\\ &= \\mathbb{E}\\big[\\, \\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s,a) \\,\\big] \\end{aligned}"
         },
         {
-          "p": "This is <strong>REINFORCE</strong>: sample a prompt \\(s\\), sample a response \\(a \\sim \\pi_\\theta\\), and ascend \\(\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s,a)\\). It has the same form as the SFT cross-entropy gradient, except that the responses come from the model and each one is <em>weighted</em> by its reward."
+          "p": "This is <strong>REINFORCE</strong>: sample a prompt \\(s\\), sample a response \\(a \\sim \\pi_\\theta\\), and take a step along \\(\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s,a)\\). The reward is only evaluated, never differentiated, so any checker will do. The update has the same form as SFT's, except that the responses come from the model and each one is <em>weighted</em> by its reward."
         },
         {
-          "callout": "With a binary verifiable reward \\(R \\in \\{0, 1\\}\\), REINFORCE updates only on correct responses: it is SFT on the model's own successes (à la STaR / rejection sampling), except the dataset is <strong>on-policy</strong> — it shifts every time \\(\\pi_\\theta\\) moves.",
+          "callout": "With a reward of 0 or 1, wrong responses contribute nothing. REINFORCE is then SFT on the model's own correct answers, with a dataset that changes every time \\(\\pi_\\theta\\) does. Training on samples from the current model is called <strong>on-policy</strong>.",
           "kind": "connection"
+        },
+        {
+          "p": "The course script's toy task is sorting a short list, with partial credit. For the prompt [3, 1, 0, 2], the response [0, 3, 1, 2] earns 4 + 2 = 6 points out of 7:"
         },
         {
           "code": "def sort_inclusion_ordering_reward(prompt, response):\n    # 1 point per prompt token that appears in the response\n    inclusion = sum(1 for x in prompt if x in response)\n    # 1 point per adjacent pair in the response that is in order\n    ordering = sum(1 for x, y in zip(response, response[1:]) if x <= y)\n    return inclusion + ordering",
           "lang": "python"
         },
         {
-          "callout": "<strong>High variance.</strong> Verifiable rewards are sparse — early in training almost every sample gets \\(R = 0\\), so the gradient is mostly zeros punctuated by rare spikes. (Learned RLHF reward models are smoother, but hackable.) Taming this variance is the rest of the lecture.",
+          "callout": "<strong>The catch is noise.</strong> With a strict checker, almost every response early in training scores 0, so the gradient depends on a few lucky successes. Learned reward models give smoother scores but can be gamed.",
           "kind": "pitfall"
         }
       ]
@@ -75,35 +74,41 @@ registerLecture({
       "title": "Baselines, advantage, and variance reduction",
       "blocks": [
         {
-          "p": "Subtract a <strong>baseline</strong> \\(b(s)\\) that depends on the state but not the action. The estimator stays unbiased, but its variance can drop dramatically:"
+          "p": "A raw reward says how good a response was, but not whether it beat the alternatives. Take two states with two actions each. In \\(s_1\\), action \\(a_1\\) earns 11 and \\(a_2\\) earns 9; in \\(s_2\\) they earn 0 and 2. Weighted by raw reward, \\(a_2\\) gets a push of 9 in \\(s_1\\), where it is the <em>worse</em> action, and only 2 in \\(s_2\\), where it is the <em>better</em> one. With enough samples this evens out, because \\(a_1\\) is pushed even harder in \\(s_1\\). With a few samples it often doesn't."
+        },
+        {
+          "p": "The fix is to subtract a <strong>baseline</strong> \\(b(s)\\), a number that may depend on the state but not on the action:"
         },
         {
           "math": "\\nabla_\\theta J = \\mathbb{E}\\big[\\, \\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\,\\big(R(s,a) - b(s)\\big) \\,\\big]"
         },
         {
-          "callout": "Unbiased because \\(\\mathbb{E}_a[\\nabla_\\theta \\log \\pi_\\theta] = \\sum_a \\nabla_\\theta \\pi_\\theta = \\nabla_\\theta \\sum_a \\pi_\\theta = \\nabla_\\theta 1 = 0\\). Since \\(b(s)\\) is constant in \\(a\\), the extra term \\(\\mathbb{E}[\\nabla_\\theta \\log \\pi_\\theta\\, b(s)] = 0\\) : the baseline leaves the gradient's mean unchanged and affects only its variance. (A badly chosen baseline can also raise the variance.)",
+          "callout": "<strong>Why this is allowed.</strong> \\(\\mathbb{E}_a[\\nabla_\\theta \\log \\pi_\\theta] = \\sum_a \\nabla_\\theta \\pi_\\theta = \\nabla_\\theta \\sum_a \\pi_\\theta = \\nabla_\\theta 1 = 0\\). Since \\(b(s)\\) is constant in \\(a\\), the extra term averages to zero: the baseline leaves the gradient's mean unchanged and affects only its variance. (A badly chosen baseline can also raise the variance.)",
           "kind": "key"
         },
         {
-          "anim": "pgbaseline"
-        },
-        {
-          "p": "Why it matters — two states, uniform sampling: \\(s_1\\) with rewards \\(\\{11, 9\\}\\) and \\(s_2\\) with \\(\\{0, 2\\}\\). Raw rewards reinforce \\(s_1 \\to a_2\\) (reward 9) far more than \\(s_2 \\to a_2\\) (reward 2), even though \\(a_2\\) is the <em>worse</em> action in \\(s_1\\) and the <em>better</em> action in \\(s_2\\). Centering with \\(b(s_1)=10,\\ b(s_2)=1\\) cuts the sample std of the update weights from \\(\\approx 5.32\\) to \\(\\approx 1.15\\) (note: <code>lecture_17.py</code> prints &ldquo;variance&rdquo; for these numbers, though it computes <code>torch.std</code>; actual sample variance drops from \\(28.33\\) to \\(1.33\\))."
+          "p": "Here is how much it helps. Let the policy pick each action with probability ½ using a single logit, so \\(\\nabla_\\theta\\log\\pi\\) is \\(+\\tfrac12\\) for \\(a_1\\) and \\(-\\tfrac12\\) for \\(a_2\\). In \\(s_1\\), one sample of the gradient is \\(11\\cdot\\tfrac12 = 5.5\\) or \\(9\\cdot(-\\tfrac12) = -4.5\\). The average, 0.5, is the true gradient, but every single sample misses it by 5. Subtract \\(b(s_1)=10\\) and the two samples become \\((+1)(+\\tfrac12)\\) and \\((-1)(-\\tfrac12)\\): both are exactly 0.5. In \\(s_2\\), \\(b(s_2)=1\\) makes both samples \\(-0.5\\)."
         },
         {
           "chart": "baselines"
         },
         {
+          "anim": "pgbaseline"
+        },
+        {
+          "p": "Which \\(b(s)\\) is best? The one with the lowest variance, \\(b^*\\), weights each reward by the squared size of its gradient, which is awkward to compute. In practice people use the plain average reward \\(V(s)\\). The two agree when the gradient's size is unrelated to the reward, as in the example above."
+        },
+        {
           "math": "b^*(s) = \\frac{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2\\, R \\mid s \\,\\big]}{\\mathbb{E}\\big[\\, \\lVert \\nabla_\\theta \\log \\pi_\\theta \\rVert^2 \\mid s \\,\\big]} , \\qquad \\text{heuristic: } b(s) = \\mathbb{E}[R \\mid s] = V(s)"
+        },
+        {
+          "p": "With \\(b(s)=V(s)\\), the weight has a name, the <strong>advantage</strong>: how much better this response did than the policy's average. \\(Q(s,a)\\) is the expected reward after choosing \\(a\\). Here \\(a\\) is the whole response, so \\(Q = R\\)."
         },
         {
           "math": "A(s,a) = Q(s,a) - V(s), \\qquad Q(s,a) = \\mathbb{E}[R \\mid s, a], \\qquad V(s) = \\mathbb{E}[R \\mid s]"
         },
         {
-          "p": "The exact optimal baseline is awkward to compute (and equals \\(V(s)\\) only when \\(\\lVert\\nabla_\\theta\\log\\pi_\\theta\\rVert^2\\) is uncorrelated with \\(R\\) given \\(s\\); note <code>lecture_17.py:102</code> omits the <code>log</code> inside \\(\\nabla\\log\\pi\\)), so in practice we use the heuristic \\(b(s)=V(s)=\\mathbb{E}[R\\mid s]\\). With that choice the baselined reward <em>is</em> the advantage \\(A(s,a)\\) (here \\(Q = R\\), since \\(a\\) is the whole response with an outcome reward). In general we ascend \\(\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\,\\delta\\) for some advantage-like \\(\\delta\\)."
-        },
-        {
-          "callout": "Every method below is just a different \\(\\delta\\): raw reward, centered reward (subtract group mean), normalized reward (divide by group std), GAE, max-reward. Lower-variance \\(\\delta\\) ⇒ faster, more stable learning. The choice of \\(\\delta\\) is the main design choice. Not every option is unbiased: dividing by the group std or keeping only the max reward changes what is being optimized.",
+          "callout": "The methods below differ mainly in the weight \\(\\delta\\) that multiplies \\(\\nabla_\\theta\\log\\pi_\\theta\\): the raw reward, the reward minus the group mean, the same divided by the group's std, or a learned network's estimate of the advantage. Subtracting a baseline keeps the gradient unbiased. Dividing by the group std, or keeping only the best response, changes what is being optimized.",
           "kind": "insight"
         }
       ]
@@ -113,19 +118,19 @@ registerLecture({
       "title": "PPO: clipped surrogate + KL control",
       "blocks": [
         {
-          "p": "REINFORCE is on-policy: each batch of rollouts is good for one gradient step, which is wasteful when generation is the expensive part. <strong>PPO</strong> reuses a batch for several steps via an importance ratio against the snapshot \\(\\pi_{\\theta_{\\mathrm{old}}}\\) that produced the samples:"
+          "p": "REINFORCE needs fresh samples for every step, because its formula assumes the responses came from the current policy. That wastes expensive generation. <strong>PPO</strong> takes several steps on one batch. To correct for the samples getting stale, it weights each token by the ratio between the current policy and \\(\\pi_{\\theta_{\\mathrm{old}}}\\), the snapshot that produced the batch:"
         },
         {
           "math": "r_t(\\theta) = \\frac{\\pi_\\theta(a_t \\mid s_t)}{\\pi_{\\theta_{\\mathrm{old}}}(a_t \\mid s_t)}"
         },
         {
-          "p": "Nothing in that ratio objective stops the policy from moving far from the samples it is reusing, where the estimate is unreliable. PPO's <strong>clipped surrogate</strong> removes the incentive to do so:"
+          "p": "The correction is reliable only while the two policies are close, and nothing in the objective \\(r_t(\\theta)\\hat{A}_t\\) keeps them close. A few lucky samples can pull the policy far from the data it is learning from. TRPO, an earlier method, put a hard limit on the KL divergence of each update, which needs more than ordinary gradient descent. PPO's <strong>clipped surrogate</strong> aims for the same effect with a simple loss, by no longer rewarding the policy for moving too far:"
         },
         {
           "math": "L^{\\mathrm{CLIP}}(\\theta) = \\mathbb{E}_t\\Big[\\, \\min\\big(\\, r_t(\\theta)\\,\\hat{A}_t,\\;\\; \\mathrm{clip}\\big(r_t(\\theta),\\, 1-\\epsilon,\\, 1+\\epsilon\\big)\\,\\hat{A}_t \\,\\big) \\,\\Big]"
         },
         {
-          "p": "The \\(\\min\\) makes the clip one-sided. When \\(\\hat{A}_t>0\\) there is no further gain from pushing \\(r\\) above \\(1+\\epsilon\\); when \\(\\hat{A}_t<0\\) there is none from pushing it below \\(1-\\epsilon\\). If \\(r\\) has moved the <em>wrong</em> way, the full unclipped penalty applies. The result is a pessimistic lower bound on the unclipped surrogate. It removes the incentive to move further, but it does not strictly bound the ratio. The toy uses \\(\\epsilon = 0.01\\); production PPO uses \\(\\epsilon \\approx 0.1\\)–\\(0.3\\)."
+          "p": "Take \\(\\epsilon = 0.2\\) and a good token, \\(\\hat{A}_t=+1\\). Once \\(r\\) passes 1.2 the objective stays flat at 1.2, so there is nothing to gain from pushing further. For a bad token the same happens below 0.8. The \\(\\min\\) makes the clip one-sided: if \\(r\\) has moved the <em>wrong</em> way, say to 0.5 for the good token, the objective is 0.5 and its gradient still pushes \\(r\\) back up. Clipping removes the incentive to move further, but it does not cap the ratio. A common setting is \\(\\epsilon = 0.2\\); the course script uses a very tight 0.01."
         },
         {
           "chart": "ppoclip"
@@ -135,12 +140,8 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "<strong>Freeze \\(\\pi_{\\theta_{\\mathrm{old}}}\\).</strong> The ratio's denominator must be a constant. If gradients flow through it, at \\(r = 1\\) the numerator and denominator gradients cancel exactly and nothing is learned — wrap the old/reference forward pass in <code>torch.no_grad()</code>.",
+          "callout": "<strong>Freeze \\(\\pi_{\\theta_{\\mathrm{old}}}\\).</strong> It must be a constant. If gradients flow through it too, then at \\(r = 1\\) the two gradients cancel exactly and nothing is learned. Compute the old log-probs under <code>torch.no_grad()</code>.",
           "kind": "pitfall"
-        },
-        {
-          "code": "w = torch.tensor(2.0, requires_grad=True)\np = torch.sigmoid(w)\nwith torch.no_grad():            # treat pi_old as a CONSTANT\n    p_old = torch.sigmoid(w)\nratio = p / p_old\nratio.backward()                 # without no_grad, grad wrongly cancels to 0",
-          "lang": "python"
         }
       ]
     },
@@ -149,24 +150,40 @@ registerLecture({
       "title": "GRPO: group-relative advantage",
       "blocks": [
         {
-          "p": "To form the advantage, PPO trains a <strong>critic</strong> (value network \\(V(s)\\)) — a second large model that is finicky to fit. <strong>GRPO</strong> exploits structure unique to LMs: you can restart from the same prompt as often as you like, so sample a <em>group</em> of \\(G\\) responses and use their mean reward as the baseline, with no critic. (The mean includes the response's own reward, which only scales the expected gradient by \\((G-1)/G\\).)"
+          "p": "PPO gets its advantage from a <strong>critic</strong>, a second network of about the policy's size that is trained to predict \\(V(s)\\). It costs memory, and it is hard to train when the only reward arrives at the end. <strong>GRPO</strong> uses something language models make easy: you can answer the same prompt as often as you like. Sample a <em>group</em> of \\(G\\) responses and use their mean reward as the baseline:"
         },
         {
           "math": "\\hat{A}_i = \\frac{r_i - \\operatorname{mean}(r_1, \\dots, r_G)}{\\operatorname{std}(r_1, \\dots, r_G)}, \\qquad i = 1, \\dots, G"
+        },
+        {
+          "p": "With rewards 1, 1, 0, 0, the mean is 0.5 and the std is 0.58, so the weights are +0.87 for the right answers and −0.87 for the wrong ones. If all four rewards are equal, every weight is 0 and the prompt teaches nothing. (Without dividing by the std, including the response's own reward in the mean only scales the expected gradient by \\((G-1)/G\\) compared with leaving it out, known as <strong>RLOO</strong>.)"
         },
         {
           "code": "def compute_deltas(rewards, mode):          # rewards: [batch, trial]\n    if mode == \"centered_rewards\":          # subtract the group baseline\n        return rewards - rewards.mean(dim=-1, keepdim=True)\n    if mode == \"normalized_rewards\":        # GRPO advantage\n        mean = rewards.mean(dim=-1, keepdim=True)\n        std  = rewards.std(dim=-1, keepdim=True)\n        return (rewards - mean) / (std + 1e-5)",
           "lang": "python"
         },
         {
-          "p": "This maps onto the lecture's sorting experiments: raw rewards have still not learned to sort well by the end of the run; <strong>centered</strong> rewards (subtract the group mean) give below-average samples a negative push and produce zero update when all \\(G\\) responses tie; dividing by the group std changes little. The lecture puts this down to all responses having the same length, but equal lengths only neutralize GRPO's \\(1/|y|\\) factor. The std is a separate effect: it changes how much each prompt counts."
+          "p": "In the script's sorting runs, raw rewards had still not learned to sort well by the end. <strong>Centering</strong> helped, though the run still got stuck in a local optimum. Dividing by the std changed little."
         },
         {
-          "callout": "<strong>Dr. GRPO:</strong> GRPO has two biases. Dividing by the group std up-weights prompts with low reward variance, both the very easy and the very hard (difficulty bias). The per-response \\(1/|y_i|\\) factor spreads a wrong answer's penalty over its tokens, which favors <em>longer wrong</em> answers and <em>shorter right</em> ones (length bias). Dr. GRPO drops both (arXiv 2503.20783).",
+          "callout": "<strong>Dr. GRPO:</strong> GRPO has two biases. Dividing by the group std gives extra weight to prompts whose rewards are almost all the same, the very easy and the very hard ones (difficulty bias). GRPO also averages the loss over each response's \\(|y_i|\\) tokens, which spreads a wrong answer's penalty thinner the longer it is. That favors <em>longer wrong</em> answers and <em>shorter right</em> ones (length bias). Dr. GRPO drops both (Liu et al. 2025).",
           "kind": "pitfall"
         },
         {
-          "p": "GRPO also adds an <em>explicit</em> KL term \\(\\beta\\, \\mathbb{D}_{\\mathrm{KL}}[\\pi_\\theta \\Vert \\pi_{\\mathrm{ref}}]\\) to the loss (vs InstructGPT-PPO, which shapes the per-token reward). Letting \\(r = \\pi_{\\mathrm{ref}}/\\pi_\\theta\\) for samples from \\(\\pi_\\theta\\), Schulman's three estimators trade off bias, variance, and sign: naive \\(k_1 = -\\log r = \\log(\\pi_\\theta/\\pi_{\\mathrm{ref}})\\) is unbiased but high-variance and can be negative per sample; \\(k_2 = \\tfrac{1}{2}(\\log r)^2\\) is non-negative and low-variance but biased; <strong>\\(k_3 = (r - 1) - \\log r\\)</strong> is unbiased (\\(\\mathbb{E}_{\\pi_\\theta}[r-1]=0\\)), non-negative (\\(r - 1 - \\log r \\ge 0\\) for all \\(r>0\\)), and low-variance. Evaluating \\(k_3\\) per token and summing over positions (by the KL chain rule) avoids exponential variance in sequence length:"
+          "p": "The clip limits how far one batch can move the policy. It does not stop slow drift over many batches, and a model that drifts can forget what it used to know. So GRPO also subtracts a KL penalty \\(\\beta\\, \\mathbb{D}_{\\mathrm{KL}}[\\pi_\\theta \\Vert \\pi_{\\mathrm{ref}}]\\) from the objective, measured against a frozen reference model. (InstructGPT's PPO puts the penalty inside the reward instead.)"
+        },
+        {
+          "p": "That KL has to be estimated from the sampled tokens. Write \\(r = \\pi_{\\mathrm{ref}}/\\pi_\\theta\\) for the sampled token (this is a different ratio from PPO's). Three formulas are common:"
+        },
+        {
+          "list": [
+            "\\(k_1 = -\\log r\\) is the definition of KL applied to one sample. It is unbiased, but noisy, and a single sample can be negative.",
+            "\\(k_2 = \\tfrac{1}{2}(\\log r)^2\\) is never negative and less noisy, but biased.",
+            "\\(k_3 = (r - 1) - \\log r\\) is unbiased, because \\(r\\) averages to 1 under \\(\\pi_\\theta\\). It is never negative, and it is less noisy than \\(k_1\\) while the two policies are close. GRPO uses this one."
+          ]
+        },
+        {
+          "p": "If the reference is half as likely as the policy to pick a token, \\(r = 0.5\\), then \\(k_1 = 0.69\\) and \\(k_3 = 0.19\\). The estimate is made per token and then added up. One ratio for the whole response would multiply hundreds of ratios and be far noisier."
         },
         {
           "math": "\\mathbb{D}_{\\mathrm{KL}}\\!\\big[\\pi_\\theta \\,\\Vert\\, \\pi_{\\mathrm{ref}}\\big] \\;\\approx\\; \\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta} - \\log\\frac{\\pi_{\\mathrm{ref}}}{\\pi_\\theta} - 1 \\;\\ge\\; 0"
@@ -175,11 +192,11 @@ registerLecture({
           "chart": "klest"
         },
         {
-          "code": "def compute_kl_penalty(log_probs, ref_log_probs):\n    # per-token k3 estimator of KL(pi || ref), summed over response positions:\n    # unbiased, low-variance, always >= 0 (log_probs shape: [batch, trial, pos])\n    diff = ref_log_probs - log_probs\n    return (torch.exp(diff) - diff - 1).sum(dim=-1).mean()",
+          "code": "def compute_kl_penalty(log_probs, ref_log_probs):\n    # per-token k3 estimator of KL(pi || ref), summed over response positions:\n    # unbiased, always >= 0, low-variance while pi stays close to ref\n    # (log_probs shape: [batch, trial, pos])\n    diff = ref_log_probs - log_probs\n    return (torch.exp(diff) - diff - 1).sum(dim=-1).mean()",
           "lang": "python"
         },
         {
-          "callout": "Two separate savings: GRPO drops the <em>critic</em>, and a rule-based verifier drops the <em>reward model</em>. With both, only policy + reference stay in memory instead of policy + reference + reward + value. DeepSeek-R1-Zero trained this way; DeepSeekMath, which introduced GRPO, still used a learned reward model.",
+          "callout": "Two separate savings: GRPO drops the <em>critic</em>, and a rule-based verifier drops the <em>reward model</em>. With both, only the policy and the reference stay in memory, instead of policy, reference, reward model and critic. DeepSeek-R1-Zero trained this way. DeepSeekMath, which introduced GRPO, still used a learned reward model. The price is more generation: every prompt needs a whole group of responses.",
           "kind": "connection"
         }
       ]
@@ -189,25 +206,25 @@ registerLecture({
       "title": "DPO: RLHF without the RL",
       "blocks": [
         {
-          "p": "Classic RLHF is a four-model, multi-stage pipeline: fit a reward model on preference pairs, then run PPO (policy + reference + reward + critic) with an online sampling loop. <strong>DPO</strong> asks whether the RL is necessary at all — and starts from the <em>same</em> KL-regularized objective PPO optimizes:"
+          "p": "Everything so far assumes you can score a fresh response. For a quality like helpfulness, what you usually have is pairs of responses and a person's preference between them. Classic RLHF fits a reward model to those pairs, then runs PPO with four models and a sampling loop. <strong>DPO</strong> asks whether the RL is needed at all. It starts from the <em>same</em> KL-regularized objective:"
         },
         {
           "math": "\\max_{\\pi_\\theta}\\; \\mathbb{E}_{x \\sim \\mathcal{D}}\\!\\left[\\,\\mathbb{E}_{y \\sim \\pi_\\theta(\\cdot \\mid x)}\\big[r(x, y)\\big] \\;-\\; \\beta\\, \\mathbb{D}_{\\mathrm{KL}}\\!\\big(\\pi_\\theta(\\cdot \\mid x) \\,\\Vert\\, \\pi_{\\mathrm{ref}}(\\cdot \\mid x)\\big)\\right]"
         },
         {
-          "p": "This objective is not a black box — if you optimize over all distributions (not just those the network can represent), it has a closed-form optimum: \\(\\pi_{\\mathrm{ref}}\\) reweighted by the exponentiated reward:"
+          "p": "If \\(\\pi\\) could be any distribution, this objective has an exact solution. It is the reference policy with each response reweighted by its exponentiated reward, so a response worth \\(\\beta\\ln 2\\) more than another has its odds against it doubled:"
         },
         {
           "math": "\\pi^*(y \\mid x) = \\frac{1}{Z(x)}\\, \\pi_{\\mathrm{ref}}(y \\mid x)\\, \\exp\\!\\Big(\\tfrac{1}{\\beta}\\, r(x, y)\\Big), \\qquad Z(x) = \\sum_y \\pi_{\\mathrm{ref}}(y \\mid x)\\, \\exp\\!\\Big(\\tfrac{1}{\\beta}\\, r(x, y)\\Big)"
         },
         {
-          "p": "The trick: <em>invert</em> this to write the reward as a function of its own optimal policy — an <strong>implicit reward</strong>. The intractable partition function \\(Z(x)\\) survives only as an additive, prompt-only term:"
+          "p": "Now read this backwards. Given a policy, you can work out the reward it is optimal for, its <strong>implicit reward</strong>. The sum \\(Z(x)\\) runs over every possible response and can't be computed, but it depends only on the prompt:"
         },
         {
           "math": "r(x, y) = \\beta\\, \\log\\frac{\\pi^*(y \\mid x)}{\\pi_{\\mathrm{ref}}(y \\mid x)} \\;+\\; \\beta\\, \\log Z(x)"
         },
         {
-          "p": "Now plug into the <strong>Bradley–Terry</strong> preference model \\(p(y_w \\succ y_l \\mid x) = \\sigma\\big(r(x,y_w) - r(x,y_l)\\big)\\). Because \\(Z(x)\\) depends only on \\(x\\), it cancels in the difference — no explicit reward model is needed, leaving a maximum-likelihood loss in \\(\\pi_\\theta\\) alone (with \\(\\pi_{\\mathrm{ref}}\\) frozen):"
+          "p": "The <strong>Bradley–Terry</strong> model of preferences says that \\(y_w\\) beats \\(y_l\\) with probability \\(\\sigma\\big(r(x,y_w) - r(x,y_l)\\big)\\). Only the difference in reward matters, so \\(Z(x)\\) cancels. What is left is an ordinary supervised loss in \\(\\pi_\\theta\\), with \\(\\pi_{\\mathrm{ref}}\\) frozen:"
         },
         {
           "math": "\\mathcal{L}_{\\mathrm{DPO}} = -\\,\\mathbb{E}_{(x, y_w, y_l) \\sim \\mathcal{D}}\\bigg[\\, \\log \\sigma\\!\\Big(\\, \\beta \\log\\frac{\\pi_\\theta(y_w \\mid x)}{\\pi_{\\mathrm{ref}}(y_w \\mid x)} \\;-\\; \\beta \\log\\frac{\\pi_\\theta(y_l \\mid x)}{\\pi_{\\mathrm{ref}}(y_l \\mid x)} \\,\\Big) \\,\\bigg]"
@@ -217,11 +234,11 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "DPO is a classifier on preference pairs. Its gradient scales by \\(\\sigma(\\hat r_l - \\hat r_w)\\) — large exactly when the implicit reward currently ranks the loser above the winner — so hard, mis-ranked pairs dominate, unlike plain SFT-on-winners. No reward model, no sampling, no RL loop: just 4 sequence forward passes per pair (\\(y_w\\) and \\(y_l\\) under both policy and frozen reference), typically run as 2 concatenated/batched forward passes.",
+          "callout": "DPO is a classifier on preference pairs. Its gradient scales with \\(\\sigma(\\hat r_l - \\hat r_w)\\), where \\(\\hat r\\) is the implicit reward, so pairs it currently ranks wrong count most. With no sampling, each pair needs just four sequence passes (\\(y_w\\) and \\(y_l\\) under the policy and under the reference), usually batched into two.",
           "kind": "insight"
         },
         {
-          "callout": "<strong>Over-optimization.</strong> The implicit-reward margin is unbounded, so DPO can keep widening it by driving \\(P(y_l)\\) down faster than it lifts \\(P(y_w)\\) — sometimes lowering the winner's absolute likelihood. With \\(\\beta\\) too small it drifts far from \\(\\pi_{\\mathrm{ref}}\\) and degrades; variants (IPO, cDPO, anchored/SLiC) bound the margin.",
+          "callout": "<strong>What can go wrong.</strong> The loss only asks for a bigger margin between winner and loser, and it always wants more. DPO can widen the margin by pushing the loser down faster than the winner, even while the winner's own probability falls. A small \\(\\beta\\) lets the policy drift far from \\(\\pi_{\\mathrm{ref}}\\). IPO, a variant, aims for a fixed margin with a squared loss.",
           "kind": "pitfall"
         }
       ]
@@ -231,7 +248,7 @@ registerLecture({
       "title": "Tradeoffs: DPO vs PPO/GRPO",
       "blocks": [
         {
-          "p": "So when do you reach for DPO vs PPO/GRPO? The split is mostly <strong>off-policy vs on-policy</strong> and how much infrastructure you can afford."
+          "p": "DPO is simpler and cheaper. PPO and GRPO learn from what the current policy actually produces. Most of the choice comes down to that, and to how much infrastructure you can afford."
         },
         {
           "table": {
@@ -262,11 +279,6 @@ registerLecture({
                 "generate \\(G\\) samples + score + update"
               ],
               [
-                "Stability knobs",
-                "β (and variant choice)",
-                "clip ε, KL coeff, critic/GAE tuning"
-              ],
-              [
                 "Typical failure",
                 "over-optimization, off-policy drift",
                 "reward hacking, critic/value error"
@@ -275,31 +287,27 @@ registerLecture({
           }
         },
         {
-          "callout": "On-policy is the crux. PPO/GRPO sample <em>fresh</em> rollouts each step, so the reward is always measured on what the current policy produces. DPO trains on a <strong>fixed</strong> preference set; as \\(\\pi_\\theta\\) moves away from the data distribution, the gradient is increasingly off-policy and stale — 'off-policy drift'. Iterative/online DPO (regenerate pairs, relabel, repeat) narrows the gap.",
+          "callout": "PPO and GRPO sample <em>fresh</em> responses, so the reward is always measured on what the policy writes now. DPO trains on a <strong>fixed</strong> set of pairs. As \\(\\pi_\\theta\\) moves away from the model that wrote them, the pairs say less and less about its current mistakes. Generating and labeling new pairs every few rounds narrows the gap.",
           "kind": "insight"
         },
         {
-          "p": "Empirically it is contested: Xu et al. (2024) found that well-tuned PPO beats DPO on dialogue (HH-RLHF) and on competition code generation (APPS, CodeContest). Llama 3's post-training used rejection sampling + DPO, reporting that DPO needed less compute than PPO at scale and did better on instruction following. Reasoning models (DeepSeek-R1, Qwen3) use GRPO. Which one wins depends on whether the task is verifiable and on the compute budget."
+          "p": "The evidence is mixed. Xu et al. (2024) found that well-tuned PPO beats DPO on dialogue and on competitive programming. The Llama 3 team chose rejection sampling plus DPO, and reported that DPO needed less compute than PPO at scale and did better on instruction following. For reasoning, where answers can be checked, DeepSeek-R1 and Qwen3 use GRPO."
         },
         {
-          "callout": "<strong>Goodhart for both.</strong> Reward over-optimization (Gao et al. 2023): pushing any proxy reward too far diverges from true quality. In PPO the proxy is the learned RM (reward hacking); in DPO it is the implicit reward (margin blow-up). KL control, early stopping, and a larger \\(\\beta\\) are the standard guards.",
+          "callout": "<strong>Both can over-optimize.</strong> Pushing a proxy reward too far stops improving true quality and then hurts it (Gao et al. 2023). In PPO the proxy is the learned reward model; in DPO it is the implicit reward. The usual guards are a KL penalty (a larger \\(\\beta\\)) and early stopping.",
           "kind": "pitfall"
-        },
-        {
-          "callout": "<strong>Scope note:</strong> The original PyTorch script (<code>lecture_17.py</code> from Spring 2025) builds policy gradients, baselines, clipping, and GRPO; DPO is covered in Lecture 15 and synthesized here for direct comparison. Lecture 17 covers Multimodal Models.",
-          "kind": "note"
         }
       ]
     }
   ],
   "takeaways": [
-    "REINFORCE uses the score-function identity \\(\\nabla_\\theta J = \\mathbb{E}[\\nabla_\\theta\\log\\pi_\\theta\\cdot R]\\): reward-weighted on-policy SFT, unbiased but high-variance under sparse verifiable rewards.",
-    "Any state-only baseline \\(b(s)\\) keeps \\(\\nabla_\\theta J\\) unbiased (\\(\\mathbb{E}_a[\\nabla\\log\\pi]=0\\)); the heuristic \\(b(s)=V(s)\\) turns weights into advantages \\(A=Q-V\\) (whereas variance-optimal \\(b^*\\) weights \\(R\\) by \\(\\lVert\\nabla\\log\\pi\\rVert^2\\)).",
-    "PPO reuses rollouts via \\(r_t = \\pi_\\theta/\\pi_{\\theta_{\\mathrm{old}}}\\) and one-sided clipping to \\([1-\\epsilon,1+\\epsilon]\\): favorable drift stops getting gradient, unfavorable drift keeps full penalty; always detach \\(\\pi_{\\theta_{\\mathrm{old}}}\\).",
-    "GRPO drops the critic via a \\(G\\)-sample group baseline: centering alone equals \\(\\tfrac{G-1}{G}\\) times unbiased RLOO, while dividing by \\(\\mathrm{std}\\) (difficulty bias) and \\(1/|y_i|\\) (length bias) are dropped in Dr. GRPO.",
-    "Schulman's \\(k_3 = r - \\log r - 1\\) (\\(r=\\pi_{\\mathrm{ref}}/\\pi_\\theta\\)) is unbiased, non-negative, and low-variance when evaluated per token and summed over response positions.",
-    "DPO inverts \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) into \\(r = \\beta\\log(\\pi^*/\\pi_{\\mathrm{ref}}) + \\beta\\log Z(x)\\); substituting into Bradley–Terry cancels \\(Z(x)\\), giving a single supervised pairwise loss (init loss \\(\\ln 2 \\approx 0.693\\), weight \\(0.5\\)).",
-    "Tradeoff: DPO is simple (2 models, no rollouts) but suffers off-policy drift and margin blow-up; PPO/GRPO score fresh on-policy rollouts at higher systems and memory cost."
+    "REINFORCE estimates \\(\\nabla_\\theta J = \\mathbb{E}[\\nabla_\\theta\\log\\pi_\\theta\\cdot R]\\) from samples. It looks like SFT on the model's own responses, weighted by reward: unbiased, but very noisy.",
+    "Subtracting any state-only baseline \\(b(s)\\) keeps the gradient unbiased, because \\(\\mathbb{E}_a[\\nabla\\log\\pi]=0\\). With \\(b(s)=V(s)\\) the weight becomes the advantage, \"better or worse than usual\".",
+    "PPO reuses a batch through the ratio \\(r_t = \\pi_\\theta/\\pi_{\\theta_{\\mathrm{old}}}\\) and clips it one-sidedly: moving too far in the favorable direction stops paying, moving the wrong way keeps its full penalty. Always detach \\(\\pi_{\\theta_{\\mathrm{old}}}\\).",
+    "GRPO replaces the critic with the mean of a \\(G\\)-sample group. Centering alone equals \\(\\tfrac{G-1}{G}\\) times the leave-one-out (RLOO) advantage. Dividing by the std and by \\(|y_i|\\) adds a difficulty bias and a length bias, which Dr. GRPO removes.",
+    "The KL estimator \\(k_3 = r - \\log r - 1\\), with \\(r=\\pi_{\\mathrm{ref}}/\\pi_\\theta\\), is unbiased and never negative, and less noisy than \\(-\\log r\\) while the policies are close.",
+    "DPO inverts \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) to write the reward in terms of the policy. In Bradley–Terry the unknown \\(Z(x)\\) cancels, which leaves one supervised loss on pairs.",
+    "DPO needs two models and no sampling, but its fixed pairs go stale. PPO and GRPO score fresh responses, at a higher cost in compute and memory."
   ],
   "references": [
     {
@@ -373,11 +381,11 @@ registerLecture({
       "options": [
         "\\(\\mathbb{E}_a[R(s,a) - b(s)] = 0\\), so the baselined reward has zero mean in each state",
         "\\(\\mathbb{E}_s[b(s)] = 0\\), so the baseline averages out across the prompts in a batch",
-        "\\(\\mathbb{E}_a[\\nabla\\log \\pi(a\\mid s)] = 0\\), so a factor that is constant in \\(a\\) contributes nothing",
-        "\\(\\nabla_\\theta b(s) = 0\\), so the baseline drops out when the objective is differentiated"
+        "\\(\\mathbb{E}_a[\\nabla\\log \\pi(a\\mid s)] = 0\\), so a state-only term adds zero in expectation",
+        "The baseline rescales every gradient by one factor, so the expected direction stays fixed"
       ],
       "answer": 2,
-      "explain": "\\(\\sum_a \\pi\\,\\nabla\\log\\pi = \\nabla\\sum_a \\pi = \\nabla 1 = 0\\), and \\(b(s)\\) factors out of that sum. No property of \\(b\\) is needed beyond not depending on \\(a\\): it need not equal the mean reward, so a zero-mean weight is not the reason."
+      "explain": "\\(\\sum_a \\pi\\,\\nabla\\log\\pi = \\nabla\\sum_a \\pi = \\nabla 1 = 0\\), and \\(b(s)\\) factors out of that sum over actions. It need not equal the mean reward or average to zero across prompts, and subtracting it shifts weights rather than rescaling them."
     },
     {
       "id": 4,
@@ -390,7 +398,7 @@ registerLecture({
         "\\(s_2\\to a_2\\) gets a bigger push than \\(s_1\\to a_2\\), although it is the worse action in \\(s_2\\)"
       ],
       "answer": 0,
-      "explain": "The weights are 9 for \\(s_1\\to a_2\\) and 2 for \\(s_2\\to a_2\\), yet \\(a_2\\) is the worse action in \\(s_1\\) and the better one in \\(s_2\\). Subtracting the state means (10 and 1) gives weights \\(+1, -1, -1, +1\\) and cuts their sample std from 5.32 to 1.15."
+      "explain": "The weights are 9 for \\(s_1\\to a_2\\) and 2 for \\(s_2\\to a_2\\), yet \\(a_2\\) is the worse action in \\(s_1\\) and the better one in \\(s_2\\). The 11 for \\(s_1\\to a_1\\) is the biggest push, but \\(a_1\\) is the better action there. Subtracting the state means (10 and 1) gives weights \\(+1, -1, -1, +1\\), which have the right signs."
     },
     {
       "id": 5,
@@ -442,7 +450,7 @@ registerLecture({
         "The policy stops gaining from a rollout batch sooner than it did before"
       ],
       "answer": 2,
-      "explain": "\\(\\epsilon\\) sets the interval \\([1-\\epsilon,\\, 1+\\epsilon]\\) around \\(\\pi_{\\mathrm{old}}\\) within which moving the ratio still pays. Distance from \\(\\pi_{\\mathrm{ref}}\\) is controlled by the separate KL coefficient."
+      "explain": "\\(\\epsilon\\) sets the interval \\([1-\\epsilon,\\, 1+\\epsilon]\\) around \\(\\pi_{\\mathrm{old}}\\) within which moving the ratio still pays, so a wider one lets the policy use a batch for longer. Distance from \\(\\pi_{\\mathrm{ref}}\\) is controlled by the separate KL coefficient."
     },
     {
       "id": 9,

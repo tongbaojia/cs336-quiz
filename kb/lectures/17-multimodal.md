@@ -48,7 +48,7 @@ Raw pixels are too fine-grained for self-attention: a $336\times336$ RGB image h
 | CLIP ViT-L/14@336px | $336\times336$ | $24\times24$ | 576 |
 | SigLIP SO400M/14 | $384\times384$ | $27\times27$ | 729 |
 
-- **No information is lost at projection:** $336\times336\times3 = 338{,}688$ floats map to $576\times1{,}024 = 589{,}824$ floats. Loss happens later, dictated by the training objective.
+- **No information has to be lost at projection:** $336\times336\times3 = 338{,}688$ floats map to $576\times1{,}024 = 589{,}824$ floats. Loss happens later, dictated by the training objective.
 - **1D vs. 2D positions in fixed-size ViT:** On ImageNet 5-shot (ViT-B/16), learned 1D positions score `64.2%`, 2D `64.0%`, and none `61.4%`. With a fixed 196-slot grid the model learns layout implicitly; 2D positions become essential once resolution varies.
 - **Resolution upscaling:** Keep $P$, feed a larger image, and interpolate position embeddings (CLIP trained at $224\times224$ then ran one extra epoch at $336\times336$: $256 \to 576$ tokens).
 
@@ -56,14 +56,14 @@ Raw pixels are too fine-grained for self-attention: a $336\times336$ RGB image h
 
 **CLIP** ([Radford et al. 2021](https://arxiv.org/abs/2103.00020)) replaces manual class annotation (ImageNet: 1.28M images, 1,000 classes) with **400M** web `(image, caption)` pairs mined from 500K queries (up to 20K pairs each; unreleased, later reproduced by **OpenCLIP** on public **LAION-5B**, which itself used CLIP for filtering).
 
-- **Encoders:** Best vision encoder is ViT-L/14@336px with **attention pooling** (global average as query over patch keys/values). Text encoder is a 63M, 12-layer GPT-2 Transformer taking `[BOS] ... [EOS]` and outputting the top-layer `[EOS]` vector.
+- **Encoders:** Best vision encoder is ViT-L/14@336px, a standard ViT with one extra layer norm before the transformer; its image vector comes from the class token. (The paper's **attention pooling** is in its ResNet encoders.) Text encoder is a 63M, 12-layer GPT-2 Transformer taking `[BOS] ... [EOS]` and outputting the top-layer `[EOS]` vector.
 - **Objective:** Given a batch of $N = 32{,}768$ pairs, L2-normalize image and text vectors, form the $N\times N$ temperature-scaled cosine similarity matrix $S_{ij} = v_i^\top t_j / \tau$ (learned $\tau$, init `0.07`), and minimize symmetric cross-entropy along rows (image $\to$ caption) and columns (caption $\to$ image) — $2N$ coupled multiclass problems.
 - **Why contrastive ranking wins:** OpenAI found predicting caption bag-of-words learned **3× faster** than autoregressive caption generation, and contrastive matching gave another **4×** (**12×** total). Exact caption wording is mostly noise. Unlike image-only contrastive learning (SimCLR), text supplies semantic abstraction ("dog" links a beagle and a poodle, which no crop or color jitter can).
 - **Zero-shot classification:** Embed `"a photo of a {label}"` for each class and pick $\arg\max_k v^\top t_k$. CLIP reaches **76.2%** zero-shot on ImageNet, matching a supervised ResNet-50 without seeing ImageNet labels.
 - **Limitations:**
   1. *Semantic compression:* captions rarely mention counts, spatial left/right, or small print, so CLIP drops them.
   2. *Preprocessing:* resize shorter side to 336 (bicubic) + center crop to $336\times336$ trims a third of a 3:2 photo and destroys dense text.
-  3. *Batch coupling:* softmax couples every cell to all $N$ entries in its row/column, requiring large batches ($N=32{,}768$) and global synchronization across devices.
+  3. *Batch coupling:* softmax couples every cell to all $N$ entries in its row/column, so it works best with large batches ($N=32{,}768$) and needs embeddings from every device.
 
 ### 3.3 SigLIP: Pairwise Binary Classification
 
@@ -73,7 +73,7 @@ Raw pixels are too fine-grained for self-attention: a $336\times336$ RGB image h
 - **System & batch-size payoffs:**
   - *Block-ring parallelism:* each device holds its local image/text shard, scores its diagonal block, then rotates text shards around a ring (as in [Lecture 8](08-parallelism-at-scale.md)) to score off-diagonal blocks and sum partial losses—no device ever materializes the full $N\times N$ matrix.
   - *Batch-size decoupling:* shrinking $N$ increases gradient variance without changing the objective. SigLIP clearly beats CLIP below 16K; authors scaled to 1M and found **32K is sufficient** (analogous to critical batch size in [Lecture 9](09-scaling-laws-basics.md)).
-  - *Speed & data:* B/16 reaches `73.4%` zero-shot ImageNet in **5 days on 32 TPUv4** chips (paper compares CLIP at ~10 days on 256 TPUv3 cores). Trained on **WebLI** (billions of multilingual pairs across 100 languages, with OCR-extracted text and top-10% quality filtering). SigLIP / **SigLIP 2** (same architecture) became the default vision backbone for open VLMs.
+  - *Speed & data:* B/16 reaches `73.4%` zero-shot ImageNet in **5 days on 32 TPUv4** chips (paper compares CLIP at ~10 days on 256 TPUv3 cores). Trained on the English pairs of **WebLI** (10 billion images, 12 billion alt-texts, 109 languages; its builders trained PaLI on the best-matching 10%). **SigLIP 2** keeps the architecture and the sigmoid loss and adds captioning, self-distillation and masked-prediction losses for better per-patch features. The two are the usual vision encoders of open VLMs.
 - **Using encoders inside VLMs:** Drop the final pooled vector and extract the **grid of patch vectors** from the last layers so spatial layout survives.
 
 ### 3.4 Standard VLM Recipe: LLaVA
@@ -88,13 +88,13 @@ Raw pixels are too fine-grained for self-attention: a $336\times336$ RGB image h
 
 ### 3.5 Resolution, Token Budgets & Video: LLaVA-OneVision
 
-Fixed $336\times336$ crops break OCR (`J` blurs into `I`). Models trade context tokens for resolution in three ways:
+Fixed $336\times336$ inputs break OCR (`J` blurs into `I`). Models trade context tokens for resolution in three ways:
 
 | Strategy | Example | Mechanism | Token cost |
 |---|---|---|---|
 | **Fixed budget** | Qwen-VL | Resize to $448\times448$ (1,024 patches) $\to$ 256 cross-attention queries | Fixed 256 (squeezes fine detail) |
-| **Tiles (AnyRes)** | LLaVA-1.5-HD / NeXT / OneVision | Cut into $384\times384$ crops + 1 downsized overview; bilinear-pool if too many | $729\,(1 + \text{crops})$, up to $7{,}290$ |
-| **Native + 2×2 merge** | Qwen2-VL, Qwen3-VL | 2D RoPE ViT accepts arbitrary $H\times W$; MLP merges every $2\times2$ patches | $(H/(2P))(W/(2P)) + 2$ |
+| **Tiles (AnyRes)** | LLaVA-1.5-HD / NeXT / OneVision | Cut into crops of the encoder's size ($384\times384$ in OneVision) + 1 downsized overview; up to $6\times6$ crops, pooled beyond 9 | $729\,(1 + \text{crops})$, up to $7{,}290$ |
+| **Native + 2×2 merge** | Qwen2-VL, Qwen3-VL | 2D RoPE ViT accepts arbitrary $H\times W$; MLP merges every $2\times2$ patches | $(H/(2P))(W/(2P)) + 2$, sides rounded to the nearest multiple of $2P$ |
 
 **LLaVA-OneVision** ([Li et al. 2024](https://arxiv.org/abs/2408.03326); SigLIP + 2-layer MLP + Qwen2-72B) allocates roughly matched token budgets across modalities so repetitive video frames do not drown out training:
 - **Single image:** 729 tokens/view, max $(1 + 9)\times729 = 7{,}290$.
@@ -124,7 +124,7 @@ OCR and dense graphics require high token budgets; diagram reasoning (MMMU) bare
 | **Image tokens** | Fixed 256 | Dynamic ($28\times28$ px/tok) | Dynamic ($32\times32$ px/tok) |
 | **LM positions** | 1D | **M-RoPE** (blocked) | **Interleaved M-RoPE** + text timestamps |
 | **LM backbone** | Qwen-7B | Qwen2 (up to 72B) | Qwen3 dense & MoE (up to 235B-A22B) |
-| **Max context** | 2K | 32K (16K video cap, 2 fps) | 256K (100% needle in 30-min video) |
+| **Max context** | 2K | 16K, tested to 80K (video capped at 16,384 tokens, 2 fps) | 256K (235B-A22B: 100% needle in 30-min video) |
 | **Stages** | 1: enc+adapt (1.4B noisy) → 2: all (448px) → 3: adapt+LM (SFT) | 1: enc → 2: all → 3: LM (SFT) | Pretrain: merger (67B@8K) → all (~1T@8K, ~1T@32K, 100B@256K); Post: long-CoT SFT, distillation, RL |
 
 *Note:* Grounding outputs (`<img>`, `<box>`, `<ref>`) in Qwen-VL are emitted as **plain text coordinates**—none of these VLMs generate pixels.
@@ -135,15 +135,15 @@ OCR and dense graphics require high token budgets; diagram reasoning (MMMU) bare
   - *Time* (pairs `0–15`): wavelengths `6.3`–`160` positions $\Rightarrow$ no slow bands, long videos wrap.
   - *Height* (pairs `16–39`): wavelengths `199`–`28,000` $\Rightarrow$ no fast local bands.
   - *Width* (pairs `40–63`): wavelengths `35,000`–`5M` $\Rightarrow$ fastest pair turns only `0.0002 rad/step`, making a 40-column image nearly flat.
-  - Qwen3-VL deals pairs out interleaved (`t, h, w, t, h, w, ...`) so every axis gets both fast local and slow long-range frequencies.
+  - Qwen3-VL deals pairs out interleaved (`t, h, w, t, h, w, ...`) and uses $\theta=5\times10^6$, split `[24 T, 20 H, 20 W]`; the four slowest pairs go to time. Wavelengths: time `6.3`–`25M`, height `8.0`–`7.4M`, width `10`–`9.4M`, so every axis gets fast and slow pairs.
 - **Explicit text timestamps:** Prefix each video step with text tokens like `<3.0 seconds>`, turning temporal queries into direct lookups instead of relying on implicit position IDs.
-- **Square-root length-normalized loss:** Dividing an example's summed token loss by $\sqrt{n}$ sits between per-token averaging (a 10,000-token video counts 100× a 100-token chat) and per-example averaging (counts 1×), giving a 10× ratio.
-- **DeepStack** ([Meng et al. 2024](https://arxiv.org/abs/2406.04334)): Extract features from multiple encoder depths (layers 8, 16, and 24 of 27 in Qwen3-VL-8B), pass each through its own merger, and **add** them to the image token positions in the first three LM layers—injecting early edge/stroke features alongside late semantics with **zero extra tokens**.
+- **Square-root-normalized loss:** The paper names it without a formula. Read as dividing an example's summed token loss by $\sqrt{n}$ (also the lecture's reading), it sits between per-token averaging (a 10,000-token video counts 100× a 100-token chat) and per-example averaging (counts 1×), giving a 10× ratio.
+- **DeepStack** ([Meng et al. 2024](https://arxiv.org/abs/2406.04334)): Extract features from multiple encoder depths (layers 8, 16 and 24 of 27 in Qwen3-VL-8B; the original method stacked features of a higher-resolution image), pass each through its own merger, and **add** them to the image token positions in the first three LM layers—injecting early edge/stroke features alongside late semantics with **zero extra tokens**.
 
 ### 3.7 Practical Systems Issues in Multimodal Training
 
 - **I/O & media decoding:** Video/image decoding is far heavier than text tokenization; async preprocessing and data loading must overlap GPU compute or accelerators stall.
-- **Information density & length imbalance:** Video produces thousands of redundant patch tokens while text is dense; handle via lower FPS (e.g., 2 fps), spatial pooling, token caps (16K), data-mixture reweighting, and $1/\sqrt{n}$ loss weighting.
+- **Information density & length imbalance:** Video produces thousands of redundant patch tokens while text is dense; handle via lower FPS (e.g., 2 fps), spatial pooling, token caps (16K), data-mixture reweighting, and square-root loss weighting.
 - **KV cache cost:** Visual tokens are ordinary context tokens (see §4.5).
 
 ### 3.8 Chameleon, Early Fusion & Image Generation
@@ -183,16 +183,16 @@ $$\mathcal{L}_{\mathrm{SigLIP}} = -\frac{1}{N}\sum_{i=1}^{N}\sum_{j=1}^{N}\log\s
 ### 4.4 Resolution Token Counts & KV Cache Cost
 $$N_{\mathrm{AnyRes}} = 729\,(1 + \text{crops}), \qquad N_{\mathrm{native}} = \frac{H}{P m}\cdot\frac{W}{P m} + 2 \quad (m = 2)$$
 - **Qwen2-VL ($P=14$, $m=2$, $28\times28$ px/token):** $224\times224 \to 16\times16 = 256$ patches $\to 64 + 2 = 66$ tokens.
-- **Qwen3-VL ($P=16$, $m=2$, $32\times32$ px/token):** $1024\times1024 \to 32\times32 = 1{,}024$ tokens ($1920\times1080 \to 60\times34 = 2{,}040$ tokens after rounding).
+- **Qwen3-VL ($P=16$, $m=2$, $32\times32$ px/token):** $1024\times1024 \to 32\times32 = 1{,}024$ tokens ($1920\times1080 \to 60\times34 = 2{,}040$ tokens after rounding; images under $256\times256$ are enlarged first).
 - **KV cache (Qwen3-VL-8B, bf16):** $36\text{ layers} \times 8\text{ KV heads} \times 128\text{ dim} \times 2\text{ (K,V)} \times 2\text{ B} = 147{,}456\text{ B/token}$. A $1024\times1024$ image ($1{,}024$ tokens) occupies **151 MB** of KV cache (comparable to ~1.5 pages of text).
 
 ### 4.5 M-RoPE Wavelengths & Next-Position Rule
-For head dim 128 (64 pairs) with base $\theta = 10^6$, pair $k$ has wavelength $\lambda_k = 2\pi\,\theta^{k/64}$:
+For head dim 128 (64 pairs) with base $\theta = 10^6$ (Qwen2-VL), pair $k$ has wavelength $\lambda_k = 2\pi\,\theta^{k/64}$:
 - $k=0$: $\lambda = 6.3$; $k=15$: $\lambda = 160$; $k=16$: $\lambda = 199$; $k=39$: $\lambda \approx 28{,}000$; $k=40$: $\lambda \approx 35{,}000$ ($0.0002\text{ rad/step}$); $k=63$: $\lambda \approx 5\text{M}$.
 - Next token position after an $H'\times W'$ grid starting at $p_0$: $p_{\text{next}} = p_0 + \max(H', W')$.
 
 ### 4.6 Square-Root Loss Normalization & VQ-VAE Compression
-- **Qwen3-VL length weighting:** $\mathcal{L}_i \propto \frac{1}{\sqrt{n_i}}\sum_{j=1}^{n_i}\ell_{ij}$ (100× token ratio $\Rightarrow$ 10× weight ratio).
+- **Qwen3-VL length weighting (likely form, not printed in the paper):** $\mathcal{L}_i \propto \frac{1}{\sqrt{n_i}}\sum_{j=1}^{n_i}\ell_{ij}$ (100× token ratio $\Rightarrow$ 10× weight ratio).
 - **VQ-VAE loss:** $\mathcal{L}_{\mathrm{VQ}} = \|x - D(z_q)\|^2 + \|\mathrm{sg}[z_e] - e_{k^*}\|^2 + \beta\|z_e - \mathrm{sg}[e_{k^*}]\|^2$.
 - **Chameleon compression:** $1{,}024\text{ tokens} \times \log_2(8{,}192)\text{ bits} = 13{,}312\text{ bits} = 1{,}664\text{ B}$ vs. $512\times512\times3 = 786{,}432\text{ B}$ (**473×**).
 

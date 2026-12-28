@@ -38,9 +38,9 @@ The major remaining differences across frontier dense models concentrate in **po
 ## 3. Key Concepts & Mechanics
 
 ### 3.1 Normalization: Pre-Norm, Post-Sublayer Norms, and RMSNorm
-- **Post-norm** puts normalization *on* the residual path: $x_{l+1} = \mathrm{Norm}(x_l + F(x_l))$. BERT used it; among modern LMs, OPT-350M is the rare outlier. Post-norm causes gradient attenuation across layers (Xiong et al. 2020: at initialization in a 6-layer model, FFN gradients are near 0 in layer 1 and ~1.25 in layer 6, versus ~0.2 across all layers for pre-norm) and gradient spikes (Salazar & Nguyen 2019). When it converges, post-norm is competitive (Liu et al. 2020 beat pre-norm in 7 of 8 converging MT runs), but it diverged in the other 7 of 15 settings.
-- **Pre-norm** moves normalization *inside* the branch: $x_{l+1} = x_l + F(\mathrm{Norm}(x_l))$, keeping an **unnormalized identity residual path**. Originally introduced to remove warmup; today used for stability and larger learning rates (large runs still warm up and place one final norm before the output head).
-- **Non-residual post-norm / "double norm":** Grok and Gemma 2 place norms at *both* ends of the branch, still off the residual stream: $x_{l+1} = x_l + \mathrm{Norm}(F(\mathrm{Norm}(x_l)))$. OLMo 2 and OLMo 3 keep only the second: $x_{l+1} = x_l + \mathrm{Norm}(F(x_l))$. Both preserve the clean residual highway.
+- **Post-norm** puts normalization *on* the residual path: $x_{l+1} = \mathrm{Norm}(x_l + F(x_l))$. BERT used it; among modern LMs, OPT-350M is the rare outlier. Post-norm causes gradient attenuation across layers (Xiong et al. 2020: at initialization in a 6-layer model, FFN gradients are below 0.1 in layer 1 and ~1.25 in layer 6, versus ~0.2 across all layers for pre-norm) and gradient spikes (Salazar & Nguyen 2019). When it converges, post-norm is competitive (Liu et al. 2020 beat pre-norm in 7 of 8 converging MT runs), but it diverged in the other 7 of 15 settings.
+- **Pre-norm** moves normalization *inside* the branch: $x_{l+1} = x_l + F(\mathrm{Norm}(x_l))$, keeping an **unnormalized identity residual path**. The stream then grows with depth, so each later sublayer changes it by a smaller fraction. Originally introduced to remove warmup; today used for stability and larger learning rates (large runs still warm up and place one final norm before the output head).
+- **Non-residual post-norm / "double norm":** Grok and Gemma 2/3/4 place norms at *both* ends of the branch, still off the residual stream: $x_{l+1} = x_l + \mathrm{Norm}(F(\mathrm{Norm}(x_l)))$. OLMo 2 and OLMo 3 keep only the second: $x_{l+1} = x_l + \mathrm{Norm}(F(x_l))$. Both preserve the clean residual highway.
 - **RMSNorm vs. LayerNorm:** RMSNorm (Zhang & Sennrich 2019) drops mean subtraction and the additive bias:
   $$\mathrm{LayerNorm}(x) = \frac{x - \mu}{\sqrt{\sigma^2 + \varepsilon}} \odot \gamma + \beta, \qquad \mathrm{RMSNorm}(x) = \frac{x}{\sqrt{\frac{1}{d}\sum_{i=1}^d x_i^2 + \varepsilon}} \odot \gamma$$
   GPT-1/2/3, OPT, GPT-J, and BLOOM used LayerNorm; LLaMA, Gemma, Qwen, and OLMo use RMSNorm.
@@ -97,7 +97,7 @@ Gradient-norm spikes (contrasting spiky OLMo 0424 against smooth OLMo 2) often o
 1. **Output z-loss** (Devlin et al. 2014; PaLM $\alpha = 10^{-4}$, Baichuan 2, DCLM, OLMo 2, OLMo 3 $\alpha = 10^{-5}$):
    $$\mathcal{L} = -\log P(y \mid x) + \alpha \log^2 Z(x), \qquad Z(x) = \sum_v e^{U_v(x)}$$
    Anchors $\log Z \approx 0$ so shift-invariant logits cannot drift. (If $\log Z = 20$ and $\alpha = 10^{-4}$, the penalty is $0.04$.)
-2. **QK-norm** (Dehghani et al. 2023, Idefics, Chameleon, DCLM, OLMo 2/3, Gemma 3/4, Qwen 3): normalize $Q$ and $K$ before their dot product so attention logits stay bounded:
+2. **QK-norm** (Dehghani et al. 2023, Idefics, Chameleon, DCLM, OLMo 2/3, Gemma 3/4, Qwen 3): normalize $Q$ and $K$ before their dot product so attention logits stay bounded (by $\sqrt{d_{\text{head}}} \approx 11$ for 128 dimensions, before the learned gain):
    $$\mathrm{softmax}\!\left(\frac{\mathrm{Norm}(Q)\,\mathrm{Norm}(K)^\top}{\sqrt{d_{\text{head}}}}\right)V$$
 3. **Logit soft-capping** (Gemma 2: $c \cdot \tanh(\text{logits}/c)$ with $c = 50$ in attention, $30$ at output): bounds logits cleanly. In Rybakov et al. (2024) on an 830M model (perplexity $\pm 0.1$): baseline `11.19`, soft cap `11.24`, **QK-norm `10.84`**, QK-norm + cap `11.00`. Both survived higher LRs, while only QK-norm also lowered perplexity; Gemma 3 replaced the attention cap with QK-norm, and Gemma 4 caps only final logits.
 
@@ -111,7 +111,7 @@ Gradient-norm spikes (contrasting spiky OLMo 0424 against smooth OLMo 2) often o
   | **Command A** | Sliding window, RoPE | Every 4th, NoPE |
   | **OLMo 3** | 4,096-token window, RoPE | Every 4th, RoPE + YaRN |
   | **Gemma 4 31B** | 1,024-token window, RoPE | Every 6th, p-RoPE |
-  | **gpt-oss-120b** | 128-token window, RoPE | Every 2nd, RoPE |
+  | **gpt-oss-120b** | 128-token window, RoPE + YaRN | Every 2nd, RoPE + YaRN |
   | **Qwen 3.5 27B** | Linear attention ([Lecture 4](04-attention-alternatives-moe.md)) | Every 4th, partial RoPE |
   At 65,536 tokens, OLMo 3's local layers cache $4096/65536 = 1/16$ of a full layer, so average cache per layer is $\frac{1}{4} + \frac{3}{4}\cdot\frac{1}{16} \approx 0.30$ of full attention (a **3.4×** reduction).
 
@@ -193,7 +193,7 @@ def repeat_kv(k, g):
 
 - Slides, attention-head table: PaLM is listed with head dimension 258 (it is 256) and ratio 1.48. That ratio is $d_{\text{model}} / (n_{\text{heads}} \cdot d_{\text{head}})$, the inverse of the other rows; the consistent value is 0.67.
 - Slides, norms: PaLM is listed under RMSNorm; the PaLM paper uses LayerNorm without biases.
-- Slides, activations: Phi-3 is listed under GeGLU; its released config uses SiLU gating (SwiGLU). (Spring 2025 slides also listed Falcon 2 11B as ReLU; it uses ungated GeLU.)
+- Slides, activations: Phi-3 is listed under GeGLU; its released config uses SiLU gating (SwiGLU).
 - Slides, QK-norm: Gemma 2 is listed. Gemma 2 uses logit soft-capping; Gemma 3 replaced the attention cap with QK-norm.
 - Slides, vocabulary table: GPT is listed as 40,257; the released GPT-1 vocabulary has 40,478 entries.
 - Slides, RMSNorm formula: the $1/d$ factor inside the square root is omitted.

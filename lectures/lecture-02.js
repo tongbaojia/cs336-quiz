@@ -23,20 +23,20 @@ registerLecture({
           "h": "How long does it take?"
         },
         {
-          "p": "Train a 70B-parameter model on 15T tokens with 1024 H100s. Training costs about 6 FLOPs per parameter per token, an H100 does at most 989.5 TFLOP/s in bf16, and a good run gets half of that."
+          "p": "Train a 70B-parameter model on 15T tokens with 1024 H100s. Training costs about 6 FLOPs per parameter per token, an H100 does at most 989.5 TFLOP/s in bf16 (a 16-bit number format), and a good run gets half of that."
         },
         {
-          "code": "total_flops   = 6 * 70e9 * 15e12               # 6.3e24\nh100_peak     = 1979e12 / 2                    # dense bf16; 1979 assumes sparsity\nflops_per_day = 1024 * h100_peak * 0.5 * 86400 # 4.38e22 at MFU 0.5\ndays          = total_flops / flops_per_day    # 143.9",
+          "code": "total_flops   = 6 * 70e9 * 15e12               # 6.3e24\nh100_peak     = 1979e12 / 2                    # 1979 assumes half the weights are 0\nflops_per_day = 1024 * h100_peak * 0.5 * 86400 # 4.38e22 at half the peak\ndays          = total_flops / flops_per_day    # 143.9",
           "lang": "python"
         },
         {
           "h": "How big can the model be?"
         },
         {
-          "p": "Take 8 H100s with 80 GB each and train with AdamW. Each parameter needs 2 bytes for its value and 2 for its gradient in bf16, plus 4 + 4 bytes for Adam's two running averages in fp32. That is 12 bytes per parameter, and 640 GB / 12 B ≈ <strong>53B parameters</strong>."
+          "p": "Take 8 H100s with 80 GB each and train with AdamW, the usual optimizer. Each parameter needs 2 bytes for its value and 2 for its gradient in bf16, plus 4 + 4 bytes for the two running averages that Adam keeps in fp32 (32 bits). That is 12 bytes per parameter, and 640 GB / 12 B ≈ <strong>53B parameters</strong>."
         },
         {
-          "callout": "Know what the estimate leaves out. Activations are not counted, so 53B is an <strong>upper bound</strong>. It assumes the state is split evenly over the 8 GPUs; with plain data parallelism every GPU holds a full copy, and the limit is 80 / 12 ≈ 6.7B. And many recipes also keep an fp32 master copy of the weights, which makes it 16 bytes per parameter and 40B.",
+          "callout": "Know what the estimate leaves out. Activations are not counted, so 53B is an <strong>upper bound</strong>. It assumes the state is split evenly over the 8 GPUs; with plain data parallelism every GPU holds a full copy, and the limit is 80 / 12 ≈ 6.7B. And many recipes also keep a second, fp32 copy of the weights (the next section says why), which makes it 16 bytes per parameter and 40B.",
           "kind": "pitfall"
         }
       ]
@@ -84,7 +84,7 @@ registerLecture({
           "h": "What the bits buy you"
         },
         {
-          "p": "A float splits its bits between an <strong>exponent</strong>, which sets the range, and a <strong>mantissa</strong>, which sets the precision. fp32 is PyTorch's default and the baseline in scientific computing. Deep learning tolerates much less, and a lot of its efficiency comes from exploiting that."
+          "p": "A float spends its bits on two things. The <strong>exponent</strong> sets how large or small a number can be (its range). The <strong>mantissa</strong> sets how close together neighboring numbers are (its precision). Fewer bits mean less memory and faster matmuls, so the question has been how few one can get away with. Each step down brought a problem and a fix:"
         },
         {
           "table": {
@@ -92,38 +92,38 @@ registerLecture({
               "dtype",
               "exponent / mantissa bits",
               "bytes",
-              "role"
+              "what you get, and the catch"
             ],
             "rows": [
               [
                 "fp32",
                 "8 / 23",
                 "4",
-                "default; optimizer state"
+                "The safe start: wide range, fine steps. But twice the memory of 16 bits, and a peak about 15× lower on an H100"
               ],
               [
                 "fp16",
                 "5 / 10",
                 "2",
-                "finer steps but a narrow range"
+                "Half the memory and much faster. But the range is narrow: the maximum is 65,504, and tiny gradients become 0. The fix is <em>loss scaling</em>: multiply the loss by a large number, then divide the gradients by it"
               ],
               [
                 "bf16 (Google Brain, 2018)",
                 "8 / 7",
                 "2",
-                "usual training format; fp32's range, coarse steps"
+                "fp32's range in 16 bits, so no loss scaling. The catch is coarser steps. The default for training today"
               ],
               [
                 "fp8 E4M3 / E5M2 (2022)",
                 "4 / 3 and 5 / 2",
                 "1",
-                "matmuls on H100-class GPUs"
+                "Doubles the peak again. No single split has enough range and precision, so there are two: E4M3 for weights and activations (up to 448), E5M2 for gradients (up to 57,344)"
               ],
               [
                 "NVFP4 (2025)",
                 "2 / 1",
-                "0.5 + scales",
-                "matmuls on Blackwell GPUs"
+                "0.5, or 0.56 with scales",
+                "Doubles the peak once more on Blackwell GPUs. Only 15 values are left, so every 16 numbers share a scale factor"
               ]
             ]
           }
@@ -136,23 +136,26 @@ registerLecture({
           "lang": "python"
         },
         {
-          "callout": "fp16 rounds anything below about 3e-8 to zero, so small gradients vanish and training can become unstable. bf16 gives up precision instead of range, and that matters less for deep learning.",
+          "callout": "The smallest positive number in fp16 is about 6e-8, so 1e-8 rounds to zero and a tiny gradient vanishes. bf16 keeps all 8 exponent bits of fp32 and gives up mantissa bits. Deep learning tolerates coarse steps better than lost gradients.",
           "kind": "insight"
         },
         {
           "h": "Mixed precision"
         },
         {
-          "p": "bf16 alone is still risky. Just above 1.0 its steps are 1/128 apart, so 1.0 + 0.003 rounds back to 1.0 and a small update is lost. The answer is <strong>mixed precision</strong>: bf16 for parameters, activations and gradients, and fp32 for optimizer state, which sums small numbers over many steps. PyTorch's AMP library picks dtypes per operation. Under <code>torch.amp.autocast</code>, matmuls run in bf16, while sensitive operations such as <code>exp</code> stay in fp32."
+          "p": "Coarse steps still cause trouble. Just above 1.0, neighboring bf16 values are 1/128 ≈ 0.0078 apart, so <code>1.0 + 0.003</code> rounds back to <code>1.0</code>. A sum of many small numbers can get stuck this way. Training has two such sums: the optimizer's running averages, and the weights themselves, which change by a little at every step."
         },
         {
-          "h": "8 bits, then 4"
+          "p": "<strong>Mixed precision</strong> spends bits only where they matter. Matmuls run in bf16, and activations and gradients are stored in it. The running averages stay in fp32. Many recipes also keep the weights in fp32, as a <em>master copy</em>: updates are added to that copy, and it is rounded to bf16 for the matmuls. In PyTorch, <code>torch.amp.autocast</code> picks the format for each operation: bf16 for matmuls, fp32 for sensitive ones such as <code>exp</code> and <code>cumsum</code>."
         },
         {
-          "p": "fp8 comes in two layouts: E4M3 reaches ±448 with finer steps, E5M2 reaches ±57,344 with coarser ones. <strong>NVFP4</strong> has room for only 15 values: 0, ±0.5, ±1, ±1.5, ±2, ±3, ±4 and ±6. It works because every block of 16 values shares an fp8 scale factor, on top of one fp32 scale for the tensor. The range is wide again, but neighbors in a block cannot differ much in size. With the scales it takes about 4.5 bits per value."
+          "h": "How 4 bits can be enough"
         },
         {
-          "p": "NVIDIA pre-trained Nemotron 3 Super on 25T tokens this way. Most linear layers used NVFP4, while the embeddings and the last 15% of the network stayed in bf16. Much of this happens inside NVIDIA's libraries, out of your control."
+          "p": "The raw 4-bit code of <strong>NVFP4</strong> has only 15 values: 0, ±0.5, ±1, ±1.5, ±2, ±3, ±4 and ±6. It works because each stored number is multiplied by a scale. Every block of 16 numbers shares one scale in fp8, and the whole tensor shares another in fp32. That adds 8 bits per 16 numbers, so 4.5 bits each. The catch shows inside a block: if one number is 100 times larger than its neighbors, the scale has to fit that one, and the neighbors round to 0."
+        },
+        {
+          "p": "NVIDIA pre-trained Nemotron 3 Super on 25T tokens this way. Most linear layers ran in NVFP4, while the embeddings, the attention projections and the last 15% of the network stayed in bf16. The scaling happens inside NVIDIA's libraries, so you will not see it in the PyTorch code."
         }
       ]
     },
@@ -227,7 +230,7 @@ registerLecture({
           "h": "A matmul costs 2BDK"
         },
         {
-          "p": "Multiply \\(B\\) data points of size \\(D\\) by a \\(D \\times K\\) weight matrix. Every triple \\((i, j, k)\\) takes one multiply and one add. The matrix has \\(DK\\) parameters, so this is also 2 × data points × parameters:"
+          "p": "Multiply \\(B\\) data points of width \\(D\\) by a \\(D \\times K\\) weight matrix \\(W\\) (producing \\(B \\times K\\) outputs). Every index triple \\((i, j, k)\\) takes one multiply and one add. Because \\(W\\) holds \\(DK\\) parameters, this is also 2 × data points × parameters:"
         },
         {
           "math": "\\text{FLOPs}\\big(X_{B\\times D}\\,W_{D\\times K}\\big) = 2BDK"
@@ -440,7 +443,7 @@ registerLecture({
           "math": "C_{\\text{train}} \\approx 6ND \\qquad\\qquad C_{\\text{inference}} \\approx 2N \\text{ per token}"
         },
         {
-          "p": "For a language model a data point is a token, so \\(N\\) parameters and \\(D\\) training tokens cost \\(6ND\\). Here \\(D\\) is the size of the dataset and no longer the width of a layer."
+          "p": "Here \\(N\\) is the model's parameter count and \\(D\\) is the number of training tokens (not layer width as in the matmul above). Each token costs \\(2N\\) FLOPs in forward and \\(4N\\) in backward, so inference (forward-only) costs roughly a third as much compute per token as training."
         },
         {
           "callout": "The rule is derived for multilayer perceptrons. It is a good approximation for Transformers with <strong>short contexts</strong>. It leaves out the products between queries, keys and values, which have no parameters and grow with the square of the context length. It also charges for input embeddings, which are lookups and cost almost nothing.",
@@ -470,7 +473,7 @@ registerLecture({
               ],
               [
                 "AdaGrad",
-                "SGD, scaled by the sum of squared gradients",
+                "SGD, with each step divided by the square root of the sum of past squared gradients",
                 "4 B/param"
               ],
               [
@@ -539,7 +542,7 @@ registerLecture({
           "chart": "trainmem"
         },
         {
-          "callout": "Adam's state is the largest item. If you also keep an fp32 master copy of the weights, so that small updates are not rounded away, mixed precision needs 2 + 2 + 4 + 8 = 16 bytes per parameter, <strong>the same as all-fp32</strong>. What you gain is faster matmuls and activations of half the size.",
+          "callout": "<strong>12 or 16 bytes?</strong> With an fp32 master copy, mixed precision takes 2 + 2 + 4 + 8 = 16 bytes per parameter, exactly what training everything in fp32 takes. What it buys is speed (a peak about 15× higher on an H100) and activations of half the size. Dropping the master copy saves 4 bytes, and 8 H100s then hold 53B parameters where they held 40B. The risk is that small weight updates are rounded away.",
           "kind": "insight"
         },
         {
@@ -556,7 +559,7 @@ registerLecture({
       "title": "Two ways to need fewer activations",
       "blocks": [
         {
-          "p": "Parameters, gradients and optimizer state have a fixed size. Activations grow with the batch size, and for language models with the sequence length. With \\(B = 64\\), \\(D = 1024\\) and \\(L = 16\\), the example network holds \\(2BDL\\) = 2 MiB of them. In a real run they are often what makes you run out of memory. Two techniques shrink them without changing the gradient."
+          "p": "Parameters, gradients and optimizer state take a fixed 12 or 16 bytes per parameter. <strong>Activations</strong> grow with the batch size, the sequence length and the depth, because training keeps the output of every layer until backward has read it. The toy network with \\(B = 64\\), \\(D = 1024\\) and \\(L = 16\\) keeps \\(2BDL\\) bytes = 2 MiB. In a large Transformer with long sequences, activations can outgrow everything else. Two techniques shrink them, and the gradient stays the same."
         },
         {
           "h": "Gradient accumulation"
@@ -628,14 +631,18 @@ registerLecture({
           "lang": "python"
         },
         {
-          "p": "The output of every block is still stored, so memory still grows with \\(L\\). What disappears is everything inside a block. That is little in this toy network and a lot in a Transformer block, which holds queries, keys, values and wide feed-forward activations."
+          "p": "The output of every block is still stored, so memory still grows with \\(L\\). What disappears is everything inside a block. That is little in this toy network and huge in a Transformer block, which otherwise stores queries, keys, values, attention scores, and wide feed-forward intermediates."
+        },
+        {
+          "callout": "<strong>Which one?</strong> Accumulation costs no extra FLOPs, but it cannot go below one sequence per micro-batch. Checkpointing helps even then, for up to a third more compute. The two can be combined. Neither shrinks the 12 or 16 bytes per parameter.",
+          "kind": "insight"
         }
       ]
     }
   ],
   "takeaways": [
     "Everything is a tensor, and its memory is the number of values × bytes per value: fp32 takes 4 bytes, bf16 and fp16 take 2, fp8 takes 1, and NVFP4 about 0.56 with its scales.",
-    "bf16 has fp32's range with coarse steps. Use it for parameters, activations and gradients, and keep the optimizer state in fp32.",
+    "bf16 has fp32's range with coarse steps. Use it for matmuls, activations and gradients, and keep fp32 where many small numbers are added up: the optimizer state and, in many recipes, a master copy of the weights.",
     "einops names the axes. Names missing from the output are summed, and 2 × the product of all names is the cost of an einsum over two tensors.",
     "Forward costs 2 and backward 4 FLOPs per parameter per token, so training costs \\(6ND\\). Divide by GPUs × promised FLOP/s × MFU to get the time: 70B parameters on 15T tokens take 144 days on 1024 H100s at MFU 0.5.",
     "An operation is compute-bound only if it does more FLOPs per byte than the chip can, about 295 for an H100 in bf16. Large matmuls qualify. Elementwise operations and matrix-vector products are memory-bound.",
@@ -688,8 +695,8 @@ registerLecture({
       "url": "https://arxiv.org/abs/1604.06174"
     },
     {
-      "label": "Rees — Transformer training memory",
-      "url": "https://erees.dev/transformer-memory/"
+      "label": "EleutherAI — Transformer Math 101",
+      "url": "https://blog.eleuther.ai/transformer-math/"
     },
     {
       "label": "Casson 2023 — Transformer FLOPs accounting",

@@ -18,38 +18,39 @@
   const fmtRatio = r => r >= 10 ? `${Math.round(r)}` : r >= 1 ? r.toFixed(1) : r.toFixed(2);
 
   // ---------- 1. Kaplan vs Chinchilla: Porian et al. (2024) confounder walk ----------
-  const C_TARGET = 5.76e23; // Chinchilla / Gopher budget (FLOPs)
-  // Exact exponents and N*(C_TARGET) from Porian et al. (2024), Fig. 1.
+  const C_CHIN = 5.88e23; // Chinchilla's budget as Porian et al. count it, 6 × 70B × 1.4T (FLOPs)
+  const C_TARGET = 5.76e23; // Gopher's budget, the target in Hoffmann et al. (FLOPs)
+  // Exponents and N*(C_CHIN) from Porian et al. (2024), Fig. 1. Their runs span 1.25e16 to 2.56e19 FLOPs.
   const PORIAN = [
     {
       key: "kaplan", phase: "1. Reproducing Kaplan et al.", a: 0.835, N: 3000e9,
       fixes: [0, 0, 0, 0],
-      say: "Reproducing Kaplan's setup gives slope a = 0.835. Extrapolating from 10¹⁸–10²⁰ FLOPs to Chinchilla's 5.76 × 10²³ budget predicts a 3T-parameter model on only 32B tokens (0.01 tokens/param).",
+      say: "Kaplan's setup gives slope a = 0.835 on runs of 10¹⁶ to 2.6 × 10¹⁹ FLOPs. Extended to Chinchilla's 5.88 × 10²³ FLOPs, the line asks for 3T parameters on 33B tokens (0.01 tokens per parameter).",
     },
     {
       key: "head", phase: "2. Count last-layer FLOPs", a: 0.706, N: 787e9,
       fixes: [1, 0, 0, 0],
-      say: "Adding output-head parameters and FLOPs corrects small models, where the vocabulary matrix is a large fraction of compute. The slope drops from 0.835 to 0.706, cutting N* from 3T to 787B.",
+      say: "The output layer is a large share of a small model's compute, so leaving it out distorts the small end of the line. Counting it lowers the slope from 0.835 to 0.706 and N* from 3T to 787B.",
     },
     {
       key: "warmup", phase: "3. Shorten small-run warmup", a: 0.602, N: 292e9,
       fixes: [1, 1, 0, 0],
-      say: "Kaplan's fixed warmup consumed too much of the smallest runs, penalizing them and tilting the slope up. Scaling warmup with budget drops a from 0.706 to 0.602 and N* from 787B to 292B.",
+      say: "A fixed 1.6B-token warmup used up most of the smallest runs, so small budgets favored tiny models that could get past it. Scaling warmup with model size lowers a to 0.602 and N* to 292B.",
     },
     {
       key: "decay", phase: "4. Cosine decay alone (no tuning)", a: 0.571, N: 183e9,
       fixes: [1, 1, 2, 0],
-      say: "Adding matched cosine decay—the original Chinchilla explanation—barely moves the slope (0.602 → 0.571). Extrapolation still lands at 183B parameters and 2.9 tokens/param, far from Chinchilla.",
+      say: "Cosine decay matched to each run's length was the Chinchilla paper's explanation. Alone it moves the slope only from 0.602 to 0.571, which still gives 183B parameters at 2.9 tokens each.",
     },
     {
       key: "tuned", phase: "5. Tune batch, LR & β₂ (no decay)", a: 0.497, N: 77e9,
       fixes: [1, 1, 0, 1],
-      say: "Instead of decay, tuning batch size, learning rate, and Adam β₂ per scale drops a to 0.497—right on Chinchilla's 0.50 line—predicting 77B parameters on 1.25T tokens (16 tokens/param).",
+      say: "Take decay out again and tune batch size, learning rate and Adam β₂ at each scale. The slope drops to 0.497, next to Chinchilla's 0.50: 77B parameters on 1.27T tokens (17 tokens per parameter).",
     },
     {
-      key: "summary", phase: "Takeaway: small tilts explode on extrapolation", a: 0.497, N: 77e9,
+      key: "summary", phase: "6. Small tilts, large errors", a: 0.497, N: 77e9,
       fixes: [1, 1, 0, 1], compare: true,
-      say: "Over 3+ decades of extrapolation, small-scale confounders shift N* by 39× (3T → 77B) and D*/N* by 1,600× (0.01 → 16). Per-scale HP tuning (0.497) beats cosine decay alone (0.571).",
+      say: "The line is extended more than 4 decades past the runs, so a tilt from 0.497 to 0.835 changes the predicted size 39× (77B to 3T) and tokens per parameter about 1,500×.",
     },
   ];
   const FIX_LABELS = [
@@ -61,39 +62,39 @@
 
   ANIMS.kaplanfix = {
     title: "Kaplan vs. Chinchilla: removing small-scale confounders one by one",
-    note: "Values from Porian et al. (2024), Figure 1, evaluated at Chinchilla's 5.76 × 10²³ FLOPs with D* = C / (6 N*). Pearce & Song (2024) identify a complementary effect: fitting the same Chinchilla surface in non-embedding parameters shifts the local slope from 0.51 to 0.78.",
+    note: "Values from Porian et al. (2024), Figure 1, at Chinchilla's budget of 5.88 × 10²³ FLOPs; D* = C / (6 N*). The dashed reference has slope 0.50 through Chinchilla's own 67B estimate for 5.76 × 10²³ FLOPs. The first slope is above Kaplan's published 0.73 because it matches their fit before a batch-size correction.",
     size: narrow => narrow ? [340, 494] : [680, 340],
     steps(_, narrow) {
-      // Log-log plot bounds: log10(C) in [18, 24.1], log10(N) in [7.2, 12.8]
-      const cMin = 18, cMax = 24.1, nMin = 7.2, nMax = 12.8;
+      // Log-log plot bounds: log10(C) in [16, 24.1], log10(N) in [5.9, 12.8]
+      const cMin = 16, cMax = 24.1, nMin = 5.9, nMax = 12.8;
       const pL = narrow ? 46 : 56, pR = narrow ? 326 : 396;
       const pT = narrow ? 50 : 48, pB = narrow ? 220 : 272;
       const px = logC => pL + (logC - cMin) / (cMax - cMin) * (pR - pL);
       const py = logN => pB - (logN - nMin) / (nMax - nMin) * (pB - pT);
-      const logCT = Math.log10(C_TARGET);
+      const logCT = Math.log10(C_CHIN);
       const lineY = (a, Ntarget, logC) => Math.log10(Ntarget) + a * (logC - logCT);
       const chinN = 67e9, chinA = 0.50;
       const decayStep = PORIAN[3];
 
       return PORIAN.map((st, idx) => {
-        const D = C_TARGET / (6 * st.N);
+        const D = C_CHIN / (6 * st.N);
         const ratio = D / st.N;
         const items = [
           text("phase", narrow ? 170 : 340, 14, st.phase, { cls: "strong", size: narrow ? 13 : 14 }),
         ];
 
-        // Shaded measured band 10^18 .. 10^20
-        items.push(box("band", px(18), pT, px(20) - px(18), pB - pT, "off", "", { r: 2, o: 0.45 }));
-        items.push(text("bandlbl", (px(18) + px(20)) / 2, pT + 12, "measured", { size: 11 }));
+        // Shaded measured band 1.25×10^16 .. 2.56×10^19
+        items.push(box("band", px(16.1), pT, px(19.41) - px(16.1), pB - pT, "off", "", { r: 2, o: 0.45 }));
+        items.push(text("bandlbl", (px(16.1) + px(19.41)) / 2, pT + 12, "measured", { size: 11 }));
 
         // Axes & target budget line
         items.push(line("xaxis", pL, pB, pR, pB));
         items.push(line("yaxis", pL, pT, pL, pB));
         items.push(line("tline", px(logCT), pT, px(logCT), pB, { dash: true, o: 0.55 }));
-        items.push(text("tlbl", px(logCT), pT - 11, "5.76×10²³", { a: "end", size: 11 }));
+        items.push(text("tlbl", px(logCT), pT - 11, "5.88×10²³", { a: "end", size: 11 }));
 
         // X ticks
-        [18, 20, 22, 24].forEach(e => {
+        [17, 19, 21, 23].forEach(e => {
           const sup = String(e).split("").map(d => "⁰¹²³⁴⁵⁶⁷⁸⁹"[d]).join("");
           items.push(text(`xt${e}`, px(e), pB + 14, `10${sup}`, { size: 11 }));
         });
@@ -106,13 +107,13 @@
         items.push(text("ylabel", pL, pT - 11, "Optimal params N*", { a: "start", size: 11.5 }));
 
         // Chinchilla reference line (a = 0.50)
-        items.push(line("chinref", px(18.1), py(lineY(chinA, chinN, 18.1)), px(logCT), py(Math.log10(chinN)), { cls: "c2", dash: true }));
+        items.push(line("chinref", px(16.1), py(lineY(chinA, chinN, 16.1)), px(logCT), py(Math.log10(chinN)), { cls: "c2", dash: true }));
         items.push(dot("chindot", px(logCT), py(Math.log10(chinN)), 4.5, "c2", ""));
         items.push(text("chinlbl", px(logCT) - 6, pB - 12, "Chinchilla ref (a = 0.50)", { a: "end", cls: "c2", size: 11 }));
 
         // Show decay-only comparison line on steps 4 and 5
         if (idx >= 4) {
-          items.push(line("decayref", px(18.1), py(lineY(decayStep.a, decayStep.N, 18.1)), px(logCT), py(Math.log10(decayStep.N)), { cls: "c3", dash: true, o: 0.75 }));
+          items.push(line("decayref", px(16.1), py(lineY(decayStep.a, decayStep.N, 16.1)), px(logCT), py(Math.log10(decayStep.N)), { cls: "c3", dash: true, o: 0.75 }));
           items.push(dot("decaydot", px(logCT), py(Math.log10(decayStep.N)), 4.5, "c3", ""));
           if (st.compare) {
             items.push(text("decaylbl", px(logCT) - 8, py(11.75), "decay only (0.57)", { a: "end", cls: "c3", size: 11 }));
@@ -120,10 +121,10 @@
         }
 
         // Active fitted line + target prediction dot
-        const yStart = py(lineY(st.a, st.N, 18.1));
+        const yStart = py(lineY(st.a, st.N, 16.1));
         const yEnd = py(Math.log10(st.N));
         const activeCls = idx === 3 ? "c3" : "c1";
-        items.push(line("fitline", px(18.1), yStart, px(logCT), yEnd, { cls: activeCls, wide: true }));
+        items.push(line("fitline", px(16.1), yStart, px(logCT), yEnd, { cls: activeCls, wide: true }));
         items.push(dot("pred", px(logCT), yEnd, 6.5, `solid ${activeCls}`, ""));
 
         // Active slope badge inside upper-left of plot
@@ -144,7 +145,7 @@
           // Target readout card
           const cy = 196;
           items.push(box("card", rx, cy, rw, 134, "plain", "", { r: 5 }));
-          items.push(text("chead", rx + 12, cy + 16, "Extrapolated at 5.76 × 10²³ FLOPs", { a: "start", cls: "strong", size: 12 }));
+          items.push(text("chead", rx + 12, cy + 16, "Extrapolated at 5.88 × 10²³ FLOPs", { a: "start", cls: "strong", size: 12 }));
           items.push(text("cn", rx + 12, cy + 38, `N* = ${fmtN(st.N)} params`, { a: "start", cls: `strong ${activeCls}`, size: 13 }));
           items.push(text("cd", rx + 12, cy + 56, `D* = ${fmtN(D)} tokens`, { a: "start", cls: "c2", size: 12.5 }));
           items.push(text("cr", rx + 12, cy + 74, `D*/N* = ${fmtRatio(ratio)} tok/param`, { a: "start", cls: "strong", size: 12.5 }));
@@ -171,7 +172,7 @@
 
           const cy = 354;
           items.push(box("card", 8, cy, 324, 130, "plain", "", { r: 5 }));
-          items.push(text("chead", 18, cy + 16, "At 5.76 × 10²³ FLOPs", { a: "start", cls: "strong", size: 12 }));
+          items.push(text("chead", 18, cy + 16, "At 5.88 × 10²³ FLOPs", { a: "start", cls: "strong", size: 12 }));
           items.push(text("cn", 18, cy + 38, `N* = ${fmtN(st.N)}`, { a: "start", cls: `strong ${activeCls}`, size: 13 }));
           items.push(text("cd", 174, cy + 38, `D* = ${fmtN(D)}`, { a: "start", cls: "c2", size: 12.5 }));
           items.push(text("cr", 18, cy + 58, `Ratio D*/N* = ${fmtRatio(ratio)} tok/param`, { a: "start", cls: "strong", size: 12 }));
@@ -254,7 +255,7 @@
 
   ANIMS.isoflopfit = {
     title: "IsoFLOP fitting: from three cheap U-curves to a frontier target",
-    note: "Runs evaluated on the Besiroglu et al. (2024) Chinchilla surface (E = 1.8172, A = 482.01, B = 2085.43, α = 0.3478, β = 0.3658). Each budget trains 5 models with D = C / (6 N), fits a parabola in (log₁₀ N, loss) to locate N*, then fits log₁₀ N* vs. log₁₀ C to extrapolate to 5.76 × 10²³ FLOPs.",
+    note: "These runs are computed, not trained: losses come from the Besiroglu et al. (2024) Chinchilla surface (E = 1.8172, A = 482.01, B = 2085.43, α = 0.3478, β = 0.3658). Each budget trains 5 models with D = C / (6 N), fits a parabola in (log₁₀ N, loss) to locate N*, then fits log₁₀ N* vs. log₁₀ C to extrapolate to 5.76 × 10²³ FLOPs.",
     size: narrow => narrow ? [340, 508] : [680, 344],
     steps(_, narrow) {
       const data = computeIsoflopData();
@@ -285,11 +286,11 @@
         },
         {
           phase: "3. Sweep 5 models at C₂ = 10²⁰ FLOPs", shown: 2, fitted: 1, line: false, extrap: false,
-          say: `Raise the budget 10× to 10²⁰ FLOPs and train 5 larger models (${fmtN(s1.runs[0].N)}–${fmtN(s1.runs[4].N)}). The entire U-curve drops in loss and shifts right.`,
+          say: `Raise the budget 10× to 10²⁰ FLOPs and train 5 larger models (${fmtN(s1.runs[0].N)}–${fmtN(s1.runs[4].N)}). The whole U moves down (lower loss) and right (larger best size).`,
         },
         {
           phase: "4. Fit C₂ parabola & sweep C₃ = 10²¹", shown: 3, fitted: 2, line: false, extrap: false,
-          say: `The 10²⁰ parabola locates N₂* = ${fmtN(s1.nOpt)} on ${fmtN(s1.dOpt)} tokens—about 3.2× larger in both N and D—while 5 runs at 10²¹ FLOPs form the third U-curve.`,
+          say: `The 10²⁰ parabola locates N₂* = ${fmtN(s1.nOpt)} on ${fmtN(s1.dOpt)} tokens, about 3.2× more of each than at 10¹⁹. Five runs at 10²¹ FLOPs form the third U-curve.`,
         },
         {
           phase: "5. Fit C₃ & frontier line N* ∝ Cᵃ", shown: 3, fitted: 3, line: true, extrap: false,

@@ -64,7 +64,7 @@ registerLecture({
           }
         },
         {
-          "p": "Sizes and bandwidths are the lecture's. Bandwidths are for the whole chip, and those of L1 and L2 are rough estimates (sources differ). Read the B200 column from the bottom up: each step toward the arithmetic units is several times faster and much smaller. All 148 shared memories together hold about 38 MB, against 192 GB of HBM. B200s also add tensor memory (TMEM) between registers and shared memory for tensor cores, and H100/B200 add thread block clusters for distributed shared memory, though standard kernels don't program them directly."
+          "p": "Sizes and bandwidths are the lecture's. NVIDIA's own specs list less usable HBM: 180 GB per GPU in a DGX B200 and 186 GB in a GB200 rack. Bandwidths are for the whole chip, and those of the on-chip levels are rough estimates. Read the B200 column from the bottom up: each step toward the arithmetic units is faster and smaller. All 148 shared memories together hold about 38 MB, against 192 GB of HBM. The B200 also has a small tensor memory (TMEM) that feeds its tensor cores. Triton doesn't show it to you."
         },
         {
           "h": "What the programmer sees"
@@ -202,7 +202,7 @@ registerLecture({
           "h": "What the profiler adds"
         },
         {
-          "p": "<code>torch.profiler</code> lists the kernels that ran. For the 2048 matmul it shows one kernel of 0.33 ms, against 0.70 ms in the benchmark, and for a 128 matmul one of 0.0045 ms. So most of a small operation's time is spent around the kernel. The names are informative too:"
+          "p": "<code>torch.profiler</code> lists the kernels that ran. For the 2048 matmul it shows one kernel of 0.33 ms, against 0.70 ms in the benchmark. For a 128 matmul the kernel takes 0.0045 ms, less than 1% of what the benchmark measures at small sizes. The rest is the fixed cost of getting a kernel launched. The kernel names are informative too:"
         },
         {
           "code": "cutlass3x_sm100_simt_sgemm_f32_f32_f32_f32_f32_64x64x16_1x1x1_3_nnn_align1_…",
@@ -280,14 +280,44 @@ registerLecture({
           "chart": "kerneltimes"
         },
         {
-          "h": "Who writes the fused kernel?"
+          "h": "Which tool to reach for"
         },
         {
-          "list": [
-            "<strong>Someone at PyTorch</strong>, if a built-in op exists. Use it.",
-            "<strong>A compiler.</strong> <code>torch.compile</code> captures the graph and generates Triton: the kernel in the trace is called <code>triton_poi_fused_add_mul_tanh_0</code>. XLA plays the same role for JAX. Compilers are good at chains of elementwise ops.",
-            "<strong>You</strong>, when the speedup needs a new way to organize the computation, as FlashAttention does. No compiler will find that for you."
-          ]
+          "p": "You don't have to write every kernel by hand. There are four levels, and each one down gives more control for more work. Start at the top and go down only when the profiler shows a kernel worth the effort:"
+        },
+        {
+          "table": {
+            "head": [
+              "Tool",
+              "What it gives you",
+              "What it can't do"
+            ],
+            "rows": [
+              [
+                "<strong>1. A built-in op</strong><br><code>F.gelu</code>, scaled dot-product attention",
+                "A fused, hand-tuned kernel for one line of code",
+                "Only the combinations someone has already written"
+              ],
+              [
+                "<strong>2. <code>torch.compile</code></strong>",
+                "Your own chains of elementwise ops and reductions, fused automatically. For GeLU its kernel came within 10% of the built-in",
+                "Invent a new algorithm. It won't turn softmax into online softmax"
+              ],
+              [
+                "<strong>3. Triton</strong>",
+                "New tiled and fused algorithms in Python. You write what one block does, and the compiler handles its threads",
+                "Control what single warps do, or overlap loading with computing by hand"
+              ],
+              [
+                "<strong>4. CUDA</strong><br>often with NVIDIA's CUTLASS templates",
+                "Full control over warps, shared memory and new hardware features",
+                "Come cheap. It is the most code, and it is tuned again for each GPU generation"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "FlashAttention shows when the last level pays. Version 2 reached only 35% of an H100's peak. Version 3 was rewritten in CUDA so that some warps load the next tile while others multiply the current one, and it reaches up to 75%. Attention runs in every layer of a Transformer, so that was worth the work. For most kernels it isn't."
         }
       ]
     },
@@ -550,7 +580,7 @@ registerLecture({
     "Bank conflicts are an SRAM problem, solved by spreading accesses out (swizzling). Coalescing is an HBM matter, solved by keeping accesses together.",
     "Benchmark with a warmup, CUDA Events and <code>torch.cuda.synchronize()</code>, then profile to see which kernels ran. At small sizes you mostly time a fixed cost.",
     "Fusion does the same FLOPs with less traffic. Naive GeLU moves 22 tensors in 9 kernels, the fused kernel moves 2, and the kernel time falls 11×.",
-    "In Triton you write what one block does: indices from <code>program_id</code>, a masked load, the computation, a masked store. Padding must be neutral: 0 for sums, −∞ for softmax.",
+    "Use a built-in or <code>torch.compile</code> first. Write Triton when you need a new tiled algorithm, and CUDA only for a kernel so important that control over single warps is worth the work.",
     "Tiling reuses loaded data. A matmul with 64×64 output tiles reads HBM 64 times less than one with no reuse, limited by the on-chip memory for the accumulator.",
     "FlashAttention is a tiled, fused kernel with online softmax. It never stores the \\(N \\times N\\) scores and gives the exact result."
   ],
@@ -582,6 +612,10 @@ registerLecture({
     {
       "label": "Dao 2023, FlashAttention-2: better parallelism and work partitioning",
       "url": "https://arxiv.org/abs/2307.08691"
+    },
+    {
+      "label": "Shah et al. 2024, FlashAttention-3: fast attention with asynchrony and low precision",
+      "url": "https://arxiv.org/abs/2407.08608"
     },
     {
       "label": "Milakov & Gimelshein 2018, Online normalizer calculation for softmax",
@@ -699,7 +733,7 @@ registerLecture({
         "The smaller one runs without a warmup step"
       ],
       "answer": 1,
-      "explain": "The profiler shows kernels that take microseconds at this size. Scaling with the work appears only when the kernel itself takes longer than the fixed cost, here from about 2048 on."
+      "explain": "The profiler shows kernels that take microseconds at this size, so launch and dispatch overhead dominates until roughly side 2048. If HBM bandwidth were the limit, the 1024 matmul would still take much longer because it moves 16× as many bytes."
     },
     {
       "id": 9,

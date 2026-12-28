@@ -1,4 +1,4 @@
-/* CS336 Companion — graphs for Alignment (lectures 15–17). Format: assets/charts.js. */
+/* CS336 Companion — graphs for Alignment & Multimodality (lectures 15–17, 20). Format: assets/charts.js. */
 (function () {
   "use strict";
   const { CHARTS, pct, signed, minus, range } = window.CS336.chartKit;
@@ -87,11 +87,11 @@
 
   CHARTS.grpostd = {
     title: "Dividing by the std favors lopsided prompts",
-    note: "One prompt, 16 samples, reward 1 if correct and 0 if not. Height is the mean |advantage| over the group, scaled so that a half-solved prompt is 1 in both versions, which removes the overall scale that a learning rate would absorb.",
+    note: "One prompt, 16 samples, reward 1 if correct and 0 if not. Height is the mean |advantage| over the group, scaled so that a half-solved prompt is 1 in both versions, which removes the overall scale that a learning rate would absorb. The std is the population std, as in the lecture's code.",
     controls: [{ key: "k", label: "Correct answers out of 16", values: range(0, 16, 1), init: 1, fmt: String }],
     draw({ k }) {
       const withStd = p => 2 * Math.sqrt(p * (1 - p)), meanOnly = p => 4 * p * (1 - p), p = k / 16;
-      const std = Math.sqrt(p * (1 - p) * 16 / 15);
+      const std = Math.sqrt(p * (1 - p));
       const say = k === 0 || k === 16
         ? `With ${k === 0 ? "no" : "every"} answer correct, all rewards are equal, every advantage is 0 and the prompt teaches <b>nothing</b> in either version.`
         : `With <b>${k} of 16</b> correct, a right answer gets advantage ${signed((1 - p) / std)} with the std and ${signed(1 - p)} without it; a wrong one gets ${signed(-p / std)} and ${signed(-p)}. `
@@ -206,15 +206,16 @@
 
   CHARTS.visiontokens = {
     title: "Native resolution with 2×2 merge scales smoothly; AnyRes jumps in 729-token steps",
-    note: "Square images from 224×224 to 1536×1536 px. AnyRes (LLaVA-OneVision) cuts into 384×384 SigLIP tiles (729 tokens each) plus one overview, capped at 9 crops (7,290 tokens). Qwen2-VL (P = 14) and Qwen3-VL (P = 16) run the ViT at native size, merge 2×2 adjacent patches, and add 2 boundary tokens. Fixed 336×336 resize stays flat at 576 tokens by discarding detail.",
+    note: "Square images from 224×224 to 1536×1536 px. AnyRes (LLaVA-OneVision) cuts into 384×384 crops of 729 tokens each plus one overview. Beyond 9 crops it shrinks the feature grids to stay at 7,290 tokens. Qwen2-VL (P = 14) and Qwen3-VL (P = 16) round each side to the nearest multiple of 28 or 32 pixels, merge 2×2 patches and add 2 boundary tokens. Qwen3-VL first enlarges images under 256×256.",
     controls: [{ key: "s", label: "Square image size (pixels)", values: [224, 336, 384, 512, 768, 1024, 1152, 1536], init: 768, fmt: v => `${v}×${v}` }],
     draw({ s }) {
-      const anyres = x => 729 * (1 + Math.min(9, Math.ceil(x / 384) ** 2));
-      const qwen2 = x => Math.ceil(x / 28) ** 2 + 2;
-      const qwen3 = x => Math.ceil(x / 32) ** 2 + 2;
+      const crops = Math.ceil(s / 384) ** 2;
+      const anyres = x => 729 * Math.min(10, 1 + Math.ceil(x / 384) ** 2);
+      const even = x => { const f = Math.floor(x), d = x - f; return d > 0.5 || (d === 0.5 && f % 2) ? f + 1 : f; }; // the Qwen processors round half to even
+      const qwen2 = x => even(x / 28) ** 2 + 2;
+      const qwen3 = x => Math.max(8, even(x / 32)) ** 2 + 2;
       const fmt = v => Math.round(v).toLocaleString("en-US");
       const a = anyres(s), q2 = qwen2(s), q3 = qwen3(s);
-      const crops = Math.min(9, Math.ceil(s / 384) ** 2);
       const ratio = (a / q3).toFixed(1);
       return {
         plots: [{
@@ -233,7 +234,7 @@
           ],
           sample: [224, 384, 512, 768, 1024, 1152, 1536],
         }],
-        say: `At <b>${s}×${s}</b>, AnyRes uses ${crops} crop${crops === 1 ? "" : "s"} plus an overview: <b>${fmt(a)} tokens</b>. Qwen3-VL's native 2×2 merge uses <b>${fmt(q3)} tokens</b> (${ratio}× fewer; Qwen2-VL uses ${fmt(q2)}), while fixed 336×336 resize stays at 576 tokens by downsampling the image.`,
+        say: `At <b>${s}×${s}</b>, AnyRes uses ${crops} crop${crops === 1 ? "" : "s"} plus an overview${crops > 9 ? ", shrunk to fit" : ""}: <b>${fmt(a)} tokens</b>. Reading the image at its own size and merging 2×2 takes Qwen3-VL <b>${fmt(q3)}</b>, ${ratio}× fewer, and Qwen2-VL ${fmt(q2)}. A fixed 336×336 input always takes 576${s > 336 ? " and loses detail" : ""}.`,
       };
     },
   };

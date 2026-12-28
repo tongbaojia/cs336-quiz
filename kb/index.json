@@ -19,11 +19,12 @@
     },
     {
       "path": "assignments.md",
-      "title": "CS336 Assignments Guide (Spring 2025)",
+      "title": "CS336 Assignments Guide",
       "type": "reference",
       "unit": null,
       "lecture_id": null,
       "key_topics": [
+        "What changed in Spring 2026",
         "Master Schedule & Official Links",
         "Assignment 1: Basics",
         "Assignment 2: Systems",
@@ -40,7 +41,7 @@
       "unit": null,
       "lecture_id": null,
       "key_topics": [
-        "End-to-End LLM Lifecycle Diagram",
+        "End-to-End LLM Lifecycle",
         "Six Cross-Cutting Themes",
         "Cross-Unit Tradeoff Matrix"
       ]
@@ -73,16 +74,16 @@
     },
     {
       "path": "dependency-graph.md",
-      "title": "CS336 Prerequisite & Dependency Graph (L01–L18 + A1–A5)",
+      "title": "What to Read Before What",
       "type": "reference",
       "unit": null,
       "lecture_id": null,
       "key_topics": [
-        "Visual DAG Grouped by Unit",
-        "Unit-Level Handoff Summary",
-        "Complete Lecture-by-Lecture Dependency Table",
-        "Assignment Dependency Path",
-        "Related Maps"
+        "The map",
+        "Lecture by lecture",
+        "Three short paths",
+        "Assignments",
+        "Related maps"
       ]
     },
     {
@@ -445,13 +446,12 @@
     },
     {
       "path": "lectures/19-guests-without-recordings.md",
-      "title": "Spring 2025 Guest Lectures: Qwen (L18) & Llama (L19)",
+      "title": "Guest Lectures Without a Recording",
       "type": "lecture",
       "unit": null,
       "lecture_id": 19,
       "key_topics": [
-        "Spring 2026 Disambiguation",
-        "Related Pages"
+        "Related pages"
       ]
     },
     {
@@ -480,11 +480,10 @@
       "unit": "01-basics",
       "lecture_id": null,
       "key_topics": [
-        "Unit Scope & Guiding Thesis",
-        "How L01–L04 Connect: The Efficiency Chain",
+        "How L01–L04 Connect: What Works in 2026 & Why Older Ideas Gave Way",
         "Master Cheat Sheet: Unit 1 Numbers & Equations",
         "Spring 2025 → Spring 2026 Unit Evolution *(see [Editions 2025 vs 2026](../editions-2025-vs-2026.md))*",
-        "Cross-Unit Links & Holistic Maps"
+        "Cross-Unit Links & Official Errata"
       ]
     },
     {
@@ -495,7 +494,7 @@
       "lecture_id": null,
       "key_topics": [
         "Lectures in This Unit",
-        "The Unifying Systems Arc: Data Movement Dominates Everything",
+        "The Unifying Systems Arc: Data Movement Is the Bottleneck",
         "Quick Equations & Numbers Table",
         "Errata in the Official Materials",
         "Assignments & Companion Lectures"
@@ -508,7 +507,7 @@
       "unit": "03-scaling-laws",
       "lecture_id": null,
       "key_topics": [
-        "Core Mental Model: From Small Runs to Big Decisions",
+        "Core Mental Model: What Works Today & Why Older Methods Gave Way",
         "Quick Comparison & Equations Matrix",
         "Spring 2025 → Spring 2026 Unit Evolution *(see [Editions 2025 vs 2026](../editions-2025-vs-2026.md))*",
         "Cross-Unit Connections"
@@ -521,8 +520,7 @@
       "unit": "04-data",
       "lecture_id": null,
       "key_topics": [
-        "Overview",
-        "Core Conceptual Arc",
+        "Core Conceptual Arc: What Works Today & Why Older Pipelines Gave Way",
         "Key Equations & Scale Reference",
         "Spring 2025 → Spring 2026 Curriculum Shift",
         "Errata in the Official Materials",
@@ -531,16 +529,16 @@
     },
     {
       "path": "units/05-alignment.md",
-      "title": "Unit 5: Alignment & Multimodality — SFT, RLHF, RLVR, Multimodal & Policy Gradients (Lectures 15–17 + Extra)",
+      "title": "Unit 5: Alignment & Multimodality — Synthesis (Lectures 15–17 + Extra)",
       "type": "unit",
       "unit": "05-alignment",
       "lecture_id": null,
       "key_topics": [
         "Lectures in This Unit",
-        "The Unifying Progression",
+        "The Unifying Progression: What Works Today & Why Older Methods Gave Way",
         "Algorithm Comparison Matrix",
         "Two Roles & Directions of KL Divergence (L15–L16, Extra)",
-        "Key Equations & Frontier RLVR Reference",
+        "Key Equations & Frontier Reference",
         "Five Core Principles to Remember",
         "Spring 2025 → Spring 2026 Delta & Official Errata",
         "Related Assignment & Cross-Unit Connections"

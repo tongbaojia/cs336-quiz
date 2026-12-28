@@ -92,7 +92,7 @@ A tokenizer implements two operations that must round-trip:
 The lecture's word example, `I'll say supercalifragilisticexpialidocious!` with `\w+|.`, gives 8 chunks for 44 bytes: ratio 5.5.
 
 ### 3.4 Byte-Pair Encoding (BPE)
-- **Lineage:** Gage (1994, data compression) → Sennrich et al. (2016, machine translation) → GPT-2 (2019, byte-level with regex pre-tokenization).
+- **Lineage:** Gage (1994, data compression) → Sennrich et al. (2016, machine translation) → GPT-1 (2018, 40,000 merges) → GPT-2 (2019, byte-level with regex pre-tokenization).
 - **Training:** start with the 256 byte values. Count adjacent pairs, take the most frequent `(i1, i2)`, give it the id `256 + i`, record it in `merges`, set `vocab[256 + i] = vocab[i1] + vocab[i2]`, and replace all non-overlapping occurrences from left to right (`aaa` with pair `(a, a)` becomes `X a`). Repeat.
 - **Encoding:** start from bytes and replay the merges in the order they were learned. **Decoding:** join the bytes of all tokens, then decode UTF-8.
 - **Ties:** the toy loop takes the pair seen first (`max(counts, key=counts.get)`); Assignment 1 takes the lexicographically greater byte pair.
@@ -201,7 +201,7 @@ def train_bpe(string: str, num_merges: int) -> BPETokenizerParams:
 ## 7. Cross-Lecture Connections & Assignments
 
 - **Next:** [Lecture 02: PyTorch, Resource Accounting](02-pytorch-resource-accounting.md) derives $6ND$, memory accounting, and MFU.
-- **Same unit:** [Lecture 03: Architectures, Hyperparameters](03-architectures-hyperparameters.md) (vocabulary sizes: 30–50K monolingual, 100–250K multilingual).
+- **Same unit:** [Lecture 03: Architectures, Hyperparameters](03-architectures-hyperparameters.md) (vocabulary sizes: 30–50K monolingual, 100–260K multilingual).
 - **Downstream:** [Lecture 06: Kernels](06-kernels-triton.md) (fusion), [Lecture 09: Scaling Laws](09-scaling-laws-basics.md) ($D^* \approx 20N^*$), [Lecture 10: Inference](10-inference.md) (prefill and decode, speculative decoding), [Lecture 12: Evaluation](12-evaluation.md) (bits per byte vs. perplexity), [Lecture 14: Data Processing](14-data-processing.md) (filtering, deduplication, mixing).
 - **Unit synthesis:** [Unit 1: Basics](../units/01-basics.md).
 - **Maps & references:** [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md).

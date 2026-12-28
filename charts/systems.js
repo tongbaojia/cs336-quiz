@@ -53,13 +53,13 @@
 
   CHARTS.waves = {
     title: "One extra row can halve your throughput",
-    note: "A toy model of the example above: each 256×128 output tile occupies one SM for one wave, all waves take equally long, and nothing else costs time. 100% means every SM works on a full tile in every wave.",
+    note: "A toy model of the example above: each 256×128 output tile occupies one SM for one wave, all waves take equally long, and nothing else costs time. The tile size is the A100's; the H100 and B200 reuse it to show the effect of more SMs. 100% means every SM works on a full tile in every wave.",
     controls: [
-      { key: "gpu", label: "GPU", choice: true, values: ["A100", "H100"], init: "A100", fmt: g => `${g} (${g === "A100" ? 108 : 132} SMs)` },
+      { key: "gpu", label: "GPU", choice: true, values: ["A100", "H100", "B200"], init: "A100", fmt: g => `${g} (${g === "A100" ? 108 : g === "H100" ? 132 : 148} SMs)` },
       { key: "n", label: "Matrix side n", values: [512, 1024, 1536, 1792, 1793, 2048, 2049, 2560, 2561, 3072, 3584, 4096], init: 1793, fmt: num },
     ],
     draw({ gpu, n }) {
-      const sms = gpu === "A100" ? 108 : 132;
+      const sms = gpu === "A100" ? 108 : gpu === "H100" ? 132 : 148;
       const tiles = m => Math.ceil(m / 256) * Math.ceil(m / 128), waves = m => Math.ceil(tiles(m) / sms);
       const share = m => m * m / (256 * 128 * sms * waves(m));
       const T = tiles(n), W = waves(n), last = T - (W - 1) * sms;
@@ -136,15 +136,16 @@
 
   CHARTS.serving = {
     title: "What a bigger batch buys, and what it costs",
-    note: "Llama-2-13B on one H100 (26 GB of weights, 80 GB of memory, 3.35 TB/s), using the two formulas above. Dashed: the batch no longer fits in memory. The model has 40 KV heads; lower settings show the arithmetic, not a trained model.",
+    note: "Llama-2-13B on one H100 (80 GB of memory, 3.35 TB/s), using the two formulas above. Dashed: the batch no longer fits in memory. The model has 40 KV heads and 26 GB of weights; lower settings show the arithmetic, not a trained model.",
     controls: [
       { key: "B", label: "Batch size B", values: [1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 192, 256], init: 64, fmt: num },
       { key: "S", label: "Sequence length S", values: [256, 512, 1024, 2048, 4096, 8192], init: 1024, fmt: v => `${num(v)} tokens` },
       { key: "K", label: "KV heads", values: [1, 2, 4, 8, 20, 40], init: 40, fmt: k => k === 40 ? "40 (MHA)" : k === 1 ? "1 (MQA)" : `${k} (GQA)` },
     ],
     draw({ B, S, K }) {
-      const kv = 2 * 40 * K * 128 * 2 * S / 1e9, mem = b => 26.0317 + b * kv;
-      const ms = b => mem(b) / 3.35, tps = b => b / ms(b) * 1000, cap = Math.floor((80 - 26.0317) / kv);
+      const wts = 26.0309 - (40 - K) * 2 * 40 * 5120 * 128 * 2 / 1e9;
+      const kv = 2 * 40 * K * 128 * 2 * S / 1e9, mem = b => wts + b * kv;
+      const ms = b => mem(b) / 3.35, tps = b => b / ms(b) * 1000, cap = Math.floor((80 - wts) / kv);
       const x = { min: 1, max: 256, ticks: [1, 64, 128, 192, 256], label: "Batch size B", name: "sequences", fmt: v => num(Math.round(v)), step: 1 };
       const fit = cap < 256 ? { x: cap, label: cap > 0 ? `fits up to B = ${cap}` : "nothing fits" } : null;
       const plot = (title, f, unit) => ({

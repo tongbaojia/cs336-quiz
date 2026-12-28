@@ -154,7 +154,7 @@ registerLecture({
           ]
         },
         {
-          "callout": "Cutting and projecting throws nothing away. A 336×336×3 image is 338,688 numbers, and 576 tokens of width 1,024 are 589,824. The detail is lost later, when the encoder is trained on a goal that doesn't need it. So the training goal decides what a vision-language model can see.",
+          "callout": "Cutting and projecting doesn't have to throw anything away. A 336×336×3 image is 338,688 numbers, and 576 tokens of width 1,024 are 589,824. The detail is lost later, when the encoder is trained on a goal that doesn't need it. So the training goal decides what a vision-language model can see.",
           "kind": "insight"
         }
       ]
@@ -258,7 +258,7 @@ registerLecture({
           ]
         },
         {
-          "p": "The data changed as well: WebLI, billions of pairs in 100 languages, with text read out of the images and only the best-matching 10% kept. SigLIP and its successor SigLIP 2 are now the usual eyes of an open vision-language model, including LLaVA-OneVision and Qwen3-VL below."
+          "p": "The data changed as well: WebLI has 10 billion web images with alt-text in over 100 languages. Its builders trained on only the best-matching 10%, and SigLIP's main models use the English pairs. SigLIP 2 keeps the sigmoid loss and adds captioning and self-distillation goals, which make the vectors of single patches more useful. The two are now the usual eyes of an open vision-language model, including LLaVA-OneVision and Qwen3-VL below."
         },
         {
           "callout": "Both losses train the same thing: an encoder that maps an image to its meaning. For a language model we skip the pooled vector and take the <strong>grid of patch vectors</strong> from the last layers, which still knows what is where.",
@@ -271,7 +271,7 @@ registerLecture({
       "title": "LLaVA: encoder, projector, language model",
       "blocks": [
         {
-          "p": "<strong>LLaVA</strong> (Liu et al. 2023) set the template that nearly all open vision-language models (VLMs) follow. Take a trained vision encoder (CLIP ViT-L/14) and a trained language model (Vicuna, a LLaMA tuned on ShareGPT chats), and connect them with one matrix."
+          "p": "A good vision encoder and a good language model already exist, and training one model on both from scratch would pay for that knowledge twice. <strong>LLaVA</strong> (Liu et al. 2023) reuses them: it takes a pretrained encoder (CLIP ViT-L/14) and a pretrained language model (Vicuna, a LLaMA tuned on ShareGPT chats) and connects them with one matrix, the <strong>projector</strong>. This is called <strong>late fusion</strong>, and nearly all open vision-language models (VLMs) still follow it."
         },
         {
           "math": "\\underbrace{X_{\\mathrm{image}}}_{336\\times336\\times3}\\;\\xrightarrow{\\ \\text{ViT}\\ }\\;\\underbrace{H}_{576\\times1024}\\;\\xrightarrow{\\ W\\ }\\;\\underbrace{HW}_{576\\times4096}\\;\\xrightarrow{\\ \\text{joined with text embeddings}\\ }\\;\\text{LM}"
@@ -372,13 +372,13 @@ registerLecture({
       "title": "Resolution is paid for in tokens",
       "blocks": [
         {
-          "p": "At 336×336 a page of text is a blur, and a J looks like an I. More pixels fix that, and more pixels mean more tokens. Models handle it in three ways:"
+          "p": "At 336×336 a page of text is a blur, and a J looks like an I. More pixels fix that, and more pixels mean more tokens. The field went through three answers, each fixing a problem of the one before:"
         },
         {
           "list": [
-            "<strong>Fixed budget.</strong> Qwen-VL resizes to 448×448, gets 1,024 patches, and lets 256 learned queries summarize them. The context cost never changes; the detail does.",
-            "<strong>Tiles (AnyRes).</strong> The encoder only knows 384×384, so cut a large image into 384×384 crops, encode each on its own, and add one downsized overview so the model sees how the crops fit together. This started in LLaVA-1.5-HD and LLaVA-NeXT; LLaVA-OneVision allows up to 9 crops' worth of tokens and shrinks the features by bilinear interpolation beyond that.",
-            "<strong>Native resolution.</strong> Qwen2-VL gives the encoder 2D RoPE in place of learned positions, so it accepts any size, and then merges each 2×2 group of patches with a small MLP. One token covers 28×28 pixels. In Qwen3-VL the patch is 16, so a token covers 32×32."
+            "<strong>Fixed budget.</strong> CLIP shrinks the image and keeps the center 336×336. Qwen-VL squeezes it into 448×448 (1,024 patches) and summarizes those into 256 learned queries. Every image costs the same, but edges are cut off or shapes distorted, and small print blurs.",
+            "<strong>Tiles (AnyRes).</strong> LLaVA-NeXT and LLaVA-OneVision keep an encoder that was trained at one size, for OneVision 384×384. They cut a large image into crops of that size, encode each one separately and add a shrunken overview, so the model also sees the whole layout. Small print survives. But every crop costs another 729 tokens, and a border can run through a word. OneVision allows up to 36 crops; beyond nine it shrinks the feature grids, so the total stays at 7,290 tokens.",
+            "<strong>Native size, then merge.</strong> Qwen2-VL gives the encoder 2D rotary positions, which work for any height and width, so it reads the whole image with its shape intact. An MLP then merges each 2×2 group of patches into one token. That is 28×28 pixels per token, or 32×32 in Qwen3-VL, where \\(P=16\\). The count follows the image size smoothly. The price is an encoder trained for variable sizes and batches of unequal length."
           ]
         },
         {
@@ -448,7 +448,7 @@ registerLecture({
           "h": "What it costs"
         },
         {
-          "p": "Image tokens are ordinary context: they fill the window and sit in the KV cache (Lecture 10). Qwen3-VL-8B has 36 layers with 8 KV heads of 128 dimensions, so each token takes \\(2\\times36\\times8\\times128\\times2 = 147{,}456\\) bytes in bf16. A 1024×1024 image is 1,024 tokens, or <strong>151 MB</strong>. In text, 1,024 tokens would be about a page and a half."
+          "p": "Image tokens are ordinary context: they fill the window and sit in the KV cache (Lecture 10). Qwen3-VL-8B has 36 layers with 8 KV heads of 128 dimensions, so each token takes \\(2\\times36\\times8\\times128\\times2 = 147{,}456\\) bytes in bf16. A 1024×1024 image is 1,024 tokens, or <strong>151 MB</strong>. The same number of text tokens would be about a page and a half."
         },
         {
           "h": "Video: spend the same budget differently"
@@ -486,7 +486,7 @@ registerLecture({
           "p": "Qwen2-VL samples 2 frames per second, fuses each pair of frames into one grid, and caps a video at 16,384 tokens. One minute leaves 273 tokens per second of video, roughly a 460×460 picture. Ten minutes leave 27, roughly 145×145."
         },
         {
-          "callout": "OneVision's other lesson is about data, as in Lecture 14. Its middle stage adds 4M “high-quality knowledge” examples, 99.8% of them synthetic, mostly new captions by an earlier LLaVA. Training goes from easy to hard, and skills transfer: chart reading learned on single images shows up in questions about several images and in video.",
+          "callout": "OneVision's other lesson is about data, as in Lecture 14. Its middle stage adds 4M “high-quality knowledge” examples, 99.8% of them synthetic, mostly new captions by an earlier LLaVA. Training goes from easy to hard, and the authors report that skills transfer: chart reading learned on single images works across several images, and following a circle drawn on a photo works in video.",
           "kind": "connection"
         }
       ]
@@ -540,7 +540,7 @@ registerLecture({
               [
                 "Longest context trained",
                 "2K",
-                "32K class, 16K of it video",
+                "16K, tested up to 80K",
                 "256K"
               ]
             ]
@@ -598,7 +598,7 @@ registerLecture({
           }
         },
         {
-          "p": "So a 40-column image is almost invisible to the width channels, and a video longer than 160 steps wraps around in the time channels. Qwen3-VL deals the pairs out like cards, t, h, w, t, h, w, so each axis gets fast pairs for near neighbors and slow pairs for long range."
+          "p": "So a 40-column image is almost invisible to the width channels, and a video longer than 160 steps wraps around in the time channels. Qwen3-VL deals the pairs out like cards, t, h, w, t, h, w, and raises \\(\\theta\\) to \\(5\\times10^6\\). Each axis now runs from wavelengths of about 10 positions or less, for near neighbors, to more than 7 million, for long range."
         },
         {
           "h": "The other changes in Qwen3-VL"
@@ -606,7 +606,7 @@ registerLecture({
         {
           "list": [
             "<strong>Timestamps as text.</strong> Each video step is prefixed with a string such as <code>&lt;3.0 seconds&gt;</code>. “What happens after two seconds?” becomes a lookup, and the ids no longer have to encode real time.",
-            "<strong>Square-root loss weights.</strong> Take a chat with 100 supervised tokens and a long video example with 10,000. Averaged per token, the long one counts 100× as much; averaged per example, the same. Dividing each example's summed loss by \\(\\sqrt{n}\\) gives 10×.",
+            "<strong>Square-root loss weights.</strong> Take a chat with 100 supervised tokens and a long video example with 10,000. Averaged per token, the long one counts 100× as much; averaged per example, the same. The paper names its middle way “square-root-normalized” without a formula. Read as dividing each example's summed loss by \\(\\sqrt{n}\\), it gives 10×.",
             "<strong>DeepStack.</strong> The encoder's last layer knows what things are; earlier layers still know edges and strokes. Features from three encoder depths (layers 8, 16 and 24 of 27 in the 8B model) go through their own mergers and are <em>added</em> to the image positions in the first three LM layers. More detail arrives and no token is added."
           ]
         },
@@ -644,7 +644,7 @@ registerLecture({
           }
         },
         {
-          "callout": "The order is always the same: align the connector, unfreeze everything on lots of data, finish on instructions. Long sequences come last because they are the most expensive, as with long-context training for text. Qwen3-VL finds an inserted frame in a 30-minute video, about 256K tokens, 100% of the time.",
+          "callout": "The order is always the same: align the connector, unfreeze everything on lots of data, finish on instructions. Long sequences come last because they are the most expensive, as with long-context training for text. In the paper's test, the 235B Qwen3-VL finds one inserted frame in videos of up to 30 minutes, about 256K tokens, every time.",
           "kind": "insight"
         }
       ]
@@ -715,10 +715,10 @@ registerLecture({
           }
         },
         {
-          "p": "Transfusion (Zhou et al. 2024) compared the first two with the same data and compute, and beat the Chameleon recipe on image quality with less than a third of the compute. Discrete codes have lost ground to diffusion for generation, although the simplicity of one token stream still attracts new work."
+          "p": "Transfusion (Zhou et al. 2024) compared the first two routes directly. Keeping the patches continuous and training them with a denoising loss gave better images than the Chameleon recipe at <strong>less than a third of the compute</strong>. Codes still have one attraction: a single kind of token and a single loss."
         },
         {
-          "callout": "<strong>Understanding and generation want different encoders.</strong> To answer a question, a model needs meaning and can drop the texture. To paint, it needs the texture. CLIP features are good at the first and poor at the second; a VQ-VAE or VAE trained to rebuild pixels is the reverse. That tension is why nobody has one tokenizer for everything.",
+          "callout": "<strong>Understanding and generation want different encoders.</strong> To answer a question, a model needs meaning and can drop the texture. To paint, it needs the texture. CLIP features are good at the first and poor at the second; a VQ-VAE or VAE trained to rebuild pixels is the reverse. One tokenizer that does both jobs well is still an open problem.",
           "kind": "insight"
         },
         {
@@ -734,7 +734,7 @@ registerLecture({
     "The standard VLM is a pretrained encoder, a small projector and a pretrained language model. Train the projector first with the rest frozen, then unfreeze, then finish on instructions.",
     "Resolution is paid for in context: AnyRes costs \\(729\\,(1+\\text{crops})\\) tokens, a 2×2 merge costs one token per 28×28 pixels (Qwen2-VL) or 32×32 (Qwen3-VL). OCR needs those tokens; MMMU barely notices.",
     "M-RoPE gives each token a \\((t,h,w)\\) position and equals plain RoPE on text. Qwen3-VL interleaves the axes so each gets fast and slow frequencies, and adds text timestamps, square-root loss weights and DeepStack.",
-    "Chameleon turns images into 1,024 discrete codes so one model reads and writes both. It pays with lost detail and unstable training (fixed by QK-norm and z-loss), and diffusion now generates better images."
+    "Chameleon turns images into 1,024 discrete codes so one model reads and writes both. It pays with lost detail and unstable training (fixed by QK-norm and z-loss), and Transfusion's continuous patches gave better images for less compute."
   ],
   "references": [
     {
@@ -902,12 +902,12 @@ registerLecture({
       "section": "SigLIP",
       "q": "Why does SigLIP's loss split across devices more easily than CLIP's?",
       "options": [
-        "Each cell is scored alone, so the matrix splits cleanly into blocks",
+        "Its batch is smaller, so the whole matrix always fits on a single device",
         "Its embeddings are shorter, so sending them between devices is cheaper",
         "Its diagonal terms are dropped, so matching pairs need not be collected",
-        "Its batch is smaller, so the whole matrix always fits on a single device"
+        "Each cell is scored alone, so the matrix splits cleanly into blocks"
       ],
-      "answer": 0,
+      "answer": 3,
       "explain": "A softmax needs a whole row or column before any probability exists. A sigmoid scores one cell from one image and one caption, so devices can rotate caption blocks and add up partial sums. The diagonal holds the positives and is essential."
     },
     {
@@ -999,7 +999,7 @@ registerLecture({
         "Each axis got its own rotation, so plain text no longer matched 1D RoPE"
       ],
       "answer": 0,
-      "explain": "Pair k turns at θ^(−k/64), so time had wavelengths of only 6 to 160 positions and width 35,000 or more. Dealing the pairs out in turn gives every axis fast and slow ones. Text matches 1D RoPE under both layouts, because its three ids are equal."
+      "explain": "Pair \\(k\\) turns at \\(\\theta^{-k/64}\\), so time had wavelengths of only 6 to 160 positions and width 35,000 or more. Dealing the pairs out in turn gives every axis fast and slow ones. Text matches 1D RoPE under both layouts, because its three ids are equal."
     },
     {
       "id": 15,
@@ -1020,11 +1020,11 @@ registerLecture({
       "q": "Transfusion beat the Chameleon recipe on image quality at under a third of the compute. What did it change?",
       "options": [
         "It trained a separate image generator and passed it a written prompt",
-        "It kept image patches continuous and trained them with a diffusion loss",
+        "It generated images first and text second, so both used the same tokens",
         "It used a larger codebook, so each image token could carry more detail",
-        "It generated images first and text second, so both used the same tokens"
+        "It kept image patches continuous and trained them with a diffusion loss"
       ],
-      "answer": 1,
+      "answer": 3,
       "explain": "One transformer handles both, with next-token loss on text and a denoising loss on continuous patches, so no codebook limits the detail. A separate generator that gets a prompt from the LM is a different route."
     }
   ]

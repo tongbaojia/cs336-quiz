@@ -3,22 +3,31 @@ registerEssay(2, {
   "read": 3,
   "blocks": [
     {
-      "p": "A frontier training run sounds like it needs a supercomputer to forecast. It needs a napkin. A handful of constants govern the cost of everything, and the only operation that matters for FLOPs is the matmul. Multiplying \\(A_{m\\times k}\\) by \\(B_{k\\times n}\\) costs \\(2mnk\\) FLOPs (one multiply, one add). Chain it through a network of \\(N\\) parameters over \\(D\\) tokens: forward is \\(2ND\\), and backward is <em>two</em> matmuls per weight (the weight gradient and the relayed input gradient) for \\(4ND\\)."
+      "p": "You want to train a model with 70 billion parameters on 15 trillion tokens, and you can rent 1,024 H100 GPUs. How long will it take, and will the model fit? You can't try it to find out. You have to work it out on paper."
     },
     {
-      "math": "C_{\\text{train}} \\approx 6ND, \\qquad C_{\\text{infer}} \\approx 2N\\text{ FLOPs/token}"
+      "p": "Start with the work. Nearly all of it is matrix multiplication, where each token meets each weight in one multiplication and one addition. That is 2 operations per weight on the way forward. The backward pass does two such products, one for the gradient of the weights and one for the gradient it hands to the layer before. That makes 4 more:"
     },
     {
-      "p": "Add them and you get the <strong>rule of six</strong>: \\(6ND\\) to train, \\(2N\\) per token to serve (forward-only, a third the cost). Turning FLOPs into wall-clock time is one division — \\(6ND / (n_{\\text{gpu}} \\times \\text{peak} \\times \\text{MFU})\\) — with two traps. First, read the dense spec: an H100's dense bf16 peak is <strong>989.5 TFLOP/s</strong>, half the 1,979 TFLOP/s 2:4 sparse headline. Second, memory bandwidth caps MFU. The hardware's roofline ridge sits at \\(989.5\\text{ TFLOP/s} / 3.35\\text{ TB/s} \\approx \\mathbf{295\\text{ FLOP/byte}}\\), and a kernel that does only \\(I\\) FLOPs per byte moved cannot exceed \\(I/295\\) of peak. Elementwise ops (ReLU at 0.25) and mat-vecs (1.0) stall on memory; only large matmuls (\\(\\approx 341\\) FLOP/byte at \\(n=1024\\)) keep the tensor cores fed. That is why an MFU of 0.5 already counts as good."
+      "math": "C_{\\text{train}} \\approx 6ND = 6 \\times 70\\text{ billion} \\times 15\\text{ trillion} = 6.3\\times10^{24}\\text{ FLOPs}"
     },
     {
-      "p": "Memory is a second, equally fixed tax. Mixed precision keeps weights, gradients and activations in bf16, which has fp32's 8-bit exponent, so a tiny gradient like \\(10^{-8}\\) doesn't underflow as it would in fp16. That halves them and buys ~15× fp32's peak throughput (989.5 vs 67 TFLOP/s). The optimizer's running averages stay in fp32, because rounding errors there pile up over many steps. AdamW therefore costs <strong>12 bytes/param</strong>: 2 for the weight, 2 for its gradient, 8 for two moments. Eight 80&nbsp;GB H100s, with that state sharded evenly across them, top out at <strong>53B parameters</strong> before storing a single activation. Many recipes also keep an fp32 master copy of the weights so small updates don't round away. That makes 16 bytes/param and a ceiling of <strong>40B</strong>."
+      "p": "The obvious next step is to divide by the speed in the brochure, 1,979 trillion operations per second for each GPU. The answer is 36 days. It is wrong by a factor of four."
     },
     {
-      "p": "And activations scale with batch size, sequence length, and depth \\(L\\). Two escapes keep you under the memory ceiling. <strong>Gradient accumulation</strong> splits the batch into micro-batches, runs them one after another and adds up their gradients before a single optimizer step. Four micro-batches hold a quarter of the activations at a time, for the same FLOPs and the same update. <strong>Activation checkpointing</strong> discards intermediate activations during forward and recomputes them during backward: checkpointing every \\(\\sqrt{L}\\) layers slashes activation memory from \\(O(L)\\) to <strong>\\(O(\\sqrt{L})\\)</strong> for at most one extra forward pass, nudging training compute from \\(6ND\\) toward \\(8ND\\)."
+      "p": "The first factor of two is in the fine print: that speed assumes half of the weights are zero. The second is waiting. A chip has to fetch numbers before it can use them, and an H100 can do about 295 operations in the time it takes to move one byte. A large matrix product uses every number it loads many times, so it can keep up. Most other steps use a number once or twice and leave the chip idle. Add the communication between GPUs, and a run that reaches half of the honest peak is a good one. The real answer is about <strong>144 days</strong>."
     },
     {
-      "callout": "Now the napkin pays off: a 70B model on 15T tokens is \\(6\\cdot 70\\text{e}9\\cdot 15\\text{e}12 = 6.3\\times 10^{24}\\) FLOPs — about <strong>144 days</strong> on 1,024 H100s at 0.5 MFU (dense 989.5 TFLOP/s). You just scoped a frontier run on a napkin: two laws, one 295 FLOP/byte ridge, and two divisions.",
+      "p": "Will it fit? In a 16-bit format a weight takes 2 bytes, so the model is 140 GB, and two 80 GB GPUs should do. That fails too, because training stores more than the weights. Each weight has a gradient, 2 bytes, and the Adam optimizer keeps two running averages for it, 4 bytes each. That makes <strong>12 bytes</strong>, or 840 GB in total: eleven GPUs, before counting the output of every layer, which the backward pass still needs."
+    },
+    {
+      "p": "Why not store everything in 16 bits? Because short numbers lose things. The older 16-bit format, fp16, turns a tiny gradient like \\(10^{-8}\\) into zero. Its successor, <strong>bf16</strong>, can hold very small numbers, but its steps are coarse: 1 + 0.003 comes out as 1. A running average built from thousands of small changes would get stuck, so it stays in 32 bits. The weights have the same problem, and many teams pay 4 more bytes for a 32-bit copy of them. The newest chips multiply in 8 or even 4 bits, by giving each small group of numbers its own scale."
+    },
+    {
+      "p": "The layer outputs, called activations, can be reduced as well, at a price. Process the batch in four parts and add up the gradients, and you hold a quarter of them, with no extra work. Or throw most of them away and recompute them when they are needed. That takes far less memory and up to a third more compute."
+    },
+    {
+      "callout": "Count the operations, divide by a speed you can really get, and count every byte that training stores. A few lines of arithmetic changed 36 days into 144 and two GPUs into at least eleven, before anyone paid for a cluster.",
       "kind": "insight"
     }
   ]

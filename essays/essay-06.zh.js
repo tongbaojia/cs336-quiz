@@ -4,22 +4,28 @@ registerEssayZh(6, {
   "read": 3,
   "blocks": [
     {
-      "p": "正确性由编程模型保证，速度则取决于编程模型与有限硅片之间的落差。库版本、张量形状和隐式启动都会左右实际耗时，所以动代码之前必须<strong>先做 benchmark 和 profile</strong>：先 warmup 跳过编译与冷缓存，用 <strong>CUDA Events</strong> 配合 <code>torch.cuda.synchronize()</code> 测量 GPU 时间（因为 kernel 启动是异步的），多次取平均，再用 <code>torch.profiler</code> 或 Nsight 看清究竟跑了什么。哪怕是最普通的 matmul，profiler 也会显示底层随维度切换不同的 CUTLASS kernel 和 tile 形状，而小矩阵的时间则完全被固定开销垫平。"
+      "p": "同一块 GPU，同一个函数 GeLU，两种写法：一种是一行普通的 PyTorch 表达式，另一种是 PyTorch 内置的版本。两个都对。按课上 profiler 的结果，前者在 kernel 里花了 3.39 ms，后者只要 0.31 ms。为什么会差 11 倍？"
     },
     {
-      "p": "第一个抓手是 <strong>kernel fusion</strong>，把搬运的字节一算便知高低。对 \\(16{,}384 \\times 16{,}384\\) 的 fp32 张量（1.07 GB），eager 模式下的 <code>naive_gelu</code> 会启动 9 个 kernel，总共搬运 22 个完整张量（23.6 GB），kernel 耗时 3.39 ms；融合成一个 kernel 后只搬运 2 个张量（2.15 GB），流量和 kernel 耗时双双缩减 11 倍，内置算子降到 0.31 ms，<code>torch.compile</code> 生成的 Triton kernel 降到 0.34 ms，已经逼近 8 TB/s 带宽下 0.27 ms 的理论下限。按行 softmax 同理：五个独立 kernel 要读 \\(5MN + 2M\\)、写 \\(3MN + 2M\\)（共<strong>\\(\\approx 8MN\\)</strong>），融合后降到 <strong>\\(2MN\\)</strong>。"
+      "p": "第一反应是慢的那个算得多。其实没有。公式一样，每个数都是那几次乘法、两次加法和一个 tanh。"
     },
     {
-      "math": "\\text{Naive GeLU: } 22\\text{ tensors} \\to 2\\ (11\\times) \\qquad \\text{Naive softmax: } {\\approx}8MN \\to 2MN\\ (4\\times)"
+      "p": "差别出在步骤之间。PyTorch 把每个运算都当成一个独立的 GPU 程序来跑，这种程序叫 <strong>kernel</strong>。每个 kernel 先从 GPU 的主显存（HBM）读输入，算完再写回去，等下一个来取。九个运算就是九个 kernel，加起来要搬 22 份完整的张量。内置版本只有一个 kernel：读一次输入，中间结果全留在片上的寄存器里，最后写一次答案，总共两份。"
     },
     {
-      "p": "用 CUDA 手写融合 kernel，线程划分、coalescing、shared memory 和同步全得自己操心。<strong>Triton</strong> 把思考单位抬高到 <strong>thread block</strong>：你决定 grid、tile 尺寸和 mask（softmax 越界处填 <code>-inf</code> 使 \\(e^{-\\infty}=0\\)，row sum 填 <code>0.0</code>），编译器自动处理 coalescing 和片上布局。数据超过单个 block 容量时，靠 <strong>tiling</strong> 在片上反复复用读入的数据：\\(64 \\times 64\\) 输出 tile 的 matmul 比无复用少读 64 倍 HBM，而在写回前顺手融合 ReLU，又省掉对 \\(C\\) 的一次额外读写。把 tiling、fusion 和 online softmax 拼在一起，便是 Assignment 2 中的 FlashAttention。"
+      "math": "\\frac{22 \\text{ 份张量}}{2 \\text{ 份张量}} = 11 \\text{ 倍流量}, \\qquad \\frac{3.39 \\text{ ms}}{0.31 \\text{ ms}} \\approx 11 \\text{ 倍时间}"
     },
     {
-      "p": "更底层的硬件效应依然决定着速度上限。查看 Triton 生成的 <strong>PTX</strong> 汇编，可以看到编译器自动做了 <strong>thread coarsening</strong>：<code>BLOCK_SIZE = 1024</code> 的 GeLU 编译为 128 个线程，每个线程通过向量指令一次处理 8 个浮点数。寄存器用量则会限制 <strong>occupancy</strong>：每个 SM 有 65,536 个寄存器，128 线程 × 每线程 160 个寄存器只放得下 3 个 block，即 64 个 warp 中的 12 个（<strong>18.75%</strong>）；但只要单线程在片上复用足够多的数据，低 occupancy 依然可以跑得更快。两个容易混淆的访存陷阱方向正好相反：<strong>bank conflict</strong> 发生在 32 个 bank 的 SRAM 中，靠 swizzling 把访问打散；<strong>coalescing</strong> 面向 HBM 的 128-byte cache line，靠让相邻线程访问连续地址。最后，当 block 总数略高于 SM 数量的整数倍（例如在 148 个 SM 的 B200 上启动 160 个 block），<strong>wave quantization</strong> 会让最后一波中大量 SM 空转。"
+      "p": "把几步合成一个 kernel，叫 <strong>fusion</strong>。和它搭档的是 <strong>tiling</strong>。做 matmul 时，每个输入值都要用很多次，而整个矩阵在片上放不下，于是 kernel 每次只读进一小块 tile，把里面的数反复用够再换。用 64×64 的 tile，读显存的次数是「每做一次乘法就取两个数」的六十四分之一。把 fusion 和 tiling 合在一起，再加上一种能分段计算 softmax 的办法，就得到了 FlashAttention。"
     },
     {
-      "callout": "高效的 GPU kernel 靠的是对每个 byte 驻留位置的一丝不苟，再用实测计时验证。先 warmup，再同步，做 profile，读 PTX，一个多余的 byte 都不搬。",
+      "p": "这些 kernel 由谁来写？简单的运算链交给编译器就行：调用一次 <code>torch.compile</code>，上面的 GeLU 就降到 0.34 ms。但编译器不会发明新算法。这时可以用 <strong>Triton</strong>：你用 Python 写清楚一个 tile 怎么处理，编译器负责把活分给各个线程。再往下是 <strong>CUDA</strong>，什么都能控制，也什么都得自己管。这份功夫有时很值：FlashAttention-2 在 H100 上只能跑到峰值的 35%，更贴近硬件重写的第 3 版最高能到 75%。代价是代码多得多，而且每出一代新芯片都得重新调。"
+    },
+    {
+      "p": "设计得再好的 kernel，也可能因为代码里看不出来的原因而变慢。线程占的寄存器太多，能同时驻留的线程就少了；读的地址太分散，读进来的数据大半是浪费；148 个处理器分到 160 个同样大的 block，就得跑两轮，第二轮有 136 个处理器闲着。到底是哪一条在拖后腿，靠猜是猜不出来的，所以要<strong>先测量</strong>：先跑一遍预热，等 GPU 真正做完再看时间，再用 profiler 看清楚到底跑了哪些 kernel。"
+    },
+    {
+      "callout": "写对一个 kernel，只要说清楚算什么；写快一个 kernel，还要想好每个数在用到之前放在哪里。让数据留在片上，多用几次，再拿计时结果来检验。",
       "kind": "insight"
     }
   ]

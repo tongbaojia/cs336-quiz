@@ -3,22 +3,28 @@ registerEssay(7, {
   "read": 3,
   "blocks": [
     {
-      "p": "“Distributed training” sounds like a large system. This lecture shows how thin the machinery is: every GPU runs the same program, and the copies meet in a few <strong>collectives</strong>. Once you have watched <code>reduce_scatter</code> followed by <code>all_gather</code> print the same [6, 10, 14, 18] as a single <code>all_reduce</code>, cost diagrams turn into concrete byte counts. Three collectives do most of the work, <code>all_to_all</code> joins them for MoEs, and pipelines use plain <code>send</code>/<code>recv</code>. There is one iron rule: every rank in a group must make the same collective calls in the same order, or the job hangs until a timeout kills it."
+      "p": "Eight GPUs train one model. Each took an eighth of the batch and computed gradients from it. Before anyone can take a step, the eight sets of gradients have to be averaged, and every GPU needs the result. How should they do that?"
     },
     {
-      "p": "Why is communication worth a lecture? Because of the <strong>bandwidth wall</strong>. On a B200, HBM runs at 8&nbsp;TB/s. NVLink 5.0 to the other GPUs of the node gives 1.8&nbsp;TB/s with both directions summed (900&nbsp;GB/s each way), and a 400&nbsp;Gb/s InfiniBand port to the next node gives 50&nbsp;GB/s. That last step is a factor of 18, which is why NVIDIA builds racks like the <strong>NVL72</strong>, with 72 GPUs in one NVLink domain. A program gets only part of these figures: the lecture's 4-GPU run logged 366–426&nbsp;GB/s for <code>all_reduce</code> and 450–490&nbsp;GB/s for <code>reduce_scatter</code>, without naming its GPUs. Measuring has a trap of its own, <strong>two asynchronous layers</strong>: GPU streams (<code>torch.cuda.synchronize()</code>) and independent processes (<code>dist.barrier()</code>). Skip the first and you time Python; skip the second and each rank times a different stretch of work. With \\(p\\) ranks and time \\(T\\), an all-reduce of \\(S\\) bytes and a reduce-scatter with \\(D\\) bytes of input per rank give:"
+      "p": "The obvious way is a boss: everyone sends to GPU 0, which adds things up and sends the answer back. With 4&nbsp;GB of gradients, 28&nbsp;GB must squeeze into GPU 0 and 28&nbsp;GB must leave it, over one link, while the other links are mostly idle. With 64 GPUs it is 252&nbsp;GB each way. The boss gets slower with every worker you hire."
     },
     {
-      "math": "B^{\\text{all-reduce}} = \\frac{2(p-1)}{p}\\frac{S}{T}, \\qquad B^{\\text{reduce-scatter}} = \\frac{p-1}{p}\\frac{D}{T}"
+      "p": "The better way has no boss. Cut the gradients into eight slices and make each GPU responsible for adding up one of them. That step is called a <strong>reduce-scatter</strong>. Then everyone sends their finished slice to everyone else, an <strong>all-gather</strong>. The two together are an <strong>all-reduce</strong>. All links work all the time, and each GPU sends 7&nbsp;GB. In general, for \\(S\\) bytes on \\(p\\) GPUs:"
     },
     {
-      "p": "With the primitives in hand, a model can be cut three ways. Cut the <strong>batch</strong>, and data parallelism adds one thing to single-GPU training: <code>dist.all_reduce(param.grad, op=ReduceOp.AVG)</code> before <code>optimizer.step()</code>. (With <code>SUM</code>, SGD would silently train at \\(p\\) times the learning rate.) Cut the <strong>width</strong>, and every layer ends in an all-gather of activations. Cut the <strong>depth</strong>, and each rank passes microbatches to the next. On the lecture's 4-layer MLP with 4 ranks, the first sends 24&nbsp;MiB per rank and step but only once; the second sends 1.5&nbsp;MiB in the forward pass, in four stops where everyone waits; the third sends 0.5&nbsp;MiB and leaves ranks idle. Each cut has its own bottleneck, so large runs combine them."
+      "math": "\\text{sent per GPU} \\;=\\; 2\\,\\frac{p-1}{p}\\,S \\;<\\; 2S"
     },
     {
-      "p": "But correct is not fast. The lecture's loop all-reduces each gradient after the backward pass has ended, so the network idles during compute and the GPUs idle during communication. Real DDP <strong>buckets</strong> gradients (about 25&nbsp;MB) and starts sending a bucket the moment the backward pass has filled it. The last layers finish first, so their gradients travel while the earlier layers are still computing. The math is untouched and most of the waiting disappears. Overlap is a scheduling problem; the collective stays the same."
+      "p": "So with 4&nbsp;GB of gradients no GPU ever sends more than 8&nbsp;GB, even if there are thousands of them. That is why training on many GPUs works at all. Patterns like this are called <strong>collectives</strong>, and they come ready-made. Every GPU runs the same program and knows only its own number. The price is discipline: if one GPU skips a call, the others wait for it, with no error message, until a timeout ends the job."
     },
     {
-      "callout": "Behind all of this is one question: when a value is needed again, do you <strong>recompute</strong> it, <strong>keep</strong> it in memory, or keep it in <strong>another GPU's memory</strong> and fetch it? <strong>FSDP</strong>, the subject of Lecture 8, takes the third answer for the weights: all-gather a layer's parameters just before they are used, free them, and reduce-scatter the gradients. One wrapper hides all of it in PyTorch. Having written the primitives yourself, you know what that wrapper sends.",
+      "p": "Is the batch the right thing to cut, though? You could also cut each layer by <strong>width</strong>, or give each GPU a few layers, a cut by <strong>depth</strong>. The lecture tries all three on a small 4-layer network with 4 GPUs. Cutting the batch sends the most, 24&nbsp;MiB per GPU, but once per step. Cutting the width sends only 1.5&nbsp;MiB in the forward pass, but in four stops where everybody waits. Cutting the depth sends just 0.5&nbsp;MiB, but GPUs sit idle until their turn comes."
+    },
+    {
+      "p": "Which one wins depends on the wires. A B200 reads its own memory at 8,000&nbsp;GB/s. It reaches the other GPUs in its machine at 900&nbsp;GB/s, and another machine at 50&nbsp;GB/s per network port, 18× slower (9× on an H100). So the cut that stops at every layer has to stay inside the machine. The other two can go between machines: depth because it sends little, and the batch because its gradients can travel while earlier layers are still computing. It is also why NVIDIA sells racks in which 72 GPUs share the fast links."
+    },
+    {
+      "callout": "One problem is still there. Every GPU keeps a full copy of everything, 16 bytes per parameter, and for a 70B model that is 1.12&nbsp;TB. But look at the middle of the all-reduce again: at that moment each GPU is responsible for just one slice. What if it <strong>kept</strong> only that slice? Lecture 8 starts there.",
       "kind": "key"
     }
   ]

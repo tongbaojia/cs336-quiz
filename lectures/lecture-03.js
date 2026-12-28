@@ -16,7 +16,7 @@ registerLecture({
       "title": "The standard Transformer, and what you built",
       "blocks": [
         {
-          "p": "The best way to learn an architecture is to build one, which is what Assignment 1 is for. The second best is to learn from other people's experience, and this lecture does that by comparing what was shipped. In 2024 and 2025 alone there were more than 19 new dense models with a technical report, and newer ones such as Gemma 4, OLMo 3 and Qwen 3.5 keep arriving."
+          "p": "The best way to learn an architecture is to build one, which is what Assignment 1 is for. The second best is to learn from other people's experience, and this lecture does that by comparing what was shipped. The lecture counts more than 19 new dense models in 2024 and 2025 alone, and newer ones such as Gemma 4, OLMo 3 and Qwen 3.5 keep arriving."
         },
         {
           "callout": "A single paper's ablation covers one codebase at one scale. When dozens of teams with different data and hardware pick the same part, that is stronger evidence. The survey finds a strong pull toward <strong>LLaMA-like</strong> designs, with two newer trends: <strong>QK-norm</strong> and <strong>hybrid attention</strong>.",
@@ -76,7 +76,7 @@ registerLecture({
       "title": "Normalization: where it goes, and what kind",
       "blocks": [
         {
-          "p": "There are two choices: <em>where</em> the norm sits and <em>which</em> norm it is. The original post-norm puts it on the residual path, \\(x_{l+1} = \\mathrm{Norm}(x_l + F(x_l))\\), where \\(F\\) is attention or the FFN. Pre-norm moves it onto the branch, so nothing touches the main path:"
+          "p": "There are two choices: <em>where</em> the norm sits and <em>which</em> norm it is. Norms are there to keep the numbers in a deep network at a sensible size. The 2017 Transformer used <strong>post-norm</strong>, \\(x_{l+1} = \\mathrm{Norm}(x_l + F(x_l))\\), where \\(F\\) is attention or the FFN. Every layer's output then has a fixed size, which sounds safe. But the residual connection is supposed to give gradients a direct way back to the early layers, and now a norm sits on it at every sublayer. <strong>Pre-norm</strong> moves the norm onto the branch and leaves the direct path alone:"
         },
         {
           "math": "x_{l+1} \\;=\\; x_l \\,+\\, F\\big(\\mathrm{Norm}(x_l)\\big) \\qquad \\text{(pre-norm)}"
@@ -85,27 +85,27 @@ registerLecture({
           "anim": "prepost"
         },
         {
-          "p": "Real gradients show the same picture. In Xiong et al. (2020), a 6-layer post-norm model at initialization has FFN gradients near 0 in layer 1 and about 1.25 in layer 6, while in the pre-norm model all layers sit near 0.2. Salazar and Nguyen (2019) found gradient spikes in post-norm training as well. Pre-norm was first sold as a way to drop learning-rate warmup. Today it is used for stability and larger learning rates, and large runs still warm up."
+          "p": "Real gradients show the same picture. Xiong et al. (2020) measured 6-layer models at initialization. With post-norm, the FFN gradient is below 0.1 in layer 1 and about 1.25 in layer 6; with pre-norm, all layers sit near 0.2. Salazar and Nguyen (2019) also saw more gradient spikes with post-norm during training. Pre-norm was first sold as a way to drop learning-rate warmup. Today it is used for stability and larger learning rates, and large runs still warm up."
         },
         {
           "callout": "Keeping the norm off the residual path is the one thing almost everyone agrees on. BERT was post-norm, and OPT-350M is the odd exception among later models.",
           "kind": "insight"
         },
         {
-          "callout": "Post-norm is not worse when it trains. In the translation experiments of Liu et al. (2020) it beat pre-norm in 7 of the 8 settings where it converged, but it diverged in the other 7 of 15. For one large run that cannot be repeated, that is a poor bet.",
+          "callout": "<strong>What pre-norm costs.</strong> Nothing rescales the stream, so it grows with depth and needs one final norm before the output head. Each new sublayer also changes it by a smaller fraction. Liu et al. (2020) blame this weak reliance on the sublayers for slightly worse final models: post-norm won 7 of the 8 translation settings where it converged. It diverged in the other 7 of 15, though, and a large run that diverges is worth nothing.",
           "kind": "pitfall"
         },
         {
           "h": "A norm after the sublayer"
         },
         {
-          "p": "A norm can also sit at the end of the branch, still off the main path. Grok and Gemma 2 use both ends (“double norm”): \\(x + \\mathrm{Norm}(F(\\mathrm{Norm}(x)))\\). OLMo 2 and OLMo 3 keep only the second: \\(x + \\mathrm{Norm}(F(x))\\). Neither is post-norm in the 2017 sense, because the residual path stays clean."
+          "p": "Newer models get some control back without touching the direct path: a norm at the end of the branch keeps any sublayer from writing an oversized output. Grok and Gemma 2, 3 and 4 use both ends (“double norm”), \\(x + \\mathrm{Norm}(F(\\mathrm{Norm}(x)))\\). OLMo 2 and OLMo 3 keep only the second, \\(x + \\mathrm{Norm}(F(x))\\). Neither is post-norm in the 2017 sense, because the residual path stays clean."
         },
         {
           "h": "RMSNorm or LayerNorm"
         },
         {
-          "p": "LayerNorm subtracts the mean, divides by the standard deviation, then applies a learned gain and bias. RMSNorm (Zhang &amp; Sennrich 2019) skips the mean and the bias:"
+          "p": "The 2017 choice was <strong>LayerNorm</strong>. It takes the \\(d\\) entries of one token's vector, subtracts their mean \\(\\mu\\), divides by their standard deviation \\(\\sigma\\), and applies a learned gain \\(\\gamma\\) and bias \\(\\beta\\) (\\(\\epsilon\\) prevents division by zero). <strong>RMSNorm</strong> (Zhang &amp; Sennrich 2019) keeps the rescaling and drops the mean and the bias:"
         },
         {
           "math": "\\mathrm{LayerNorm}(x) = \\frac{x - \\mu}{\\sqrt{\\sigma^2 + \\epsilon}}\\odot\\gamma + \\beta, \\qquad \\mathrm{RMSNorm}(x) = \\frac{x}{\\sqrt{\\tfrac1d\\sum_i x_i^2 + \\epsilon}}\\odot\\gamma"
@@ -153,13 +153,13 @@ registerLecture({
       "title": "Activations, gates and parallel layers",
       "blocks": [
         {
-          "p": "The original FFN is \\(\\max(0,xW_1)W_2\\). GeLU (GPT-1/2/3, GPT-J, BLOOM) replaces the kink with a smooth curve, \\(\\mathrm{GELU}(z)=z\\,\\Phi(z)\\), where \\(\\Phi\\) is the Gaussian CDF. The larger change is <em>gating</em>."
+          "p": "The 2017 FFN used <strong>ReLU</strong>, \\(\\max(0,xW_1)W_2\\). It is cheap, but it passes no gradient for a negative input, so a unit that is negative on every token stops learning. <strong>GeLU</strong> (GPT-1/2/3, GPT-J, BLOOM) rounds off the kink: \\(\\mathrm{GELU}(z)=z\\,\\Phi(z)\\), with \\(\\Phi\\) the Gaussian CDF, still lets some gradient through just below zero. The larger shift since 2023 is <em>gating</em>."
         },
         {
           "h": "Gated linear units"
         },
         {
-          "p": "A GLU computes a second projection \\(xV\\) and multiplies it in elementwise, so \\(\\max(0,xW_1)\\) becomes \\(\\max(0,xW_1)\\otimes xV\\). That is ReGLU. A GeLU on the gated branch gives <strong>GeGLU</strong> (T5 v1.1, LaMDA, Gemma 2, 3 and 4), and a Swish gives <strong>SwiGLU</strong> (PaLM, LLaMA, Mistral, OLMo, Qwen and most models since 2023):"
+          "p": "A gated linear unit computes a second projection \\(xV\\) and multiplies it in elementwise. One projection now decides, for each hidden unit and each token, how much of the other gets through. With ReLU, \\(\\max(0,xW_1)\\) becomes \\(\\max(0,xW_1)\\otimes xV\\), called ReGLU. A GeLU gives <strong>GeGLU</strong> (T5 v1.1, LaMDA, Gemma 2, 3 and 4), and a Swish gives <strong>SwiGLU</strong> (PaLM, LLaMA, Mistral, OLMo, Qwen and most models since 2023):"
         },
         {
           "math": "\\mathrm{FF}_{\\mathrm{SwiGLU}}(x) = \\big(\\mathrm{Swish}(xW_1)\\otimes xV\\big)\\,W_2, \\qquad \\mathrm{Swish}(z) = z\\,\\sigma(z)"
@@ -253,7 +253,7 @@ registerLecture({
       "title": "Positional information: from sinusoids to RoPE",
       "blocks": [
         {
-          "p": "Without a mask, attention ignores order: permute the inputs and the outputs are permuted the same way. Position has to be added. There have been four generations:"
+          "p": "Without a mask, attention ignores order: permute the inputs and the outputs are permuted the same way. Position has to be added. The 2017 Transformer added fixed <strong>sinusoids</strong> to the input embeddings, hoping they would extend to longer texts. GPT-1/2/3 <strong>learned</strong> one vector per position, which is simple but leaves nothing to add past the trained length. Both encode absolute positions, while attention mostly needs to know how far apart two tokens are. T5 therefore added a term for the <strong>relative</strong> offset to each attention score. Most models now use <strong>RoPE</strong>, which gets the distance out of the inner product itself:"
         },
         {
           "table": {
@@ -299,7 +299,7 @@ registerLecture({
           "anim": "ropeturn"
         },
         {
-          "p": "In a real head the coordinates are paired up, and pair \\(k\\) turns by \\(i\\theta_k\\) at position \\(i\\), with \\(\\theta_k=10000^{-2k/d}\\). Two dimensions leave no choice about which way to rotate, which is why RoPE works in pairs:"
+          "p": "In a real head of width \\(d\\), coordinates are paired up and pair \\(k\\) rotates by angle \\(i\\theta_k\\) at position \\(i\\), with frequencies \\(\\theta_k=10000^{-2k/d}\\). Grouping those 2-D blocks into \\(R_i\\) makes the rotated query–key inner product depend strictly on the offset \\(j-i\\):"
         },
         {
           "math": "R_{i,k} = \\begin{pmatrix}\\cos i\\theta_k & -\\sin i\\theta_k \\\\ \\sin i\\theta_k & \\cos i\\theta_k\\end{pmatrix}, \\qquad (R_i q)^{\\top}(R_j k) = q^{\\top} R_{j-i}\\, k"
@@ -377,7 +377,7 @@ registerLecture({
           "h": "Heads and head size"
         },
         {
-          "p": "By convention, \\(n_{heads}\\cdot d_{head} = d_{model}\\), so more heads means smaller ones and the total cost stays the same. GPT-3 (96 × 128 = 12,288) and LLaMA-2 70B (64 × 128 = 8,192) follow it exactly. Exceptions are T5 (128 × 128 against 1,024, ratio 16), LaMDA (2), Qwen 3.5 27B (24 × 256 against 5,120, ratio 1.2) and PaLM (48 × 256 against 18,432, ratio 0.67). There is little evidence that 1 is best, and little that it hurts."
+          "p": "By convention, \\(n_{heads}\\cdot d_{head} = d_{model}\\), so more heads means smaller ones and the total cost stays the same. GPT-3 (96 × 128 = 12,288) follows it exactly, as most models do. Among the exceptions, the heads add up to 16 times \\(d_{model}\\) in T5, 1.2 times in Qwen 3.5 27B and only 0.67 times in PaLM. There is little evidence that 1 is best, and little that it hurts."
         },
         {
           "h": "Aspect ratio: wide or deep"
@@ -423,7 +423,7 @@ registerLecture({
           "h": "Vocabulary"
         },
         {
-          "p": "English-only models get by with 30,000 to 50,000 tokens (LLaMA 32,000; GPT-2 and GPT-3 50,257). Multilingual and production systems use 100,000 to 260,000 (GPT-4 100,276; Qwen 152,064; PaLM 256,000; Gemma 4 262,144). A larger vocabulary writes other languages, code and emoji in fewer tokens."
+          "p": "English-only models get by with 30,000 to 50,000 tokens (LLaMA has 32,000). Multilingual and production systems use 100,000 to 260,000 (Gemma 4 has 262,144). A larger vocabulary writes other languages, code and emoji in fewer tokens. The price is a bigger embedding table and a bigger output layer."
         },
         {
           "h": "Dropout and weight decay"
@@ -451,7 +451,7 @@ registerLecture({
           "h": "The output softmax: z-loss"
         },
         {
-          "p": "Adding the same constant to all logits leaves the probabilities unchanged, so nothing stops the logits from drifting as a group. The z-loss pulls the normalizer \\(Z\\) back toward 1:"
+          "p": "Adding the same constant to all logits leaves the probabilities unchanged, so nothing stops the logits from drifting as a group. Writing \\(U_v(x)\\) for the unnormalized output logit of vocabulary token \\(v\\) and \\(Z(x)\\) for the softmax normalizer, the <strong>z-loss</strong> adds a penalty of strength \\(\\alpha\\) pulling \\(\\log Z\\) back toward 0 (\\(Z \\approx 1\\)):"
         },
         {
           "math": "\\mathcal{L} \\;=\\; -\\log P(y \\mid x) \\;+\\; \\alpha\\,\\log^2 Z(x), \\qquad Z(x)=\\sum_{v} e^{U_v(x)}"
@@ -463,7 +463,7 @@ registerLecture({
           "h": "The attention softmax: QK-norm"
         },
         {
-          "p": "Normalize the queries and keys before their product, and the scores cannot blow up, however large the projections grow. The trick came from vision and multimodal models (Dehghani et al. 2023, Idefics, Chameleon) and is now one of the clearest trends in the survey: DCLM, OLMo 2 and 3, Gemma 3 and 4, and Qwen 3 all use it."
+          "p": "The scores \\(QK^\\top\\) grow with the projections that produce \\(Q\\) and \\(K\\), and one oversized score takes over the softmax. <strong>QK-norm</strong> normalizes queries and keys before the product. After RMSNorm each has length \\(\\sqrt{d_{head}}\\), so without the learned gain no score below can exceed \\(\\sqrt{d_{head}}\\), about 11 for 128 dimensions. The trick came from vision and multimodal models (Dehghani et al. 2023) and is now one of the clearest trends in the survey: OLMo 2 and 3, Gemma 3 and 4, and Qwen 3 all use it."
         },
         {
           "math": "\\mathrm{softmax}\\!\\left(\\frac{\\mathrm{Norm}(Q)\\,\\mathrm{Norm}(K)^{\\top}}{\\sqrt{d_{head}}}\\right)V"
@@ -505,7 +505,7 @@ registerLecture({
           "kind": "insight"
         },
         {
-          "callout": "Look at how often “add a norm” is the answer: before the sublayer, after it, and now inside attention. Norms cost little, and they work.",
+          "callout": "Look at how often “add a norm” is the answer: before the sublayer, after it, and now inside attention. Each one costs some memory traffic, and a diverged run costs far more.",
           "kind": "note"
         }
       ]
@@ -515,10 +515,7 @@ registerLecture({
       "title": "Attention heads and the KV cache",
       "blocks": [
         {
-          "p": "Most models barely change the attention heads, with two exceptions: sharing keys and values, and looking at a shorter window. Both are about cost, mostly at <em>inference</em>."
-        },
-        {
-          "p": "In training, all positions are processed together, and attention is a large matmul that keeps the GPU busy. When generating text, tokens come one at a time. The model stores the keys and values of all earlier tokens in the <strong>KV cache</strong> and reads the whole cache for every new token:"
+          "p": "<strong>Multi-head attention (MHA)</strong> gives every query head its own keys and values. In training that is fine, because all tokens are processed at once. In <em>decoding</em>, tokens come one at a time, and each needs the keys and values of every token before it. The model keeps them in a <strong>KV cache</strong> and reads the whole cache for each new token, so the GPU spends its time waiting for memory. Two changes help: sharing KV heads (MQA and GQA), and limiting most layers to a local window. For batch size \\(b\\), \\(n_{\\mathrm{layers}}\\) layers, \\(n_{kv}\\) KV heads of width \\(d_{head}\\), and context length \\(T\\):"
         },
         {
           "math": "\\text{KV cache bytes} \\;=\\; 2 \\cdot b \\cdot n_{\\mathrm{layers}} \\cdot n_{kv} \\cdot d_{head} \\cdot T \\cdot (\\text{bytes per value})"
@@ -635,8 +632,8 @@ registerLecture({
               ],
               [
                 "gpt-oss-120b",
-                "128-token window, RoPE",
-                "every 2nd, RoPE"
+                "128-token window, RoPE with YaRN",
+                "every 2nd, RoPE with YaRN"
               ],
               [
                 "Qwen 3.5 27B",
@@ -856,13 +853,13 @@ registerLecture({
       "section": "Architecture",
       "q": "Which departure from the 2017 Transformer does the lecture single out as the one almost every model agrees on?",
       "options": [
-        "Rotary positions",
-        "Pre-norm placement",
-        "Gated activations",
-        "Grouped KV heads"
+        "Rotary position embeddings",
+        "Norms off the residual path",
+        "Gated feed-forward layers",
+        "Shared key and value heads"
       ],
       "answer": 1,
-      "explain": "The lecture calls it the one thing everyone agrees on, with OPT-350M as a stray exception. Position embeddings, activations and KV-head counts still vary between models."
+      "explain": "The lecture calls it the one thing everyone agrees on, with OPT-350M as a stray exception. Rotary positions are nearly as common, but T5, OPT and models with NoPE layers do without them. Activations and KV-head counts vary too."
     },
     {
       "id": 2,
@@ -871,11 +868,11 @@ registerLecture({
       "options": [
         "Each sublayer reads raw activations, so its inputs can overflow",
         "Each norm averages over the batch, so small batches add noise",
-        "Each residual sum goes through a norm, which distorts gradients",
+        "Each residual sum is normalized, so gradients lose a direct path",
         "Each residual branch is dropped, so early layers never get updates"
       ],
       "answer": 2,
-      "explain": "Post-norm computes Norm(x + F(x)), so no identity path runs from top to bottom, and gradients shrink or spike with depth. Pre-norm computes x + F(Norm(x)), which leaves the residual path untouched and tolerates larger learning rates."
+      "explain": "Post-norm computes Norm(x + F(x)), so no identity path runs from top to bottom, and gradients shrink or spike with depth. Pre-norm computes x + F(Norm(x)), which leaves the residual path untouched. Averaging over the batch is BatchNorm; LayerNorm and RMSNorm work on one token's vector."
     },
     {
       "id": 3,
@@ -1018,7 +1015,7 @@ registerLecture({
         "Normalize queries and keys before their product"
       ],
       "answer": 3,
-      "explain": "QK-norm bounds the size of the query–key products before the softmax sees them. The z-loss, log² Z, treats a similar problem in the output softmax, which is a different layer."
+      "explain": "QK-norm bounds the size of the query–key products before the softmax sees them. The z-loss, log² Z, treats a similar problem in the output softmax, which is a different layer. Normalizing the values changes what is averaged, after the softmax has already set the weights."
     },
     {
       "id": 14,

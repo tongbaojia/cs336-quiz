@@ -1,28 +1,30 @@
-/* "The Why" essay — 简体中文 (Lecture 3). 信达雅: technical terms kept in English;
-   math \(..\), <code>/<strong>/<em>, numbers and $amounts preserved verbatim. Pure ES5 data. */
+/* "The Why" essay — 简体中文 (Lecture 3). Technical terms stay in English; math \(..\). Pure ES5 data. */
 registerEssayZh(3, {
   "read": 3,
   "blocks": [
     {
-      "p": "把近几年的稠密模型 card 摆在一起看，规律很醒目：几十支团队各自在不同的技术栈上训练，最后却收敛到了<em>同一种</em> LLaMA 式的 decoder。Pre-norm、RMSNorm、去掉 bias、SwiGLU、RoPE、GQA 把 2017 年的 Transformer 逐件翻新，而最近又多出两条清晰趋势：<strong>QK-norm</strong> 和<strong>混合 attention</strong>。"
+      "p": "几十支团队各用各的数据、代码和硬件训练语言模型，可把模型拆开一看，里面的 block 几乎一模一样：norm 不放在残差主干上，用 <strong>RMSNorm</strong>，前馈层带门控（SwiGLU），位置靠旋转，几个 head 共用一组 key 和 value。为什么大家会走到同一个地方？"
     },
     {
-      "p": "先看归一化，核心道理是 <strong>FLOPs &ne; runtime</strong>。<strong>Pre-norm</strong> 把 norm 放进子层分支，让残差主干保持为未归一化的恒等通路，梯度回传到浅层时不会衰减，也容得下更大的学习率。哪怕是较新的变体，比如 Grok 和 Gemma 2 的 double norm（\\(x + \\mathrm{Norm}(F(\\mathrm{Norm}(x)))\\)），以及 OLMo 2 和 OLMo 3 的子层后置 norm（\\(x + \\mathrm{Norm}(F(x))\\)），都把残差主干留得干干净净。<strong>RMSNorm</strong> 省掉了减均值和加性 bias。在 Ivanov et al. (2020) 的 BERT-large 训练 profile 中，归一化类算子（LayerNorm 与 softmax 合计）只占 <strong>0.17% 的 FLOPs</strong>，却因受限于显存带宽花掉了 <strong>25.5% 的运行时间</strong>。少搬数据，比省算术更见效。"
+      "p": "最容易想到的答案是：有人算出了最优设计。其实没有。2020 年 Noam Shazeer 测试带门控的前馈层，测到了一点小提升，却说不出原因，只好在论文里归功于「神的恩典」（divine benevolence）。那是不是每家都把所有选项试了一遍，留下 loss 最低的？也不像，因为很多选项对 loss 几乎没有影响。前馈层的宽度取模型宽度的 1 倍到 10 倍，效果都差不多。只看 loss 曲线，大家没有理由选得这么一致。"
     },
     {
-      "p": "后面三项改动分别回应容量、位置与推理显存。<strong>SwiGLU</strong> 和 <strong>GeGLU</strong> 给 FFN 增加第三个门控矩阵，在等参数量下把隐藏层宽度从 \\(4d_{\\text{model}}\\) 缩到 <strong>\\(\\frac{8}{3}d_{\\text{model}}\\)</strong>，换来小而稳定的增益。<strong>RoPE</strong> 在<em>每一层</em> attention 中将 \\(Q\\) 和 \\(K\\) 的坐标两两旋转，让内积只取决于相对距离 \\(i - j\\)，不带加性交叉项；新模型在全局层里还会只旋转高频维（Gemma 4 的 p-RoPE）或干脆不加位置编码（Command A 的 NoPE）。<strong>GQA</strong> 让 \\(H\\) 个 query head 共享 \\(G\\) 个 KV head，把 decode 阶段的 KV cache 压低 \\(H/G\\) 倍（LLaMA-2 70B 在 bf16 下每条 4K 序列从 10.7&nbsp;GB 降到 1.34&nbsp;GB，省 8 倍）。把局部滑动窗口或线性层与定期全 attention 交替排布（OLMo 3、Command A、Gemma 4、Qwen 3.5）能再砍一截：OLMo 3 在 65,536 token 上下文中把平均 KV cache 又压低了 3.4 倍。"
+      "p": "更好的问法是：模型变大以后，什么东西会先坏？先看深度。2017 年的 Transformer 在每个子层之后都对主干做一次归一化（<strong>post-norm</strong>）。数值大小是稳住了，但梯度本来有一条可以原样通过的路，现在每一层都多了一道 norm。按训练刚开始时的简化估算，这条路上每过一道 norm，梯度就缩到原来的 0.71；12 层模型有 24 个子层，走完只剩 1/4,096。<strong>Pre-norm</strong> 把 norm 挪到分支上，主干不动。有一项研究比较过两者：在 post-norm 能收敛的 8 组设置里，它有 7 组效果更好；可另外 7 组它直接发散了。如果只训得起一次，你会选那个能训完的。"
     },
     {
-      "math": "d_{\\text{ff}} = \\frac{8}{3} d_{\\text{model}}, \\qquad (R_i q)^{\\top}(R_j k) = q^{\\top} R_{j-i} k"
+      "p": "再看内存。GPU 做乘法远比读数据快，所以光数运算量会误导人。有人给 BERT 的训练做过 profile：归一化和 softmax 只占 0.17% 的运算量，却花掉了 25.5% 的时间。RMSNorm 比 LayerNorm 读得少、算得少，效果却一样好。生成文本时，同样的问题更严重：每生成一个 token，都要把前面所有 token 的 key 和 value 重读一遍。<strong>GQA</strong> 的办法是共用，Llama 2 70B 里每 8 个 query head 共用一个 key head 和一个 value head。一段 4,096 token 的对话，cache 从 10.7 GB 降到 1.34 GB，而实验里质量几乎没有变化。"
     },
     {
-      "p": "规模放大后，另一类常见故障浮出水面：<strong>softmax 爆炸</strong>。输出端的 softmax 用 <strong>z-loss</strong>（惩罚 \\(\\alpha\\log^2 Z\\)）防止平移不变的 logit 整体漂移，attention 内部则用 <strong>QK-norm</strong> 约束分数。Rybakov et al. (2024) 的对比实验显示，QK-norm 与 logit soft-capping 都能撑住更高的学习率，但只有 QK-norm 同时压低了困惑度（从 11.19 降到 10.84）；Gemma 3 因此用 QK-norm 替换了 Gemma 2 的 attention 软截断。至于正则化，数万亿 token 的单轮预训练通常把 dropout 归零，却保留约 0.1 的 weight decay，原因在于它与余弦学习率衰减配合能拿到更低的训练 loss（Andriushchenko et al., 2023）。"
+      "p": "这些设计里，只有位置编码有一个简短的证明。如果把位置向量直接加到词向量上，attention 的分数就会受词在文中绝对位置的影响，而真正重要的往往是两个词相隔多远。<strong>RoPE</strong> 让 query 和 key 按各自的位置转一个角度，转角与位置成正比。两边同时多转一个相同的角度，内积不变，于是分数只跟距离有关："
     },
     {
-      "p": "这些演进几乎没有哪条出自严格推导。谈到门控 FFN <em>为何</em>有效，Shazeer 的论文直言「没有解释」（no explanation），把功劳记在「神的恩典」（divine benevolence）头上。读架构表时要把真正承重的部分分出来：干净的残差主干、GQA 与混合层实打实的 KV cache 收益、QK-norm 与 z-loss；至于精确的 \\(d_{\\text{ff}}\\) 倍数（1 倍到 10 倍）或宽深比（100 到 200），它们落在宽而平的盆地里，大家沿用默认值更多是顺应系统约束与稳妥惯例。"
+      "math": "(R_i q)^{\\top}(R_j k) = q^{\\top} R_{j-i} k"
     },
     {
-      "callout": "独立团队不约而同是有力的经验证据，却依然算不上定理。小规模下攒出的直觉，放到重跑不起的大预算里常常失灵。所谓标准 decoder，是一部把幸存者留在台面上的 ablation 档案。",
+      "p": "每个办法都有代价。主干上没有 norm，数值就会随深度越积越大，所以最后要补一道 norm，有些模型还会给每个子层的输出也加一道。文本一旦超过训练长度，RoPE 就会转到没见过的角度，长上下文模型必须另做调整。训练越跑越长，又暴露出新的薄弱点：attention 里的 softmax，只要有一个分数特别大，训练就可能失稳。现在流行的解法还是加 norm，这次加在 query 和 key 上，也就是 <strong>QK-norm</strong>。"
+    },
+    {
+      "callout": "所以，可以把标准 block 看成一份维修记录。某个部件修的是规模变大后真会坏的地方，在找到更好的办法之前就留着它。至于那些怎么选 loss 都差不多的数值，比如具体的宽度和 head 数，大家选得一样多半是习惯：照抄一个已知能训成的模型，总比在全尺寸上逐项试验便宜。",
       "kind": "insight"
     }
   ]

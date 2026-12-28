@@ -3,22 +3,28 @@ registerEssay(6, {
   "read": 3,
   "blocks": [
     {
-      "p": "Correctness comes from the programming model; speed lives in the gap between that model and finite silicon. Because library versions, tensor shapes, and hidden launches decide wall-clock time, <strong>benchmarking and profiling come first</strong>. Warm up past compilation and cold caches, record GPU timestamps with <strong>CUDA Events</strong> and <code>torch.cuda.synchronize()</code> (since launches are asynchronous), average across trials, and inspect <code>torch.profiler</code> or Nsight before editing code. Even for a plain matmul, the profiler shows the library swapping CUTLASS kernels and tile shapes as dimensions change, while small shapes sit on a flat overhead floor."
+      "p": "Here are two ways to compute the same function, GeLU, on the same GPU. One is a line of ordinary PyTorch. The other is PyTorch's built-in version. Both are correct. In the lecture's profile, the first spends 3.39 ms in its kernels and the second 0.31 ms. Why is one 11 times slower?"
     },
     {
-      "p": "The first lever is <strong>kernel fusion</strong>, and the byte accounting is stark. On a \\(16{,}384 \\times 16{,}384\\) fp32 tensor (1.07 GB), eager <code>naive_gelu</code> fires nine kernels that move 22 full tensors (23.6 GB) in 3.39 ms of kernel time. Fusing into one kernel cuts traffic to 2 tensors (2.15 GB), dropping kernel time 11× to 0.31 ms (built-in) or 0.34 ms (<code>torch.compile</code>, which emits Triton), near the 0.27 ms HBM floor at 8 TB/s. Row-wise softmax tells the same story: five eager kernels move \\(5MN + 2M\\) reads and \\(3MN + 2M\\) writes (<strong>\\(\\approx 8MN\\)</strong>), while one fused kernel moves <strong>\\(2MN\\)</strong>."
+      "p": "The obvious guess is that the slow one does more arithmetic. It doesn't. The formula is the same, with the same handful of multiplications, two additions and a tanh for each number."
     },
     {
-      "math": "\\text{Naive GeLU: } 22\\text{ tensors} \\to 2\\ (11\\times) \\qquad \\text{Naive softmax: } {\\approx}8MN \\to 2MN\\ (4\\times)"
+      "p": "The difference is what happens between the steps. PyTorch runs each operation as a separate program on the GPU, called a <strong>kernel</strong>. Every kernel reads its input from the GPU's main memory (HBM) and writes its output back, where the next one picks it up. Nine operations make nine kernels, and together they move 22 full copies of the tensor. The built-in is a single kernel. It reads the input, keeps everything else in registers on the chip, and writes the answer: two copies."
     },
     {
-      "p": "Writing fused kernels in CUDA means managing threads, coalescing, shared memory, and synchronization by hand. <strong>Triton</strong> raises the unit of thought to a <strong>thread block</strong>: you pick the grid, tile sizes, and masks (padding softmax with <code>-inf</code> so \\(e^{-\\infty}=0\\), and row sums with <code>0.0</code>), while the compiler handles coalescing and on-chip placement. When data outgrows one block, <strong>tiling</strong> reuses loaded chunks on chip: a matmul with \\(64 \\times 64\\) output tiles reads HBM 64× less than no reuse, and fusing ReLU before the single store saves an extra pass over \\(C\\). Pair tiling and fusion with online softmax and you get Assignment 2's FlashAttention."
+      "math": "\\frac{22 \\text{ tensors}}{2 \\text{ tensors}} = 11\\times \\text{ less traffic}, \\qquad \\frac{3.39 \\text{ ms}}{0.31 \\text{ ms}} \\approx 11\\times \\text{ less time}"
     },
     {
-      "p": "Hardware effects underneath still decide the ceiling. Triton's generated <strong>PTX</strong> reveals <strong>thread coarsening</strong>: a <code>BLOCK_SIZE = 1024</code> GeLU kernel compiles to 128 threads loading 8 floats each via vector instructions. Registers bound <strong>occupancy</strong>: with 65,536 registers per SM, 128 threads using 160 registers each fit 3 blocks, or 12 of 64 warps (<strong>18.75%</strong>), yet low occupancy can still win when each thread reuses more data on chip. Keep the two memory traps separate: <strong>bank conflicts</strong> serialize 32-bank SRAM reads (fixed by spreading accesses via swizzling), while <strong>coalescing</strong> packs warp HBM reads into 128-byte cache lines (fixed by keeping accesses adjacent). Finally, <strong>wave quantization</strong> idles SMs when a grid slightly exceeds a multiple of the SM count (such as 160 blocks on a 148-SM B200)."
+      "p": "Joining steps like this is called <strong>fusion</strong>. Its partner is <strong>tiling</strong>. A matmul needs each input value many times, and the matrices don't fit on the chip. So the kernel loads small tiles and uses each value many times before dropping it. With 64×64 tiles it reads memory 64 times less than a kernel that fetches two numbers for every multiplication. Put fusion and tiling together, add a way to compute softmax piece by piece, and you have FlashAttention."
     },
     {
-      "callout": "Fast GPU kernels come from disciplined bookkeeping over where bytes sit, verified by the clock. Warm up, synchronize, profile, read the PTX, and refuse to move a single byte you didn't have to.",
+      "p": "Who writes these kernels? For simple chains, a compiler does: one call to <code>torch.compile</code> brings our GeLU down to 0.34 ms. But a compiler won't invent a new algorithm. For that there is <strong>Triton</strong>, where you write in Python what happens to one tile, and the compiler spreads the work over threads. Below it is <strong>CUDA</strong>, where you control everything and have to. That can pay off: FlashAttention-2 reached 35% of an H100's peak, and version 3, written closer to the hardware, reached up to 75%. The price is far more code, tuned again for each new chip."
+    },
+    {
+      "p": "And a well-designed kernel can still be slow for reasons the code doesn't show. Threads that use too many registers leave less room for others. Reads that are scattered in memory waste most of what they load. A GPU with 148 processors that is given 160 equal blocks needs two rounds, and in the second one 136 processors do nothing. You won't guess which of these is hurting you. So <strong>measure first</strong>: run once to warm up, wait for the GPU to finish before reading the clock, and let a profiler show which kernels ran."
+    },
+    {
+      "callout": "A correct kernel says what to compute. A fast one also decides where every value waits until it is needed. Keep values on the chip, use them often, and check with a clock.",
       "kind": "insight"
     }
   ]

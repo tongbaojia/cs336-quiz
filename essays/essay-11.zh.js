@@ -4,22 +4,25 @@ registerEssayZh(11, {
   "read": 3,
   "blocks": [
     {
-      "p": "Chinchilla 告诉你参数量和 token 数怎么分配最优，然后就在难题开始之前离场了：width 取多大，学习率、batch、优化器怎么选，以及回答这些问题的 sweep 怎么才跑得起。之后的公开配方（MiniCPM、DeepSeek、Qwen、StepFun、Kimi K2）讲的正是这些：各家实验室真正在跑的那一层工程。"
+      "p": "Chinchilla 告诉你模型该多大、该喂多少 token。可学习率、batch size 和优化器还得自己定，而大模型通常只训得起一次。一场没法彩排的训练，超参数该怎么选？"
     },
     {
-      "p": "第一，用 cosine schedule 跑 Chinchilla 网格贵得离谱：cosine 的整条曲线都绑死在预设终点 \\(T\\) 上，每个 token 预算都得从头训一次，\\(O(n)\\) 的 sweep 就变成了 \\(O(n^2)\\)。解法是 <strong>WSD</strong>（warmup–stable–decay）：只训<em>一条</em>长长的恒定学习率主干，沿途保存 checkpoint，再在每个目标预算 \\(D_i\\) 处分出一小段便宜的 decay（约 10%）。这样 sweep 成本降到接近 \\(O(n)\\)，终点 loss 持平 cosine，decay 阶段还正好用来掺入最干净的数据做退火（annealing）。"
+      "p": "最容易想到的办法，是在小模型上调好，再照搬到大模型。这行不通，因为最优设置会随规模变化。用 Adam 时，每个权重每步大约移动一个学习率的距离；层宽变成 16 倍，这些移动叠加起来，输出的变化也可能大到 16 倍。小模型用着正好的学习率，可能把大模型训崩。就算先拟合趋势再外推，也未必靠得住：Delphi 团队在 \\(3\\times10^{20}\\) FLOPs 以内拟合出的曲线很漂亮，同一套配方到了 \\(10^{23}\\) 却发散了。"
     },
     {
-      "p": "第二，超参数会随规模漂移，应对路线分两派。<strong>μP</strong> 重新设定初始化和各层学习率的缩放方式（对 Adam 来说，隐藏层学习率按 \\(\\Theta(1/n_{\\mathrm{in}})\\) 缩放），让 activation 和单步特征更新在任何 width 下都保持 \\(\\Theta(1)\\)，从而在窄 proxy 上调好基础学习率并 zero-shot 迁移到宽模型。它只管 width，不管 critical batch size；可学习的 RMSNorm gain、Lion 或较强的 decoupled weight decay（0.1）也会打破迁移。DeepSeek 和 StepFun 干脆不用 μP，直接拟合漂移规律：StepFun 的 <strong>Step Law</strong> 在平滑近凸的 loss 盆地上得到 \\(B^*(D) = 0.58\\,D^{0.571}\\) 和 \\(\\eta^*(N, D) = 1.79\\,N^{-0.713}D^{0.307}\\)——其中 \\(D\\) 的正指数来自 \\(B^*\\) 随 \\(D\\) 同步放大，换到 WSD 时并不稳健。"
+      "p": "可行的做法是：多跑小实验，用它们摸清设置怎么随规模变化，正式开训前再到更大的规模上验证一次预测。首先，实验要便宜。cosine schedule 从一开始就按终点来安排，所以每个 token 预算都得单独训一遍。<strong>WSD</strong>（warmup–stable–decay）则让学习率一直保持不变，只在最后 10% 左右才降下来。这样，一次长训练就能供所有预算共用：沿途存好 checkpoint，再各自接一小段 decay 收尾。假设有五个预算，从 20B 到 100B token，总开销就从 300B 降到 120B。"
     },
     {
-      "p": "第三，优化器对比布满规模陷阱。<strong>Muon</strong> 属于矩阵预条件器，用约 5 步纯 matmul 的 Newton–Schulz 迭代把二维隐藏层权重的动量矩阵近似正交化，省去了 Shampoo 和 SOAP 的二阶缓存；它在小规模 speedrun 上惊艳，但受控实验（Wen 等）发现，它相对调优后的 AdamW 的加速比会随模型增大从 130M 的约 1.4&times; 收缩到 1.2B 的约 1.1&times;。Kimi K2 用 MuonClip 稳稳训完 1T MoE，证明了它在前沿规模可行，但没有同规模 AdamW 对照，仍无法下定论。Marin/Delphi 更是展示了小规模拟合极漂亮却在 \\(10^{23}\\) FLOPs 发散的教训：比较优化器必须各自独立调 LR 和 weight decay，并在算力 \\(C\\) 和 \\(D/N\\) 两个轴上同时检验。"
+      "p": "其次，要有办法应对这种变化，目前有两条路。<strong>μP</strong> 按层宽调整每层的初始化和学习率，让最优的基础学习率不再移动，在小模型上调一次就够了。另一条路是任它移动，把趋势拟合出来，DeepSeek 和 StepFun 就是这么做的。μP 的代价是要改模型代码，而且基础版本只管层宽。拟合的代价是要先跑一整套小实验，得到的规律也只在原来的条件下成立。StepFun 的公式说，数据越多，学习率应该越<em>高</em>，因为它的 batch size 也在跟着变大。另一组研究者把 batch size 固定住，结论正好相反：学习率应该越<em>低</em>。"
     },
     {
-      "p": "第四，有限语料和真实推理账单改写了教科书版 Chinchilla。<strong>Data-constrained</strong> scaling law 表明，重复约 4 个 epoch 以内几乎接近新鲜数据（约 93% 效率），之后收益衰减，上限约是不重复 token 量的 16.4 倍（\\(R_D^* \\approx 15.4\\)）；超过 1 个 epoch 就必须把<em>有效</em>数据量 \\(D'\\) 代入公式。而模型上线后的总账是 \\(C_{\\mathrm{total}} \\approx 6ND + 2ND_{\\mathrm{inf}}\\)，高推理流量把最优点推向更小的 \\(N\\)、更多的 token：Llama 3 8B 训了 15T token，达 <strong>1,875 tokens/param</strong>，约为 Chinchilla 20:1 的 94 倍。哪怕只算训练算力，公开拟合结果也横跨 20:1（Chinchilla）、39:1（Llama 3）、96:1（Hunyuan 激活参数）到 96–192:1（MiniCPM）。"
+      "p": "对优化器也要同样谨慎。<strong>Muon</strong> 会拉平权重矩阵更新中强弱不一的方向，每步开销和 Adam 差不多。在一项调参很公平的对比里，AdamW 所需的 token 数在 130M 参数时约为 Muon 的 1.4 倍，到 1.2B 时只剩约 1.1 倍。后来 Kimi K2 用改进版 Muon 训完了 1T 参数的模型，说明它在这个规模上能用。但没有人同时跑一个 AdamW 作对照，所以到底省了多少，并不清楚。"
     },
     {
-      "callout": "20:1 从来不是自然定律，它只是某一种数据配比、某一种架构、某一种优化器下的训练算力最优解。复用 WSD 主干，用 μP 固定学习率或局部拟合漂移，在算力和 D/N 双轴上公平检验优化器，按有效 epoch 计数，再为推理经济性有意 over-train。也别忘了那个悬而未决的缺口：至今还没有成熟的联合 scaling law 把预训练、SFT 和 RLVR 统一起来。说一个模型「最优」之前，先说清楚目标是什么。",
+      "p": "以上方法追求的都是同一件事：在给定的训练预算下把 loss 压到最低。但这个目标本身未必对。如果模型上线后调用量很大，选一个更小的模型、训得更久，总成本反而更低。Llama 3 8B 平均每个参数训了 1,875 个 token，而 Chinchilla 是 20 个，相差约 94 倍。如果新数据不够用，同一份数据训到四遍左右，效果和新数据相差不大；再往后，每多一遍，价值就低一截。"
+    },
+    {
+      "callout": "小模型的设置不能照搬，但变化的趋势可以测出来。先用便宜的实验扫一遍，再用 μP 或拟合公式应对变化，最后在小实验和正式训练之间选一个规模来验证。代价是，每条规律都带着它当初的前提：schedule、batch 规则、数据和目标。换掉其中任何一个，就得重新验证。",
       "kind": "insight"
     }
   ]

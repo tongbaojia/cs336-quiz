@@ -10,14 +10,14 @@ registerLecture({
     "expert & context parallel",
     "3D parallelism"
   ],
-  "overview": "Lecture 7 built data, tensor and pipeline parallelism in code. This lecture prices them. It starts from the network (a ring's cost, torus against switched fabrics), shards data-parallel state with <em>ZeRO</em> and <em>FSDP</em>, cuts the model by <em>pipeline</em> and <em>tensor</em>, then deals with activations, <em>experts</em> and <em>long contexts</em>. The end is how real runs combine them, with their configurations.",
+  "overview": "Lecture 7 built data, tensor and pipeline parallelism in code. This lecture prices them. It starts from the network, shards data-parallel state with <em>ZeRO</em> and <em>FSDP</em>, cuts the model by <em>pipeline</em> and <em>tensor</em>, then deals with activations, <em>experts</em> and <em>long contexts</em>. Each method exists because the one before it ran out of memory, bandwidth or batch size. The end is how real runs combine them, with their configurations.",
   "sections": [
     {
       "id": "why-parallel",
       "title": "Why go multi-GPU at all",
       "blocks": [
         {
-          "p": "One GPU hits two walls. <strong>Compute</strong>: a \\(10^{26}\\)-FLOP frontier run would take about 6,300 years on one device sustaining 500&nbsp;TFLOP/s. <strong>Memory</strong>: an H100 holds 80&nbsp;GB, but a 70B model trained with mixed-precision Adam needs about 16 bytes per parameter, or 1.1&nbsp;TB, before any activations."
+          "p": "Lecture 7 gave two reasons to use many GPUs. <strong>Memory</strong>: a 70B model needs 1.1&nbsp;TB before any activations, and an H100 holds 80&nbsp;GB. <strong>Compute</strong>: a run of \\(10^{26}\\)&nbsp;FLOPs, the scale of the largest models, would take about 6,300 years on one device sustaining 500&nbsp;TFLOP/s."
         },
         {
           "p": "So the unit of compute is the <strong>datacenter</strong>. What we want from it:"
@@ -38,7 +38,7 @@ registerLecture({
         {
           "list": [
             "<strong>Inside a node</strong>: 8 H100s on NVLink and NVSwitch, 450&nbsp;GB/s each way per GPU.",
-            "<strong>Between nodes</strong>: 50&nbsp;GB/s each way per 400&nbsp;Gb/s InfiniBand port, about 9&times; slower.",
+            "<strong>Between nodes</strong>: 50&nbsp;GB/s each way per 400&nbsp;Gb/s InfiniBand port, 9&times; slower. (Lecture 7's factor of 18 was for the B200, whose NVLink is twice as fast.)",
             "<strong>Inside a rack-scale domain</strong>: GB200 NVL72 joins 72 GPUs with NVLink at 900&nbsp;GB/s each way, so the cliff moves from 8 GPUs to 72."
           ]
         },
@@ -122,7 +122,7 @@ registerLecture({
           "p": "The switched side pays for reach. In NVIDIA's comparison of 256-GPU SuperPODs, the H100 generation extended NVLink across nodes. The bandwidth across the middle of the machine rose from 6,400 to 57,600&nbsp;GB/s, 9&times;, while within one 8-GPU box it rose only 1.5&times;."
         },
         {
-          "p": "<strong>MoE changed the trade.</strong> Dense models mostly run rings, which suit a torus. A mixture of experts sends each token to experts that can sit anywhere, and that is all-to-all. Google's eighth generation shows both answers: TPU&nbsp;8t, for training, keeps a 3D torus inside a pod and joins pods through a switched network called Virgo. TPU&nbsp;8i, for inference, drops the torus for groups that are fully connected at each level: 4 chips on a board, 8 boards in a group, 36 groups in a pod, 1,152 chips."
+          "p": "<strong>MoE changed the trade.</strong> Dense models mostly run rings, which suit a torus. A mixture of experts sends each token to experts that can sit anywhere, and that is all-to-all. Google's eighth generation shows both answers. TPU&nbsp;8t, for training, keeps a 3D torus inside a pod and joins pods through a switched network called Virgo. TPU&nbsp;8i, for inference, drops the torus for groups that are fully connected at each level: 4 chips on a board, 8 boards in a group, 36 groups in a pod."
         },
         {
           "p": "Why not connect everything? Huawei's CloudMatrix 384 comes close. It joins 384 weaker chips in one domain and reaches 300&nbsp;PFLOP/s, 1.7&times; an NVL72, but draws about 600&nbsp;kW against 145, which is 2.5&times; the power per FLOP (SemiAnalysis estimates). A large domain is something you buy with optics and power."
@@ -243,19 +243,19 @@ registerLecture({
           }
         },
         {
-          "p": "<strong>ZeRO-1</strong> uses the gap inside the all-reduce. After the reduce-scatter, each rank holds the summed gradient for its slice, which is enough to update that slice. All-gathering updated <em>weights</em> then costs the same as all-gathering gradients would have. So ZeRO-1 is free, and there is almost never a reason to leave it off."
+          "p": "<strong>ZeRO-1</strong> goes after the largest waste, the optimizer state, and uses the gap inside the all-reduce. After the reduce-scatter, each rank holds the summed gradient for its slice, which is enough to update that slice. All-gathering updated <em>weights</em> then costs the same as all-gathering gradients would have. The memory in the example falls from 120 to 31.4&nbsp;GB and not one extra byte is sent, so there is almost never a reason to leave it off."
         },
         {
-          "p": "<strong>ZeRO-2</strong> also stops keeping whole gradients: as soon as backward leaves a layer, its gradient goes to its owners and the rest is freed. The traffic is the same, in more and smaller messages."
+          "p": "<strong>ZeRO-2</strong> also stops keeping whole gradients: as soon as backward leaves a layer, its gradient goes to its owners and the rest is freed. The traffic is the same, in more and smaller messages. But every rank still has all the weights, so 80&nbsp;GB still caps the model at 40B parameters, however many GPUs you add."
         },
         {
-          "p": "<strong>ZeRO-3</strong>, which PyTorch calls <strong>FSDP</strong>, shards the weights as well. No rank can run even one layer alone, so weights are fetched just before use and freed just after."
+          "p": "<strong>ZeRO-3</strong>, which PyTorch calls <strong>FSDP</strong>, removes that cap by sharding the weights as well. No rank can run even one layer alone, so weights are fetched just before use, once in forward and once in backward, and freed just after. That second all-gather is why the traffic rises from 2 to 3."
         },
         {
           "anim": "zeroshards"
         },
         {
-          "callout": "FSDP looks slow on paper and works well because the transfers <strong>overlap</strong> with compute: while layer 1 runs, layer 2's weights are already arriving. If a layer computes for longer than the next one takes to fetch, the traffic costs almost no time. It also wraps any architecture, since it never looks inside a layer.",
+          "callout": "FSDP looks slow on paper and works well because the transfers <strong>overlap</strong> with compute: while layer 1 runs, layer 2's weights are already arriving. If a layer computes for longer than the next one takes to fetch, the traffic costs almost no time. It also wraps any architecture, since it never looks inside a layer, so it is what most people try first. It stops working well when each GPU has little to compute or the network is slow, because then the layers wait for their weights.",
           "kind": "insight"
         },
         {
@@ -268,7 +268,7 @@ registerLecture({
           "chart": "zeromem"
         },
         {
-          "callout": "Two things ZeRO does not solve. It leaves <strong>activations</strong> alone, and they can be the larger part. And it stays data parallelism, so it still spends batch size: with the global batch fixed, Narayanan et al. measured ZeRO-3 falling from about 145 to 45&nbsp;TFLOP/s per GPU as a 175B model went to 1,536 GPUs.",
+          "callout": "Two things ZeRO does not solve. It leaves <strong>activations</strong> alone, and with long sequences they can be the larger part. And it stays data parallelism, so it still spends batch size. Narayanan et al. kept the global batch of a 175B model at 1,536 and added GPUs: ZeRO-3 fell from 144&nbsp;TFLOP/s per GPU on 384 GPUs to 88 on 768 and 44 on 1,536.",
           "kind": "pitfall"
         }
       ]
@@ -284,39 +284,39 @@ registerLecture({
           "h": "Pipeline parallelism: by depth"
         },
         {
-          "p": "Give each GPU a run of consecutive layers. With one batch going through \\(p\\) stages, only one GPU works at a time. Cutting the batch into \\(m\\) micro-batches lets the stages overlap."
+          "p": "Give each GPU a run of consecutive layers. With one batch going through \\(p\\) stages, only one GPU works at a time. <strong>GPipe</strong> (2019) cuts the batch into \\(m\\) <strong>micro-batches</strong>, so that the stages overlap as on an assembly line."
         },
         {
           "anim": "pipesched"
         },
         {
-          "p": "The idle time is called the <strong>bubble</strong>:"
+          "p": "The idle time at the start and the end is called the <strong>bubble</strong>:"
         },
         {
           "math": "\\frac{T_{\\text{bubble}}}{T_{\\text{useful}}} = \\frac{p-1}{m} \\qquad\\qquad \\text{idle share} = \\frac{p-1}{m+p-1}"
         },
         {
-          "p": "The price of a small bubble is batch size. In Narayanan et al.'s 8-stage measurements, a batch of 8 fell from about 165 to 87&nbsp;TFLOP/s per GPU, while a batch of 128 lost only about a tenth."
+          "p": "The price of a small bubble is batch size. Narayanan et al. went from 1 stage to 8. With a batch of 8, speed fell from about 165 to 87&nbsp;TFLOP/s per GPU; with a batch of 128 it lost only about a tenth. GPipe has a second problem: it runs all forward passes first, so each stage has to store activations for all \\(m\\) micro-batches. Three later schedules repair one thing each:"
         },
         {
           "chart": "bubble"
         },
         {
           "list": [
-            "<strong>1F1B</strong> starts a micro-batch's backward as soon as it can. The bubble stays the same, but a stage keeps activations for at most \\(p\\) micro-batches instead of \\(m\\).",
-            "<strong>Interleaved</strong> pipelines give each GPU \\(v\\) separate short runs of layers. The bubble shrinks \\(v\\) times and the number of transfers grows \\(v\\) times.",
-            "<strong>Zero-bubble</strong> pipelines (Qi et al. 2024) split backward in two. The gradient for the <em>activations</em> is what the previous stage waits for. The gradient for the <em>weights</em> has nobody waiting, so it can fill the idle slots."
+            "<strong>1F1B</strong> (one forward, one backward) repairs the memory. It starts a micro-batch's backward as soon as it can, so a stage keeps activations for at most \\(p\\) micro-batches instead of \\(m\\). The bubble stays the same.",
+            "<strong>Interleaving</strong> repairs the bubble with bandwidth. Each GPU gets \\(v\\) separate short runs of layers. The bubble shrinks \\(v\\) times, and the number of transfers grows \\(v\\) times.",
+            "<strong>Zero-bubble</strong> pipelines (Qi et al. 2024) repair the bubble by splitting backward in two. The previous stage waits for the gradient of the <em>activations</em>, so that goes first. Nobody waits for the gradient of the <em>weights</em>, so it can fill the idle slots. The authors report up to 23% more throughput than 1F1B at similar memory. Removing nearly the whole bubble takes about twice the activation memory."
           ]
         },
         {
-          "callout": "Why bother, when FSDP exists? A pipeline sends only the \\(b\\times s\\times h\\) activations at each stage boundary, from one GPU to one other, and that is little enough for the slow links between nodes. It shrinks memory per GPU as well. The costs are batch size and very fiddly code.",
+          "callout": "Why bother, when FSDP exists? A pipeline sends only the \\(b\\times s\\times h\\) activations (batch, sequence length, width) at each stage boundary, from one GPU to one other. That is little enough for the slow links between nodes, and memory per GPU shrinks as well. The costs are batch size and very fiddly code, so it pays off when a model outgrows one node and the batch is large.",
           "kind": "key"
         },
         {
           "h": "Tensor parallelism: by width"
         },
         {
-          "p": "A matrix multiplication can be split into blocks whose partial results are added. Megatron-LM pairs a <strong>column</strong> split with a <strong>row</strong> split, so that a pair needs one all-reduce:"
+          "p": "A matrix multiplication can be split into blocks whose partial results are added. Megatron-LM pairs a <strong>column</strong> split with a <strong>row</strong> split, so that a pair needs one all-reduce. (Lecture 7's toy used column splits only and had to gather after every matrix.)"
         },
         {
           "table": {
@@ -345,14 +345,11 @@ registerLecture({
           }
         },
         {
-          "p": "With one pair in attention and one in the MLP, each layer runs 2 all-reduces forward and 2 backward. Each carries \\(b\\,s\\,h\\) values, so on \\(t\\) GPUs a GPU sends about \\(8\\,b\\,s\\,h\\,\\tfrac{t-1}{t}\\) values per layer. A pipeline boundary sends \\(b\\,s\\,h\\) forward and the same backward, once per stage. For stages of 10 layers that is roughly 40&times; less."
+          "p": "With one pair in attention and one in the MLP, each layer runs 2 all-reduces forward and 2 backward. Each carries \\(b\\,s\\,h\\) values, so on \\(t\\) GPUs a GPU sends about \\(8\\,b\\,s\\,h\\,\\tfrac{t-1}{t}\\) values per layer. A pipeline boundary sends \\(b\\,s\\,h\\) forward and the same backward, once per stage. With \\(t = 8\\) and 10 layers per stage, that is 70 against 2, or 35&times; less."
         },
         {
-          "callout": "These all-reduces block: the next matrix cannot start without them. On a 3B model, doubling the split from 2 to 4 GPUs and from 4 to 8 cost 11% and 12% of the throughput per GPU. From 8 to 16, across the node boundary, it cost another 43%, and from 16 to 32 another 66%. Hence the rule for GPUs: <strong>tensor parallelism stays inside the node</strong>.",
+          "callout": "There is no bubble, no need for a large batch, and little change to the model code. But the all-reduces block: the next matrix cannot start without them. On a 3B model, doubling the split from 2 to 4 GPUs and from 4 to 8 cost 11% and 12% of the throughput per GPU. From 8 to 16, across the node boundary, it cost another 43%, and from 16 to 32 another 66%. Hence the rule for GPUs: <strong>tensor parallelism stays inside the fast domain</strong>, usually 8 GPUs.",
           "kind": "pitfall"
-        },
-        {
-          "p": "In return there is no bubble, no need for a large batch, and little change to the model code."
         }
       ]
     },
@@ -393,10 +390,10 @@ registerLecture({
           }
         },
         {
-          "p": "Tensor parallelism divides the activations inside the matrix products, but <strong>10 of the 34</strong> stay whole on every GPU: 4 around the two LayerNorms, 2 for dropout masks and 4 for the inputs of attention and MLP. At \\(t = 8\\) that is 10 against \\(24/8 = 3\\), so the leftovers are most of what remains."
+          "p": "Tensor parallelism divides the activations inside the matrix products, but <strong>10 of the 34</strong> stay whole on every GPU: 4 around the two LayerNorms, 2 for dropout masks and 4 for the inputs of attention and MLP. At \\(t = 8\\) that is 10 against \\(24/8 = 3\\), so more than three quarters of what remains is the part that was not divided."
         },
         {
-          "p": "<strong>Sequence parallelism</strong> removes them. Norms and dropout treat each position separately, so each GPU can take \\(1/t\\) of the positions. Between those parts and the matrix products the layout changes: an <strong>all-gather</strong> on the way in and a <strong>reduce-scatter</strong> on the way out. Together they are the two halves of the all-reduce that was there anyway, so the traffic does not change."
+          "p": "<strong>Sequence parallelism</strong> removes them. Norms and dropout treat each position separately, so each GPU can take \\(1/t\\) of the positions. Between those parts and the matrix products the layout changes: an <strong>all-gather</strong> on the way in and a <strong>reduce-scatter</strong> on the way out. Together they are the two halves of the all-reduce that was there anyway, so the traffic does not change. That is why it is nearly always switched on together with tensor parallelism."
         },
         {
           "chart": "actmem"
@@ -424,20 +421,20 @@ registerLecture({
           "p": "Place whole experts on different GPUs and send each token's activations to the experts its router chose, then back. Each MoE layer needs two <strong>all-to-alls</strong> forward and two backward."
         },
         {
-          "p": "Compare it with cutting each expert by tensor parallelism. Both divide the expert weights and both need a lot of bandwidth in every layer. Expert parallelism keeps each expert's matrices <strong>whole</strong>, and GPUs are most efficient on large matrix products. Experts in fine-grained MoEs are already small, so slicing them further hurts. In Megatron's Mixtral 8&times;7B test, 8-way expert parallelism beat 4-way expert with 2-way tensor, and the guide says to prefer expert over tensor parallelism for expert layers."
+          "p": "Why not use tensor parallelism here too? Both divide the expert weights and both need a lot of bandwidth in every layer. But GPUs are most efficient on large matrix products, and the experts of a fine-grained MoE are already small, so slicing them further hurts. Expert parallelism keeps them <strong>whole</strong>. In Megatron's Mixtral 8&times;7B test, 8-way expert parallelism beat 4-way expert with 2-way tensor. Three things make it harder:"
         },
         {
           "list": [
             "<strong>Load balance</strong>: the GPU with the popular expert finishes last, and everyone waits for it.",
-            "<strong>Coupling to data parallelism</strong>: the tokens to exchange usually come from the data-parallel replicas, so the expert split is limited by the number of replicas.",
-            "<strong>Folding</strong>: Megatron lets attention and MoE layers use <em>different</em> grids over the same GPUs, tensor &times; context for attention and expert for MoE. Context 8 with expert 8 then needs 8 GPUs instead of 64."
+            "<strong>Slow links</strong>: a large MoE needs more GPUs than a node has, and then the all-to-all crosses nodes. It has to overlap with compute, or the GPUs wait.",
+            "<strong>Sharing the GPUs with other axes</strong>: the tokens to exchange usually come from the data-parallel replicas, so the expert split is limited by the number of replicas. <strong>Folding</strong> loosens that. Megatron lets attention and MoE layers divide the same GPUs differently, for example by context for attention and by expert for the MoE. Context 8 with expert 8 then needs 8 GPUs instead of 64."
           ]
         },
         {
           "h": "Context parallelism"
         },
         {
-          "p": "At a million tokens, one sequence no longer fits on a GPU, and a batch of one cannot be split by examples. <strong>Context parallelism</strong> splits the sequence for attention too. In <strong>Ring Attention</strong> each GPU keeps the queries of its own segment, and the blocks of keys and values travel around a ring. After \\(N\\) steps every query has met every key, and no GPU ever held more than two blocks of keys and values."
+          "p": "Sequence parallelism splits only the parts that treat each position separately; attention still sees the whole sequence on every GPU. At a million tokens that no longer fits, and a batch of one cannot be split by examples. <strong>Context parallelism</strong> splits the sequence for attention too. In <strong>Ring Attention</strong> each GPU keeps the queries of its own segment, and the blocks of keys and values travel around a ring. After \\(N\\) steps every query has met every key, and no GPU ever held more than two blocks of keys and values."
         },
         {
           "table": {
@@ -638,7 +635,7 @@ registerLecture({
               ],
               [
                 "DeepSeek-V3",
-                "ZeRO-1, pipeline 16, experts over 64 GPUs in 8 nodes, no tensor parallelism"
+                "ZeRO-1, pipeline 16, experts over 64 GPUs in 8 nodes, no tensor parallelism; its DualPipe schedule runs the all-to-all during compute"
               ],
               [
                 "Llama 3 405B, pretraining",
@@ -650,18 +647,18 @@ registerLecture({
               ],
               [
                 "Gemma 2 27B",
-                "6,144 TPUs: 768 data &times; 8 model, optimizer state sharded as in ZeRO"
+                "6,144 TPUs: 768 data &times; 8 model, optimizer state sharded in the style of ZeRO-3"
               ],
               [
                 "Mixtral 8&times;22B (Megatron)",
-                "256 GPUs: tensor 4, pipeline 4, expert 8"
+                "256 GPUs: tensor 4, pipeline 4, expert 8 (data 2)"
               ],
               [
                 "Qwen3 235B-A22B (Megatron)",
                 "512 GPUs: tensor 2, pipeline 8, expert 32"
               ],
               [
-                "Nemotron 3 Super, 1M context",
+                "Nemotron 3 Super (120B-A12B), 1M context",
                 "tensor 2, context 64, expert 64 on GB200; global batch 16"
               ]
             ]
@@ -669,8 +666,8 @@ registerLecture({
         },
         {
           "list": [
-            "Tensor parallelism never exceeds 8.",
-            "MoEs trade tensor for expert parallelism and push it across nodes when they must. DeepSeek built its own library, DeepEP, to make that work.",
+            "In this table tensor parallelism never exceeds 8.",
+            "MoEs trade tensor for expert parallelism and push it across nodes when they must. DeepSeek wrote its own all-to-all code to make that work.",
             "Long-context phases replace data by context parallelism. Llama 3 went from 128 data &times; 1 context to 8 &times; 16 on the same GPUs."
           ]
         },
@@ -886,7 +883,7 @@ registerLecture({
         "All-reduces in every layer on slow links"
       ],
       "answer": 3,
-      "explain": "Each layer blocks on about \\(8\\,b\\,s\\,h\\) values of all-reduce traffic, and some of it now runs at InfiniBand speed instead of NVLink speed. Tensor parallelism has no stages, does not split the batch, and leaves the weights where they are."
+      "explain": "Each layer blocks on about \\(8\\,b\\,s\\,h\\) values of all-reduce traffic, and some of it now runs at InfiniBand speed instead of NVLink speed. The other answers belong to other methods: stages to pipelines, a smaller share of the batch to data parallelism, gathered weights to FSDP."
     },
     {
       "id": 11,
@@ -951,7 +948,7 @@ registerLecture({
         "tensor 8, pipeline 64, data 1"
       ],
       "answer": 0,
-      "explain": "Tensor parallelism fills the node (8), pipeline crosses nodes until the model fits (\\(8 \\times 2 = 16\\)), and data parallelism takes the remaining factor of 32. Tensor 16 would put blocking all-reduces on the slow links, and tensor 2 leaves the fast ones underused."
+      "explain": "Tensor parallelism fills the node (8), pipeline crosses nodes until the model fits (\\(8 \\times 2 = 16\\)), and data parallelism takes the remaining factor of 32. Tensor 16 would put blocking all-reduces on the slow links, tensor 2 leaves the fast ones underused, and pipeline 64 spreads the model over 512 GPUs when 16 are enough."
     },
     {
       "id": 16,

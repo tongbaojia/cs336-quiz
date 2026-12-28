@@ -17,26 +17,26 @@
 
 ## 2. Core Thesis & Big Picture
 
-**Inference** is token generation from a *fixed* model. Training is paid once; inference is paid on every user request, benchmark evaluation, agent trace, and RL rollout. For heavily used models, cumulative inference compute overtakes training compute: OpenAI processes ~8.6T tokens/day, while DeepSeek-V4 was trained on 32T tokens — ~3.7 days of raw token volume, or ~11 days of compute once training's ~3× FLOPs/token from the backward pass ($6N$ vs. $2N$) is included. In chatbots, humans cap output length; in **agents** (`query → internal trace → output for human`), generated tokens — and thus compute spent — can grow unbounded.
+**Inference** is token generation from a *fixed* model. Training is paid once; inference is paid on every user request, benchmark evaluation, agent step, and RL rollout. For a heavily used model, inference compute soon passes training compute. For a sense of scale (two different companies), OpenAI's API processed ~8.6T tokens/day in late 2025 (6B per minute, ChatGPT not included), and DeepSeek-V4 Flash was trained on 32T tokens. That is ~3.7 days of token volume, or ~11 days of compute, since a training token costs ~3× a served one ($6N$ vs. $2N$ FLOPs, because of the backward pass). In chatbots, human reading speed caps output length; in **agents** (`query → internal trace → output for human`), nothing does.
 
 One structural asymmetry governs the entire lecture:
 - **Prefill / training** processes all tokens in parallel (high arithmetic intensity, **compute-bound**).
 - **Autoregressive decode (generation)** emits one token per step ($T=1$), streaming weights and the KV cache from HBM every step (low arithmetic intensity, **memory-bound**).
 
 Every optimization targets this bottleneck through one of three levers:
-1. **Lossy shortcuts:** Shrink bytes transferred per step (KV-cache reduction via GQA/MLA/CLA/local/DeepSeek-V4 sparse attention, quantization, structured pruning + distillation).
+1. **Lossy shortcuts:** Shrink bytes transferred per step (smaller KV cache, quantization, structured pruning + distillation).
 2. **Lossless shortcuts:** Exploit the check-vs.-generate asymmetry (**speculative sampling**).
-3. **Dynamic-workload systems:** Maximize batch utilization and HBM efficiency under ragged live traffic (**continuous batching**, **selective batching**, **PagedAttention**).
+3. **Dynamic-workload systems:** Maximize batch utilization and HBM efficiency under ragged live traffic (**continuous batching**, **selective batching**, **PagedAttention**, prefix reuse, separate prefill and decode GPUs).
 
 ---
 
 ## 3. Key Concepts & Mechanics
 
 ### 3.1 Ecosystem & Workload Metrics
-- **Serving landscape:** Closed-model providers (OpenAI, Anthropic, Google) and open-weight providers (Together, Fireworks, Baseten, DeepInfra, Groq, Cerebras).
+- **Who serves models:** closed-model companies (OpenAI, Anthropic, Google) and hosts of open-weight models (Together, Fireworks, and others).
 - **Open-source engines:**
-  - **vLLM** (Berkeley): pioneered PagedAttention; popular default.
-  - **SGLang** (Berkeley): pioneered RadixAttention; strong for agentic workloads with heavy prefix reuse.
+  - **vLLM** (Berkeley): introduced PagedAttention; popular default.
+  - **SGLang** (Stanford and Berkeley): introduced RadixAttention; strong when many calls share a prefix, as agents do.
   - **TensorRT-LLM** (NVIDIA): highly optimized for GPUs.
   - **llama.cpp**: C++ only, supports local CPU inference.
 - **Metrics:**
@@ -53,7 +53,7 @@ Naive autoregressive generation re-feeds the full history every step, costing $O
 
 | Phase | Tokens / Step ($T$) | MLP Intensity ($B \cdot T \ll D, F$) | Attention Intensity (FlashAttention) | Typical Regime | Primary Metric |
 |---|---|---|---|---|---|
-| **Prefill** | $T = S$ (prompt length) | $B \cdot S$ (high) | $S / 2$ (clears ridge point at $S \gtrsim 590$) | Compute-bound | TTFT |
+| **Prefill** | $T = S$ (prompt length) | $B \cdot S$ (high) | $S / 2$ (clears ridge point at $S \gtrsim 590$; about 1,180 with causal masking, §4) | Compute-bound | TTFT |
 | **Decode** | $T = 1$ (sequential) | $B$ (needs high concurrency) | $S / (S+1) < 1$ (independent of $B$) | Memory-bound | Latency & throughput |
 
 **Why batching helps MLPs but not decode attention:**
@@ -61,27 +61,28 @@ Naive autoregressive generation re-feeds the full history every step, costing $O
 - Every sequence owns its **own** KV cache ($Q, K, V$ all depend on $B$), so $B$ cancels completely in attention's arithmetic intensity.
 
 ### 3.3 Lossy Shortcuts: Shrinking the KV Cache
-- **Grouped-Query Attention (GQA; Ainslie et al. 2023):** $N$ query heads share $K$ KV heads ($1 < K < N$; MHA has $K=N$, MQA has $K=1$), cutting KV cache by $N/K$. On Llama 2 13B at $B=64$, $K=40 \to K=8$ cuts memory from 79.72 GB to 33.41 GB, latency from 23.80 ms to 9.97 ms, and raises throughput from 2,689 to 6,417 tok/s, while allowing $B=256$ to fit in 65.63 GB at 13,068 tok/s. *(Note: `lecture_10.py:394` has a copy-paste comment saying "Worse latency" for `k8_b64`, whereas latency actually drops from 23.80 ms to 9.97 ms.)* Ainslie et al. show GQA-8 nearly matching MHA on their tasks, though DeepSeek-V2 Table 8 shows a clear gap on harder benchmarks.
+- **Grouped-Query Attention (GQA; Ainslie et al. 2023):** $N$ query heads share $K$ KV heads ($1 < K < N$; MHA has $K=N$, MQA has $K=1$), cutting KV cache by $N/K$. On Llama 2 13B at $B=64$, $K=40 \to K=8$ cuts memory from 79.72 GB to 33.41 GB, latency from 23.80 ms to 9.97 ms, and raises throughput from 2,689 to 6,417 tok/s, while allowing $B=256$ to fit in 65.63 GB at 13,068 tok/s. *(Note: `lecture_10.py:397` has a copy-paste comment saying "Worse latency" for `k8_b64`, whereas latency actually drops from 23.80 ms to 9.97 ms.)* Ainslie et al. show GQA-8 nearly matching MHA on their tasks, though DeepSeek-V2 Table 8 shows a clear gap (7B, MMLU: MHA 45.2, GQA-8 41.2, MQA 37.9).
 - **Multi-Head Latent Attention (MLA; DeepSeek-V2 2024):** Projects $h$ into a compact low-rank latent $c = W_c h$ of dimension $C$ (e.g., $NH=16{,}384 \to C=512$). Because RoPE acts directly on keys/queries, an extra 64 decoupled RoPE dims are cached ($512 + 64 = 576$ values per token per layer vs. $2 \cdot 16{,}384 = 32{,}768$, ~57× smaller). At decode time, $W^{UK}, W^{UV}$ absorb into $W^{UQ}$ and $W^O$ so full $K, V$ are never materialized. DeepSeek-V2 Table 9 reports MLA matching or slightly beating MHA.
-- **Cross-Layer Attention (CLA; Brandon et al. 2024):** Shares KV caches across *layers* (just as GQA shares across heads), improving the perplexity vs. KV-size Pareto frontier.
+- **Cross-Layer Attention (CLA; Brandon et al. 2024):** Shares KV caches across *layers* (just as GQA shares across heads), for another 2× reduction on top of MQA at nearly the same accuracy.
 - **Local (Sliding-Window) & Hybrid Attention:** Restricts attention to a recent window $w$ (Longformer, Sparse Transformer, Mistral 7B), making KV cache independent of sequence length $S$ while effective context grows linearly with layers. Interleaving global layers among local layers preserves long-range recall.
-- **DeepSeek-V4 Attention (1M context):** Combines three mechanisms to handle million-token contexts:
-  - **Compressed Sparse Attention (CSA):** compresses every $m$ tokens into 1.
-  - **DeepSeek Sparse Attention (DSA):** selects the top $k$ entries via a lightweight indexer.
-  - **Heavily Compressed Attention (HCA):** compresses distant context even more aggressively.
+- **DeepSeek-V4 Attention (1M context):** alternates two layer types, both of which also keep the last 128 tokens uncompressed ([report](https://arxiv.org/abs/2606.19348)):
+  - **Compressed Sparse Attention (CSA):** merges the KV of every $m=4$ tokens into one entry, then applies **DeepSeek Sparse Attention (DSA)** to the merged entries: a small indexer scores them and each query attends only to the top $k$ (512 in Flash, 1,024 in Pro).
+  - **Heavily Compressed Attention (HCA):** merges every 128 tokens into one entry and attends to all of them.
+  - At 1M tokens of context, V4-Pro needs 27% of the FLOPs per token and 10% of the KV cache of V3.2.
 - **Beyond standard attention:** Linear attention / SSMs (Mamba 2, GatedDeltaNet) replace the $O(S)$ KV cache with an $O(1)$ recurrent state, and diffusion LMs generate tokens in parallel; see [Lecture 4](04-attention-alternatives-moe.md) for architectural details.
 
 ### 3.4 Lossy Shortcuts: Quantization, Pruning & Distillation
 - **Affine integer quantization:**
   $$x_q = \mathrm{round}\!\left(\frac{x}{s}\right) + z, \qquad \hat{x} = (x_q - z)s$$
-  Lecture demo (`lecture_10.py:451–455`): $x = 5.2342,\; s = 0.1,\; z = 4 \implies x_q = 56 \implies \hat{x} = 5.2$.
+  Lecture demo (`lecture_10.py:454–459`): $x = 5.2342,\; s = 0.1,\; z = 4 \implies x_q = 56 \implies \hat{x} = 5.2$.
 - **Formats:**
   - `fp32` (4 B): training master weights and optimizer states.
   - `bf16` (2 B): default inference baseline.
   - `fp8` e4m3 (1 B): inference or careful training. The lecture lists $[-240, 240]$; the E4M3 format on H100 reaches $\pm 448$ ([Micikevicius et al. 2022](https://arxiv.org/abs/2209.05433)), while $\pm 240$ is an IEEE-style variant.
   - `int8` (1 B, $[-128, 127]$) and `int4` (0.5 B, $[-8, 7]$): inference-only, cheaper and less accurate.
+- **Why direct INT8 broke (`LLM.int8()`; Dettmers et al. 2022):** from ~6.7B parameters up, ~0.1% of activation features take very large values and stretch the quantization range for everything else. `LLM.int8()` computes those features in FP16 and the rest in INT8. Accuracy recovers, but models up to 6.7B ran slower than in FP16, and BLOOM-176B ran slightly slower end to end.
 - **QAT vs. PTQ vs. GPTQ:** **QAT** simulates quantize-dequantize during training (weights adapt, but requires expensive large-scale training). **PTQ** calibrates scales and zero points post-training on sample data; **GPTQ** (Frantar et al. 2022) uses second-order Hessian information to update remaining unquantized weights and compensate rounding error.
-- **Activation-Aware Weight Quantization (AWQ; Lin et al. 2023):** Some activation channels have large magnitude, so the ~0.1–1% of weights hitting them matter disproportionately. While the lecture describes keeping those 0.1–1% in high precision and quotes `fp16 -> int3`, 4× lower memory, 3.2× speedup, in the paper mixed-precision fp16 is only the motivating ablation: the deployed method multiplies salient weight channels by a per-channel scale $s > 1$ and divides corresponding input activations by $s$ — preserving $(W \cdot s)(s^{-1}X) = WX$ while keeping all weights uniform low-bit (avoiding slow mixed-precision kernels) — and the ~4× memory saving and ~3.2× speedup are for **int4** vs. fp16 (int3 would be $16/3 \approx 5.3\times$).
+- **Activation-Aware Weight Quantization (AWQ; Lin et al. 2023):** Some activation channels have large magnitude, so the ~0.1–1% of weights hitting them matter disproportionately. While the lecture describes keeping those 0.1–1% in high precision and quotes `fp16 -> int3`, 4× lower memory, 3.2× speedup, in the paper mixed-precision fp16 is only the motivating ablation: the deployed method multiplies salient weight channels by a per-channel scale $s > 1$ and divides corresponding input activations by $s$ — preserving $(W \cdot s)(s^{-1}X) = WX$ while keeping all weights uniform low-bit (avoiding slow mixed-precision kernels) — and the ~4× memory saving and ~3.2× speedup are for **int4** vs. fp16 (int3 would be $16/3 \approx 5.3\times$). The speedup compares the authors' TinyChat engine with a Hugging Face FP16 baseline, so part of it comes from the engine.
 - **Structured pruning + distillation ("rip out, then fix up"):** NVIDIA Minitron (2024) runs a small calibration set (1,024 samples) to rank importance of layers, heads, and hidden dimensions, removes low-importance structure, and distills the original teacher into the pruned student.
 - **Two general recipes:** *From-scratch* (define faster architecture → train) vs. *distillation* (define faster architecture → initialize from original model → repair via distillation).
 
@@ -96,9 +97,11 @@ Modified rejection sampling always emits at least one token (unlike plain reject
 
 ### 3.6 Handling Dynamic Workloads
 Live traffic breaks static rectangular batching in three ways: asynchronous arrivals/completions, shared prefixes, and varying sequence lengths.
-- **Continuous batching (Orca, OSDI 2022):** Iteration-level scheduling re-forms the batch *every decode step*, evicting finished sequences and admitting waiting requests immediately.
+- **Continuous batching (Orca, OSDI 2022):** Static batching waits for the longest request. Orca re-forms the batch *every decode step*: finished sequences leave and waiting requests enter.
 - **Selective batching:** Computes ragged attention **per sequence**, then concatenates non-attention token activations (e.g., lengths 3, 9, 5 $\to$ `[17, H]`) into one dense MLP matmul.
-- **PagedAttention (vLLM, Kwon et al. 2023):** Preallocating contiguous KV buffers up to max length causes **internal fragmentation** (unused reserved tail) and **external fragmentation** (gaps between allocations). PagedAttention borrows OS virtual-memory paging, dividing each sequence's KV cache into non-contiguous fixed-size blocks mapped via a block table. External fragmentation disappears, internal fragmentation is bounded by the last block, and block indirection enables **prefix sharing** (system prompts, parallel sampling) with **copy-on-write** at block granularity. Complementary vLLM optimizations: fused block-read + attention kernels, FlashAttention/FlashDecoding, and CUDA graphs to cut launch overhead.
+- **PagedAttention (vLLM, Kwon et al. 2023):** Reserving a contiguous KV buffer at maximum length causes **internal fragmentation** (reserved slots never filled) and **external fragmentation** (gaps between allocations); the authors measured that only 20.4–38.2% of KV memory held actual tokens. PagedAttention borrows OS paging: small fixed-size blocks, allocated on demand and located through a block table. Only the last block of each sequence is partly empty, and blocks can be shared between sequences (system prompts, parallel sampling) with **copy-on-write**. Throughput rises 2–4× at the same latency. The price is a 20–26% slower attention kernel, because of the block lookups.
+- **RadixAttention (SGLang, Zheng et al. 2024):** Keeps finished caches in a tree of shared prefixes with least-recently-used eviction, so a later call skips prefill for the part it shares. The router must send the call to the machine that holds the prefix.
+- **Prefill/decode disaggregation (Splitwise, DistServe; 2024):** Under continuous batching, a long prefill delays every other user's next token; splitting prefills into chunks only softens this. Disaggregation runs each phase on its own GPUs. In DistServe's 13B example, two prefill GPUs and one decode GPU serve 2.1× more requests per GPU than colocation. The price is moving each request's KV cache between GPUs. [Lecture 18](18-guest-dan-fu-inference-2026.md) continues from here.
 
 ---
 
@@ -111,13 +114,13 @@ Live traffic breaks static rectangular batching in three ways: asynchronous arri
      $$I_{\text{H100}} = \frac{989 \times 10^{12}\text{ FLOP/s}}{3.35 \times 10^{12}\text{ B/s}} \approx 295\text{ FLOPs/byte}$$
    - Compute-bound iff $B \gtrsim 295$. At $B=1$, intensity is $1$ (severely memory-bound).
 
-2. **MLP & Attention arithmetic intensity** (`lecture_10.py:182–245`):
+2. **MLP & Attention arithmetic intensity** (`lecture_10.py:162–248`):
    - Gated MLP (`Wup`, `Wgate`, `Wdown`): $\text{FLOPs} = 6BTDF$, $\text{bytes} = 4BTD + 4BTF + 6DF \implies I_{\text{MLP}} \approx BT$ (for $BT \ll D,F$).
    - FlashAttention (MHA, $K=N$): $\text{FLOPs} = 4BSTD$, $\text{bytes} = 4BSD + 4BTD \implies I_{\text{attn}} = \dfrac{ST}{S+T}$.
      - Prefill ($T=S$): $S/2$ (causal masking halves FLOPs to $2BS^2D$, giving $S/4$; the lecture uses the unmasked $4BSTD$ form).
      - Decode ($T=1$): $S/(S+1) < 1$. Under GQA with group size $G = N/K$, decode attention intensity rises to $S/(1 + S/G) < G$, still far below 295.
 
-3. **Transformer memory, latency, throughput** (`lecture_10.py:276–305`):
+3. **Transformer memory, latency, throughput** (`lecture_10.py:287–306`):
    $$P = 2VD + 3DFL + (2DNH + 2DKH)L, \qquad M_{\text{KV,seq}} = 4 \cdot S \cdot K \cdot H \cdot L \text{ bytes (BF16)}$$
    $$M(B) = 2P + B \cdot M_{\text{KV,seq}}, \qquad \text{latency}(B) = \frac{M(B)}{\text{BW}}, \qquad \text{throughput}(B) = \frac{B}{\text{latency}(B)}$$
 
@@ -143,7 +146,7 @@ Live traffic breaks static rectangular batching in three ways: asynchronous arri
 
 Code excerpts from the Spring 2026 course repo (`lecture_10.py`) are © Stanford University (MIT License).
 
-Symbolic accounting model from [`lecture_10.py:276–321`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_10.py#L276-L321):
+Symbolic accounting model from [`lecture_10.py:287–329`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_10.py#L287-L329):
 
 ```python
 def compute_transformer_performance_stats(config) -> TransformerPerformanceStats:
@@ -169,7 +172,7 @@ def llama2_13b_config(args={}):
     }
 ```
 
-FlashAttention arithmetic-intensity check (`lecture_10.py:232–245`) and affine quantization demo (`lecture_10.py:451–455`):
+FlashAttention arithmetic-intensity check (`lecture_10.py:235–248`) and affine quantization demo (`lecture_10.py:454–459`):
 
 ```python
 assert flops == 4*B*S*T*D
@@ -195,7 +198,7 @@ x_approx = (x_quant - zero_point) * scale      # 5.2
 - **GQA shrinks parameters too:** Dropping KV heads from $K=40$ to $K=8$ on Llama 2 13B trims parameter count by ~13% (13.015B $\to$ 11.338B), not just the KV cache.
 - **AWQ avoids mixed precision:** Keeping ~0.1–1% salient weights in fp16 is only the motivating ablation in Lin et al. (2023); the shipped algorithm rescales salient channels so all weights stay uniform low-bit.
 - **MLA's RoPE caveat:** RoPE cannot be folded through the compressed latent $c$, so DeepSeek-V2 stores 64 extra decoupled RoPE dims ($512 + 64 = 576$).
-- **Lecture source errata:** `lecture_10.py` lists `fp8 e4m3` range as $[-240, 240]$ (H100 E4M3 reaches $\pm 448$), cites `fp16 -> int3` for AWQ's 4×/3.2× numbers (the paper's numbers are for int4), and has a comment at line 394 saying "Worse latency" for GQA `k8_b64` when latency actually improves from 23.80 ms to 9.97 ms.
+- **Lecture source errata:** `lecture_10.py` lists `fp8 e4m3` range as $[-240, 240]$ (H100 E4M3 reaches $\pm 448$), cites `fp16 -> int3` for AWQ's 4×/3.2× numbers (the paper's numbers are for int4), and has a comment at line 397 saying "Worse latency" for GQA `k8_b64` when latency actually improves from 23.80 ms to 9.97 ms.
 
 ---
 
@@ -222,8 +225,9 @@ x_approx = (x_quant - zero_point) * scale      # 5.2
   - *The Scaling Book*: [Transformers](https://jax-ml.github.io/scaling-book/transformers/) · [Inference](https://jax-ml.github.io/scaling-book/inference/)
   - Ainslie et al. (2023) — *GQA* ([arXiv:2305.13245](https://arxiv.org/abs/2305.13245))
   - DeepSeek-AI (2024) — *DeepSeek-V2 (MLA)* ([arXiv:2405.04434](https://arxiv.org/abs/2405.04434))
-  - DeepSeek-AI (2026) — *DeepSeek-V4* ([DeepSeek_V4.pdf](https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/blob/main/DeepSeek_V4.pdf))
+  - DeepSeek-AI (2026) — *DeepSeek-V4* ([arXiv:2606.19348](https://arxiv.org/abs/2606.19348))
   - Brandon et al. (2024) — *Cross-Layer Attention* ([arXiv:2405.12981](https://arxiv.org/abs/2405.12981))
+  - Dettmers et al. (2022) — *LLM.int8()* ([arXiv:2208.07339](https://arxiv.org/abs/2208.07339))
   - Frantar et al. (2022) — *GPTQ* ([arXiv:2210.17323](https://arxiv.org/abs/2210.17323))
   - Lin et al. (2023) — *AWQ* ([arXiv:2306.00978](https://arxiv.org/abs/2306.00978))
   - Muralidharan et al. (2024) — *NVIDIA Minitron pruning+distillation* ([arXiv:2407.14679](https://arxiv.org/abs/2407.14679))
@@ -233,12 +237,15 @@ x_approx = (x_quant - zero_point) * scale      # 5.2
   - Li et al. (2024) — *EAGLE* ([arXiv:2401.15077](https://arxiv.org/abs/2401.15077))
   - Yu et al. (2022) — *Orca* ([OSDI 2022 PDF](https://www.usenix.org/system/files/osdi22-yu.pdf))
   - Kwon et al. (2023) — *vLLM / PagedAttention* ([arXiv:2309.06180](https://arxiv.org/abs/2309.06180))
+  - Zheng et al. (2024) — *SGLang / RadixAttention* ([arXiv:2312.07104](https://arxiv.org/abs/2312.07104))
+  - Patel et al. (2024) — *Splitwise* ([arXiv:2311.18677](https://arxiv.org/abs/2311.18677))
+  - Zhong et al. (2024) — *DistServe* ([arXiv:2401.09670](https://arxiv.org/abs/2401.09670))
 
 ---
 
 ## 9. What Changed from 2025
 
 - **Scale, agents, and serving stack:** Replaced 2025's OpenAI ~100B words/day and Cursor ~1B lines/day figures with OpenAI ~8.6T tokens/day vs. DeepSeek-V4's 32T training tokens; added agentic internal traces ("unbounded tokens") and updated the open-source stack to vLLM, SGLang (RadixAttention), TensorRT-LLM, and llama.cpp.
-- **Attention coverage:** Dropped the standalone `alternatives_to_the_transformer()` section (Mamba, Jamba, BASED, MiniMax-01, Mercury Coder — attention alternatives moved to Lecture 4) and added **DeepSeek-V4** 1M-context attention (CSA, DSA, HCA).
+- **Attention coverage:** Dropped the standalone `alternatives_to_the_transformer()` section (Mamba, Jamba, BASED, MiniMax-01, Mercury Coder — attention alternatives moved to Lecture 4) and added **DeepSeek-V4** 1M-context attention (CSA, which includes DSA, and HCA).
 - **Quantization:** Added the worked affine quantization demo ($x = 5.2342, s = 0.1, z = 4 \implies x_q = 56, \hat{x} = 5.2$) and GPTQ, dropping the separate `LLM.int8()` subsection in favor of a tighter QAT / PTQ / GPTQ / AWQ framing.
 - **Code & terminology:** Migrated from `execute_util` to `edtrace`, wrapped performance outputs in `TransformerPerformanceStats`, and standardized wording to "memory-bound" and "speculative sampling."

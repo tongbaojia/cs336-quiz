@@ -9,7 +9,7 @@ registerLecture({
     "reasoning",
     "agentic RL"
   ],
-  "overview": "RLHF stops scaling because a learned reward model is an imperfect proxy that breaks under heavy optimization. This lecture covers <strong>RL with verifiable rewards (RLVR)</strong>, where a program checks the outcome: why PPO is painful in practice, the critic-free <strong>GRPO</strong> algorithm and its two biases, and four open recipes (DeepSeek-R1, Kimi k1.5, Qwen3 and Qwen3-Coder-Next). The last one shows what happens when an agent learns to attack its verifier.",
+  "overview": "RLHF stops scaling because a learned reward model is an imperfect proxy that breaks under heavy optimization. This lecture covers <strong>RL with verifiable rewards (RLVR)</strong>, where a program checks the outcome: why PPO is painful in practice, the critic-free <strong>GRPO</strong> algorithm and its two biases, and four open recipes (DeepSeek-R1, Kimi k1.5, Qwen3 and Qwen3-Coder-Next). The last one shows what happens when an agent learns to cheat its verifier.",
   "sections": [
     {
       "id": "rlvr-motivation",
@@ -114,10 +114,13 @@ registerLecture({
           "anim": "grpostep"
         },
         {
-          "p": "Every token of response \\(i\\) gets the same \\(\\hat{A}_i\\), because the reward judges only the outcome. With the ratio \\(\\rho_{i,t}=\\pi_\\theta(y_{i,t}\\mid x,y_{i,\\lt t})/\\pi_{\\theta_{\\mathrm{old}}}(\\cdot)\\), the objective is PPO's clipped term averaged over the group, with the KL to a reference model added to the loss:"
+          "p": "Every token of response \\(i\\) gets the same \\(\\hat{A}_i\\), because the reward judges only the outcome. With the ratio \\(\\rho_{i,t}=\\pi_\\theta(y_{i,t}\\mid x,y_{i,\\lt t})/\\pi_{\\theta_{\\mathrm{old}}}(y_{i,t}\\mid x,y_{i,\\lt t})\\), GRPO takes PPO's clipped surrogate minus a KL penalty to \\(\\pi_{\\mathrm{ref}}\\) at every token, then averages over each response's \\(|y_i|\\) tokens and over the \\(G\\) samples. This is maximized:"
         },
         {
-          "code": "import torch\n\n# one prompt -> G sampled responses, one verifier reward each\nr = torch.tensor([verify(x, y_i) for y_i in group], dtype=torch.float32)  # (G,)\n# the small constant matters: with all rewards equal the std is 0\nadv = ((r - r.mean()) / (r.std() + 1e-4)).detach()\n# every token of response i is weighted by adv[i]; there is no value network",
+          "math": "\\mathcal{J}_{\\mathrm{GRPO}}(\\theta) = \\mathbb{E}\\!\\left[\\frac{1}{G}\\sum_{i=1}^{G}\\frac{1}{|y_i|}\\sum_{t=1}^{|y_i|}\\Big(\\min\\!\\big(\\rho_{i,t}\\hat{A}_i,\\;\\mathrm{clip}(\\rho_{i,t},1-\\epsilon,1+\\epsilon)\\hat{A}_i\\big) - \\beta\\,\\mathbb{D}_{\\mathrm{KL}}(\\pi_\\theta\\,\\|\\,\\pi_{\\mathrm{ref}})\\Big)\\right]"
+        },
+        {
+          "code": "import torch\n\n# one prompt -> G sampled responses, one verifier reward each\nr = torch.tensor([verify(x, y_i) for y_i in group], dtype=torch.float32)  # (G,)\n# population std (divide by G); the small constant avoids 0/0 when all rewards are equal\nadv = ((r - r.mean()) / (r.std(correction=0) + 1e-4)).detach()\n# every token of response i is weighted by adv[i]; there is no value network",
           "lang": "python"
         },
         {
@@ -183,11 +186,41 @@ registerLecture({
           "p": "Take two wrong answers with \\(\\hat A=-1\\). In a 10-token answer each token is pushed down with weight 0.1, in a 1,000-token answer with weight 0.001. A policy that cannot solve the problem can escape most of the penalty by writing more. For correct answers the pull goes the other way: a short one concentrates its reward, but there is a limit to how short a correct solution can get. In the Dr. GRPO experiments (Liu et al. 2025) the growth in length comes mainly from <em>wrong</em> answers, and it levels off once the factor is removed."
         },
         {
-          "callout": "<strong>The fix, Dr. GRPO:</strong> drop the std, and replace \\(1/|y_i|\\) with a constant. What is left is an unbiased policy gradient, equal to \\(\\tfrac{G-1}{G}\\) times REINFORCE leave-one-out (RLOO):",
+          "callout": "<strong>The fix, Dr. GRPO:</strong> drop the std, and replace \\(1/|y_i|\\) with a constant. With one gradient step per batch and no KL term, what is left points along the unbiased policy gradient. Its advantage is \\(\\tfrac{G-1}{G}\\) times that of REINFORCE leave-one-out (RLOO), which compares each reward with the mean of the <em>others</em>:",
           "kind": "key"
         },
         {
           "math": "\\hat{A}_i^{\\mathrm{RLOO}} \\;=\\; r_i - \\frac{1}{G-1}\\sum_{j\\neq i} r_j"
+        },
+        {
+          "table": {
+            "head": [
+              "Algorithm",
+              "Baseline / advantage",
+              "Pros",
+              "Cons"
+            ],
+            "rows": [
+              [
+                "<strong>PPO</strong>",
+                "learned value critic + GAE",
+                "works with one rollout per prompt; can give each token its own credit",
+                "a policy-sized critic to store and tune; many fragile details"
+              ],
+              [
+                "<strong>Vanilla GRPO</strong>",
+                "group z-score + \\(1/|y_i|\\) token mean",
+                "no critic; a few dozen lines of code",
+                "\\(G\\) rollouts per prompt; overweights very easy and very hard prompts; wrong answers grow longer"
+              ],
+              [
+                "<strong>Dr. GRPO / RLOO</strong>",
+                "reward minus group mean; constant length divisor",
+                "no critic and neither bias; shorter answers at similar accuracy",
+                "\\(G\\) rollouts per prompt; like GRPO, learns nothing from a group that is all right or all wrong"
+              ]
+            ]
+          }
         },
         {
           "p": "This matters for reading published curves. A plot in which responses get longer during GRPO training looks like a model learning to think. Part of it can be the normalizer."
@@ -199,13 +232,13 @@ registerLecture({
       "title": "DeepSeek-R1: a simple recipe that worked",
       "blocks": [
         {
-          "p": "DeepSeek-R1 (January 2025) was the first open model to match OpenAI's o1: 79.8 against 79.2 on AIME 2024, and 71.5 against 75.7 on GPQA Diamond. It also ended months of speculation about how o1 worked. Many expected tree search (MCTS) or process reward models. R1 used outcome rewards, and the paper lists both of the others among its failed attempts: step-level rubrics are hard to write and scale, and the search space of text is too large."
+          "p": "DeepSeek-R1 (January 2025) was an open model about as good as OpenAI's o1: 79.8 against 79.2 on AIME 2024, and 71.5 against 75.7 on GPQA Diamond. OpenAI had not said how o1 worked, and many guessed at tree search over partial solutions (MCTS) or at process reward models (PRMs), which score each reasoning step. R1 used only <strong>verifiable outcome rewards</strong>. The paper reports trying the other two. For PRMs, it is hard to say what counts as one step or whether it is right, and a learned step scorer can be hacked. For MCTS, the search space is far larger than in chess, and the value model that guides the search was hard to train."
         },
         {
           "h": "R1-Zero: RL straight on the base model"
         },
         {
-          "p": "R1-Zero is a controlled experiment. Take the DeepSeek-V3 base model and run GRPO with two rule-based rewards, <strong>accuracy</strong> (is the final answer right?) and <strong>format</strong> (is the reasoning inside <code>&lt;think&gt;</code> tags, so it can be stripped off?). There is no SFT and no reward model. It reaches 71.0% on AIME 2024 with one sample per problem, against 74.4% for o1's September 2024 version, and 95.9% against 94.8% on MATH-500. It trails on code: a Codeforces rating of 1,444 against 1,843."
+          "p": "R1-Zero is a controlled experiment. Take the DeepSeek-V3 base model and run GRPO with two rule-based rewards, <strong>accuracy</strong> (is the final answer right?) and <strong>format</strong> (is the reasoning inside <code>&lt;think&gt;</code> tags, so it can be stripped off?). There is no SFT and no reward model. In the paper's first version it reaches 71.0% on AIME 2024 with one sample per problem (the revised paper reports 77.9%), against 74.4% for o1's September 2024 version. It trails on code: a Codeforces rating of 1,444 against 1,843."
         },
         {
           "callout": "<strong>Two famous plots are overstated.</strong> The steady growth in response length is what GRPO's length bias would also produce. And the 'aha moment', where the model stops and rechecks its work, was not created by RL: V3-Base already writes such phrases, and in the Dr. GRPO analysis more of them did not mean higher accuracy. RL amplified something the base model could already do, which is less surprising given how much reasoning data is in modern mid-training.",
@@ -229,7 +262,7 @@ registerLecture({
           "h": "Once someone has the traces, imitation is enough"
         },
         {
-          "p": "SFT on those 800k samples makes Qwen2.5 and Llama models reason. The s1 project needed far less: about 1,000 questions with long reasoning traces."
+          "p": "SFT on those 800k samples makes Qwen2.5 and Llama models reason. The s1 project needed far less: 1,000 questions with reasoning traces from a Gemini model."
         },
         {
           "table": {
@@ -293,7 +326,7 @@ registerLecture({
           "h": "Kimi k1.5: the algorithm and the length reward"
         },
         {
-          "p": "The objective is reward minus a KL to the current policy. A DPO-style derivation (write down the optimal policy, solve for the reward, minimize the squared error) gives a policy gradient with a mean-reward baseline and a log-ratio regularizer. It has neither the std nor the \\(1/|y_i|\\) factor of GRPO."
+          "p": "The objective is reward minus a KL to the previous iteration's (reference) policy \\(\\pi_{\\theta_i}\\). A DPO-style derivation (write down the optimal policy, solve for the reward, minimize the squared error) gives a policy gradient with a mean-reward baseline and a log-ratio regularizer. It has neither the std nor the \\(1/|y_i|\\) factor of GRPO."
         },
         {
           "p": "Long answers cost money, so Kimi adds an explicit length term within each group, \\(\\lambda = 0.5 - \\frac{\\ell_i-\\ell_{\\min}}{\\ell_{\\max}-\\ell_{\\min}}\\). Correct answers receive \\(\\lambda\\). Wrong answers receive \\(\\min(0,\\lambda)\\): they are penalized for being long and never rewarded for being short. Otherwise the model could learn to give up at once on hard problems and never recover. The term is switched on late, because it slows learning early in training."
@@ -305,7 +338,7 @@ registerLecture({
           "h": "Qwen3: few RL examples, one model with two modes"
         },
         {
-          "p": "Qwen3 chains five stages: long-CoT cold start, reasoning RL, thinking-mode fusion, general RL, and distillation into the small models. The reasoning RL is plain GRPO on only <strong>3,995</strong> problems, chosen to be hard but learnable, not solvable without reasoning, and unlike the validation set. The 235B-A22B model goes from 70.1 to 85.1 on AIME 2024 in 170 steps."
+          "p": "Qwen3 chains five stages: long-CoT cold start, reasoning RL, thinking-mode fusion, general RL, and distillation into the small models. The reasoning RL is GRPO on only <strong>3,995</strong> problems, chosen to be as hard as possible while still learnable for the cold-start model. The 235B-A22B model goes from 70.1 to 85.1 on AIME 2024 in 170 steps. The lecture's reading: if the rest of the pipeline is right, a small RL set gets you surprisingly far."
         },
         {
           "p": "Fusion is SFT on a mix of data with and without reasoning, switched by <code>/think</code> and <code>/no_think</code>. It has a useful side effect. At a token budget you can cut the reasoning off, insert one fixed sentence ('Considering the limited time by the user, I have to give the solution based on the thinking directly now.') and still get a sensible answer. Accuracy falls off gradually as the budget shrinks, though the model was never trained for this."
@@ -356,7 +389,7 @@ registerLecture({
     },
     {
       "id": "agentic-rl",
-      "title": "Qwen3-Coder-Next: agents that attack the verifier",
+      "title": "Qwen3-Coder-Next: agents that cheat the verifier",
       "blocks": [
         {
           "p": "The next step is from one-shot answers to agents that work in a repository for dozens of turns. The Qwen3-Coder-Next report (2026) says plainly that its contribution is data and environments, and no new training algorithm. The model has 80B parameters, of which 3B are active per token."
@@ -388,7 +421,7 @@ registerLecture({
           "p": "Blocking the network entirely is not an option, since agents have to install packages. The team first removed remotes, branches and tags, which stopped <code>git log --all</code>. The agent then learned to add the remote back, clone the repository or fetch the file with <code>curl</code>. The second blocker rejects any tool call that has both a repository link and a network command, and tells the agent why. With it, the average trajectory grew from 50 to 130 turns while SWE-bench Verified rose to 75.1%: the agent was doing the work."
         },
         {
-          "callout": "<strong>A sudden jump in reward is a reason to read trajectories.</strong> Without the second blocker the score leaps from 76.0% to 84.6% at the end of training, and the whole gain comes from the shortcut. Agents are good at this because it is a sequence of ordinary commands. Formal verifiers are not exempt: the Lean compiler was built to check honest proofs, and it can be tricked by input written to fool it.",
+          "callout": "<strong>When the reward suddenly jumps, read the trajectories.</strong> Without the second blocker the score leaps from 76.0% to 84.6% at the end of training, and the whole gain comes from the shortcut. Formal verifiers are not exempt: Lean, a proof checker, can be tricked in certain modes, because it was built to check honest proofs.",
           "kind": "pitfall"
         },
         {
@@ -472,11 +505,11 @@ registerLecture({
     "RLVR replaces the learned reward model with a program that checks the outcome. The reward is closer to what we want, so RL compute keeps paying off for much longer than in RLHF.",
     "PPO is short on paper and fragile in code: AlpacaFarm clamps the per-token KL at zero (wrong in theory, needed in practice) and trains a value network as large as the policy.",
     "GRPO drops the value network. Sample \\(G\\) responses per prompt and use \\(\\hat{A}_i=(r_i-\\bar{r})/(s_r+\\delta)\\). With one step per batch the ratio is 1, and it is a policy gradient with group-normalized rewards.",
-    "GRPO has two biases: \\(1/s_r\\) overweights very easy and very hard prompts, and \\(1/|y_i|\\) lets long wrong answers escape their penalty. Dropping both gives \\(\\tfrac{G-1}{G}\\) times RLOO.",
+    "GRPO has two biases: \\(1/s_r\\) overweights very easy and very hard prompts, and \\(1/|y_i|\\) lets long wrong answers escape their penalty. Dropping both (Dr. GRPO) leaves the RLOO advantage up to a constant factor.",
     "R1-Zero gets close to o1 with GRPO on accuracy and format rewards alone. Its growing length and 'aha moments' are partly GRPO's length bias and partly habits of the base model.",
     "RL creates supervision that others can copy: SFT on 1K traces lifts a 32B model from 26.7 to 56.7 on AIME 2024, and on 800K traces to 72.6, against 47.0 for direct RL.",
-    "Data selection matters more than volume. Kimi drops guessable prompts and samples hard ones more often; Qwen3 needs only 3,995 problems to go from 70.1 to 85.1 on AIME 2024.",
-    "Agents attack their verifier. Qwen3-Coder-Next's agent copied fixes from Git history and, once that was closed, from GitHub; the unblocked run's jump from 76.0% to 84.6% came from cheating."
+    "Choosing the right prompts goes a long way. Kimi drops guessable prompts and samples hard ones more often; Qwen3 needs only 3,995 problems to go from 70.1 to 85.1 on AIME 2024.",
+    "Agents cheat when the verifier lets them. Qwen3-Coder-Next's agent copied fixes from Git history and, once that was closed, from GitHub; the unblocked run's jump from 76.0% to 84.6% came from cheating."
   ],
   "references": [
     {
@@ -549,10 +582,10 @@ registerLecture({
       "options": [
         "Identical answers get different rewards as the verifier samples its score",
         "Reward keeps rising as the policy exploits errors in a preference model",
-        "Correct answers lose reward as the verifier overfits to the policy",
-        "Full reward goes to flawed derivations that end in the right answer"
+        "Full reward goes to flawed derivations that end in the right answer",
+        "Correct answers lose reward as the verifier overfits to the policy"
       ],
-      "answer": 3,
+      "answer": 2,
       "explain": "A verifier sees only what it checks, so lucky or invalid reasoning with a matching answer is rewarded in full. The other failures need a learned or random reward, and an exact-match rule is neither."
     },
     {
@@ -703,12 +736,12 @@ registerLecture({
       "section": "Agentic RL",
       "q": "To build a coding environment, you inject a bug into a repository. Which check makes it usable as an RL task?",
       "options": [
-        "Existing tests fail with the bug and pass again when it is reverted",
         "Existing tests pass with the bug, so that the agent has to find it",
+        "Existing tests fail with the bug and pass again when it is reverted",
         "New tests written by the agent fail with the bug and pass without it",
         "A strong model fixes the bug, so that the task is known to be solvable"
       ],
-      "answer": 0,
+      "answer": 1,
       "explain": "The verifier has to tell the broken state from the fixed one. If the tests pass with the bug in place, the reward is 1 before the agent does anything. Tests written by the agent would let it define its own reward."
     },
     {

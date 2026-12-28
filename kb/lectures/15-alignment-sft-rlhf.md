@@ -11,7 +11,7 @@
 | **Type** | Slides |
 | **Video** | [YouTube (`2oH6PWPrYFo`, 1:19:55)](https://www.youtube.com/watch?v=2oH6PWPrYFo&list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV&index=15) |
 | **Slides** | [`lecture_15.pdf`](https://github.com/stanford-cs336/lectures/blob/main/lecture_15.pdf) |
-| **Assignment** | [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`) |
+| **Assignment** | [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`: main = OLMo-2-1B on GSM8K; SFT & DPO in optional supplement) |
 
 ---
 
@@ -24,7 +24,7 @@ The standard pipeline (InstructGPT, Ouyang et al. 2022) splits alignment into tw
 1. **Imitation — Supervised Fine-Tuning (SFT) & Mid-Training:** Minimize autoregressive cross-entropy on curated `(prompt, response)` demonstrations (response-masked in final SFT, unmasked when mixed into the LR decay stage); SFT's nonparametric optimum is the demonstrator distribution $p^*(y \mid x)$.
 2. **Optimization — Reinforcement Learning from Human Feedback (RLHF):** Treat the LM as a policy $\pi_\theta$ maximizing $\mathbb{E}_{x}[\mathbb{E}_{y\sim\pi_\theta}[r_\phi(x, y)] - \beta D_{\mathrm{KL}}(\pi_\theta(\cdot\mid x)\,\|\,\pi_{\text{ref}}(\cdot\mid x))]$ via on-policy PPO/PPO-ptx or its closed-form supervised reparameterization DPO, bounded by Goodhart reward overoptimization and mode collapse.
 
-Post-training remains **"artisanal"**: algorithms are public, while production data mixtures, annotation rubrics, and quality-control pipelines are closely guarded trade secrets (and most open-source recipes rely heavily on distillation). Older pre-ChatGPT papers (Stiennon et al. 2020, Anthropic HH / Bai et al. 2022, InstructGPT) therefore remain unusually informative about annotation procedures.
+The algorithms are public. Production data mixtures, rating instructions, and quality control mostly are not, and many open recipes distill from stronger models. Papers from 2020 to 2022 (Stiennon et al., Anthropic HH, InstructGPT) are therefore still the best public description of annotation.
 
 ---
 
@@ -53,7 +53,7 @@ Instruction datasets vary sharply in completion length: in **Wang et al. (2023)*
 
 ### 3.3 Knowledge Extraction vs. Injection (Hallucination Risk)
 
-Argued by **Schulman (2023)** and demonstrated by **Gekhman et al. (2024; cited as 2023 on slides)**: fine-tuning on facts the base model does not know encourages hallucination.
+Argued by **Schulman (2023)** and demonstrated by **Gekhman et al. (2024)**: fine-tuning on facts the base model does not know encourages hallucination.
 - **Mechanism (OpenAssistant monopsony / *Bivens & Mishel 2013* example):** Training on an answer containing an obscure citation simultaneously teaches (1) that specific fact and (2) the behavioral template *"emit a formal reference when asked."* When the base model lacks the tail fact, the format generalizes faster than the knowledge, causing fabricated citations on future queries.
 - **Empirical curve (Gekhman et al.):** On closed-book QA, examples with unknown facts are fitted far more slowly than known ones; dev accuracy peaks around **epoch 10** and declines thereafter as unknown examples are memorized and hallucinations rise.
 - **Role of RL:** Policy-dependent correctness feedback can in principle connect internal confidence signals to abstention, though RL cannot create knowledge that is absent from the base model.
@@ -79,7 +79,7 @@ To scale up instruction and domain data without catastrophic forgetting, labs bl
 
 - **Conceptual shift:** SFT fits $\hat{p}(y \mid x) \approx p^*(y \mid x)$ (pure generative modeling, capped at the demonstrator). RLHF maximizes $\mathbb{E}_{y\sim\pi}[R(x,y)]$ (policy optimization, which can surpass demonstrations and can collapse probability mass onto a single high-scoring output).
 - **Generation–Verification (G-V) gap:**
-  - **Zhang et al. (2023)** (news summarization): overall preference was nearly tied (**50.4%** freelance writers vs. **49.6%** Instruct Davinci, Krippendorff's $\alpha = 0.07$), and Annotator 1 (who also wrote reference summaries) preferred Instruct Davinci **57.0%** of the time over human reference summaries.
+  - **Zhang et al. (2023)** (news summarization): overall preference was nearly tied (**50.4%** freelance writers vs. **49.6%** Instruct Davinci, Krippendorff's $\alpha = 0.07$), and Annotator 1 (who had also written summaries for the study) preferred Instruct Davinci **57.0%** of the time over the freelance writers' summaries.
   - **Verification vs. generation:** Checking a mathematical proof or program is often far easier than producing it (e.g., DeepSeekMath-V2 self-verifiable reasoning).
 
 ### 3.7 RLHF Data Collection, Annotator Pyramid & AI Feedback
@@ -91,8 +91,8 @@ To scale up instruction and domain data without catastrophic forgetting, labs bl
   - **Low-wage crowdwork persists:** e.g., <**$2/hr** overseas toxicity labeling.
 - **Crowdsourcing pitfalls:**
   - Hard to verify real human effort and prevent covert LLM use; **inter-annotator agreement measures variance, not bias** (if all workers query ChatGPT, variance drops to zero while bias remains hidden).
-  - **Demographic imprint (Santurkar et al. 2023):** Base models aligned closer to Protestant/Roman Catholic poll opinions, whereas post-trained InstructGPT models shifted toward Buddhist, Hindu, and atheist opinions — tracking InstructGPT's annotator demographics (52.6% Southeast Asian, plus US West Coast). Subtle preferences can also transfer subliminally through synthetic data (emergent misalignment).
-  - **Experts vs. crowdworkers (Hosking, Blunsom & Bartolo 2024):** Crowdworkers underestimated factuality errors by **16.2%** on baseline outputs and **22.3%** on assertive outputs relative to experts, while overweighting surface formatting (+3.1%).
+  - **Demographic imprint (Santurkar et al. 2023):** Base models aligned closer to Protestant/Roman Catholic poll opinions, whereas post-trained InstructGPT models shifted toward Buddhist, Hindu, and atheist opinions — in line with who labeled for InstructGPT (52.6% Southeast Asian). Subtle preferences can also transfer subliminally through synthetic data (emergent misalignment).
+  - **Experts vs. crowdworkers (Hosking, Blunsom & Bartolo 2024):** Relative to experts, crowdworkers underestimated the rate of factuality errors by **16.2 points** on baseline outputs, **22.3** on assertive ones, and **5.3** on cautious ones, while overweighting surface formatting (+3.1%).
 - **AI feedback (RLAIF) & length amplification:**
   - **GPT-4 as judge:** Achieves **0.98** Spearman rank correlation ($R^2 = 0.87$) with human system rankings and ~65% human mode agreement at ~**10× lower cost**.
   - **Adoption for catching up to the frontier:** Used in **UltraFeedback**, **Zephyr 7B** (switched to AI feedback after human vendor labeling proved too slow and costly), and **Tulu 3** (GPT-4o rating helpfulness, instruction following, truthfulness, honesty). **Constitutional AI** (Bai et al. 2022) uses self-critique, revision, SL-CAI, and RLAIF for safety. Pushing *beyond* the frontier still requires human specialists or verifiable environments.
@@ -101,26 +101,26 @@ To scale up instruction and domain data without catastrophic forgetting, labs bl
 ### 3.8 Reward Optimization: PPO vs. DPO
 
 **PPO & PPO-ptx:**
-- Fit a Bradley-Terry reward model $r_\phi(x, y)$ (Stiennon et al. 2020), then maximize expected reward minus a global reverse-KL penalty $\beta D_{\mathrm{KL}}(\pi_\theta \| \pi_{\text{ref}})$ (applied per token).
+- Fit a Bradley-Terry reward model $r_\phi(x, y)$ (Stiennon et al. 2020), then maximize expected reward minus a global reverse-KL penalty $\beta D_{\mathrm{KL}}(\pi_\theta \| \pi_{\text{ref}})$ (charged per token in the reward).
 - Lineage: vanilla policy gradients (high variance, requires fresh rollouts every step) $\rightarrow$ **TRPO** (reuses rollouts via importance ratio $\rho_t$ under a local KL trust region $\le \delta$) $\rightarrow$ **PPO** (clips $\rho_t$ to $[1-\epsilon, 1+\epsilon]$). Stiennon et al. initialize a separate critic network from the RM to avoid corrupting the policy early.
 - **InstructGPT PPO-ptx** adds $+\gamma\,\mathbb{E}_{x\sim\mathcal{D}_{\mathrm{pretrain}}}[\log \pi_\theta(x)]$ to limit regressions on public NLP benchmarks; human raters preferred its **1.3B** model to **175B** GPT-3.
 - Operational pain: 4 models in memory (actor, critic, frozen ref, frozen RM), rollouts, and interacting hyperparameters. Full mechanics are implemented in [Lecture 16](16-alignment-rlvr.md) and the [Extra lecture on Policy Gradients](20-policy-gradients-2025.md).
 
 **Naive alternatives before DPO:**
-- Prepend `[GOOD]`/`[BAD]` control tokens in SFT; train only on preferred outputs; or RM + rejection sampling / Best-of-1024 (all underperform or burn inference).
+- Prepend `[GOOD]`/`[BAD]` control tokens in SFT; train only on preferred outputs; or RM + rejection sampling / Best-of-1024 (the first two work poorly; best-of-1024 works but costs 1,024 generations per request).
 
 **DPO (Direct Preference Optimization; Rafailov et al. 2023):**
 - Eliminates both the explicit RM and on-policy rollouts by assuming $\pi$ ranges nonparametrically over all distributions (the same exponential-tilting identity used in Kimi k1.5), inverting for the implied reward, and substituting into Bradley-Terry so $Z(x)$ cancels.
 - **Gradient intuition:** Positive gradient on $y_w$, negative gradient on $y_l$, scaled by the implied reward model's prediction error $\sigma(\hat{r}_l - \hat{r}_w)$.
 - **Outer loops & variants:** **Llama 3** combines DPO with iterative rejection sampling / expert iteration. **Tulu 3** highlights **SimPO** (drops $\pi_{\text{ref}}$, uses length-averaged log-prob minus margin $\gamma$) and **length-normalized DPO** (divides each log-ratio by $|y|$).
-- **Empirical contingency:** Even within AI2, **Ivison et al. (2024)** reported PPO (**62.8**) > DPO (**61.0**), whereas **Tulu 3** reported length-normalized DPO (**57.3**) > PPO (**55.5**) > standard DPO (**55.2**) > SimPO (**52.9**). Tuning and data dominate optimizer choice.
+- **Empirical contingency:** Even within AI2, **Ivison et al. (2024)** reported PPO (**62.2**, or **62.8** with a 70B reward model) > DPO (**61.0**) for a 13B model. In **Tulu 3** (Table 18, best run of each), length-normalized DPO reached **57.3**, against **55.7** for the starting checkpoint, **55.5** for PPO, **55.2** for standard DPO, and **52.9** for SimPO. Length-normalized DPO also got the most tuning, and its own runs ranged from 46.8 to 57.3, so data and tuning can outweigh the algorithm.
 
 ### 3.9 Failure Modes of RLHF
 
 1. **Reward-model over-optimization (Goodhart's Law):**
    - **Gao et al. (2023):** Across 3M–3B proxy RMs trained on noiseless synthetic gold labels, proxy reward keeps rising with KL while gold reward peaks and falls (finite RM capacity and data); larger RMs delay the peak, and a KL penalty acts like early stopping rather than improving the gold-vs-KL frontier.
-   - **AlpacaFarm (Dubois et al. 2023):** Over-optimization appears across Expert Iteration, Best-of-$n$, and PPO under human preferences and noisy LM preferences, but not under a noiseless single-prompt GPT-4 judge — isolating label noise as a second major driver.
-2. **Mode collapse, entropy loss, and uncalibration:**
+   - **AlpacaFarm (Dubois et al. 2023):** Over-optimization appears across Expert Iteration, Best-of-$n$, and PPO under human preferences and simulated ones with added label noise, but not under a clean single-prompt GPT-4 judge, which points to label noise as a second cause.
+2. **Mode collapse, lower entropy, and lost calibration:**
    - Because RLHF maximizes reward rather than modeling a distribution, probability mass concentrates on narrow modes.
    - **GPT-4 technical report:** Pretrained accuracy **0.82** with ECE **0.007** $\rightarrow$ after PPO, accuracy **0.78** with ECE **0.074** (~10× worse calibration).
    - **Anthropic 52B RLHF:** Severely overconfident at $T=1$; temperature scaling ($T=2.5$) restores calibration.
@@ -169,7 +169,7 @@ $$\max_{\pi_\theta}\; \mathbb{E}_{x\sim\mathcal{D}}\!\left[\,\mathbb{E}_{y\sim\p
 
 ### 4.5 Worked Numerical Checks
 
-- **DPO initialization sanity check (A5):** At step 0, $\pi_\theta = \pi_{\mathrm{ref}}$, so both log-ratios are `0` and the margin is `0`:
+- **DPO initialization sanity check (optional A5 supplement):** At step 0, $\pi_\theta = \pi_{\mathrm{ref}}$, so both log-ratios are `0` and the margin is `0`:
   $$\mathcal{L}_{\mathrm{DPO}}^{\text{init}} = -\log \sigma(0) = -\log(0.5) = \ln(2) \approx 0.693147$$
   If initial DPO loss deviates meaningfully from `0.693`, check masking, padding, or reference-model freezing.
 - **Typical $\beta$ range:** `0.1` to `0.5` (DPO paper default `0.1`, summarization `0.5`; Tulu 3 length-normalized DPO uses larger $\beta \in [2, 15]$ because log-ratios are averaged per token).
@@ -179,7 +179,7 @@ $$\max_{\pi_\theta}\; \mathbb{E}_{x\sim\mathcal{D}}\!\left[\,\mathbb{E}_{y\sim\p
 
 ## 5. Code & Implementation Patterns
 
-Lecture 15 is a slide lecture (no official `.py` script). For Assignment 5 (`assignment5-alignment`), DPO computes **4 sequence forward passes** (policy on $y_w$, policy on $y_l$, frozen reference on $y_w$, frozen reference on $y_l$, typically batched into 2 forward passes):
+Lecture 15 is a slide lecture (no official `.py` script). In the optional Assignment 5 supplement (`assignment5-alignment`), DPO computes **4 sequence forward passes** (policy on $y_w$, policy on $y_l$, frozen reference on $y_w$, frozen reference on $y_l$, typically batched into 2 forward passes):
 
 ```python
 import torch.nn.functional as F
@@ -212,7 +212,7 @@ loss = -F.logsigmoid(margin).mean()      # at init (pi == ref): -logsigmoid(0) =
 1. **Fine-tuning on unknown facts increases hallucination:** Even factually *correct* SFT demonstrations can harm truthfulness if the base model lacks the tail fact, because the confident format generalizes faster than the knowledge.
 2. **Length and style confounding:** Optimizing preference win rates rewards verbosity and bullet lists rather than accuracy; evaluate style and capability separately.
 3. **Forgetting to freeze $\pi_{\text{ref}}$ in DPO:** `ref_model` must be in `.eval()` mode, excluded from the optimizer, and run under `torch.no_grad()`.
-4. **Computing log-probs over prompt or tool-output tokens:** Sequence log-probabilities in final SFT and DPO must mask prompt, system, tool-output, and padding tokens (a common off-by-one bug in A5).
+4. **Computing log-probs over prompt or tool-output tokens:** Sequence log-probabilities in final SFT and DPO must mask prompt, system, tool-output, and padding tokens (a common off-by-one bug in SFT/DPO implementations).
 5. **Two distinct KL roles:** $\beta D_{\mathrm{KL}}(\pi_\theta \| \pi_{\text{ref}})$ is a **global** behavioral leash to the frozen SFT model; TRPO's $D_{\mathrm{KL}}(\pi_{\mathrm{old}} \| \pi_\theta)$ (or PPO's clip $\epsilon$) is a **local** step stabilizer around the rollout policy.
 6. **Only one $\beta$ in the DPO gradient:** $\hat{r}_\theta$ already contains $\beta$, so the gradient weight is $\sigma(\hat{r}_\theta(x, y_l) - \hat{r}_\theta(x, y_w))$ with no extra $\beta$ inside $\sigma(\cdot)$, multiplying $\beta(\nabla \log \pi_\theta(y_w) - \nabla \log \pi_\theta(y_l))$.
 
@@ -226,7 +226,7 @@ loss = -F.logsigmoid(margin).mean()      # at init (pi == ref): -logsigmoid(0) =
 - **Memory & compute accounting:** [Lecture 2: PyTorch & Resource Accounting](02-pytorch-resource-accounting.md) quantifies holding 4 models in PPO (actor, ref, critic, RM) vs. 2 in DPO.
 - **Evaluation & preference confounders:** [Lecture 12: Evaluation](12-evaluation.md) covers Arena, AlpacaEval, Elo, length/style bias, and LM-as-judge failure modes shared with reward modeling.
 - **Data pipelines:** [Lecture 13: Data Curation](13-data-curation.md) and [Lecture 14: Data Processing](14-data-processing.md) supply pretraining, mid-training, and synthetic SFT corpora.
-- **Assignment:** [Assignment 5: Alignment and Reasoning RL](../assignments.md) implements SFT + DPO (and reasoning RL/GRPO).
+- **Assignment:** [Assignment 5: Alignment and Reasoning RL](../assignments.md) focuses its main track on reasoning RL / GRPO (OLMo-2-1B on GSM8K; [Lecture 16](16-alignment-rlvr.md)), with SFT and DPO in the optional supplement only.
 - **Course maps & references:** [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md) · [2025 vs. 2026](../editions-2025-vs-2026.md).
 
 ---

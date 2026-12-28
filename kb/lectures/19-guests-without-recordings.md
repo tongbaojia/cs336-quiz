@@ -1,26 +1,20 @@
-# Spring 2025 Guest Lectures: Qwen (L18) & Llama (L19)
+# Guest Lectures Without a Recording
 
-> **No public materials.** The [Spring 2025 course site](https://cs336.stanford.edu/spring2025/) and `stanford-cs336/spring2025-lectures` repository include no slides, code, or recordings for these two guest lectures. This page records their verified schedule metadata only.
+Three guest lectures appear on the course schedules but have no public slides, code or video. This page only records that they took place, so there is nothing to study here.
 
-| # | Date | Speaker | Associated Model Family | Public Materials |
-|---:|---|---|---|---|
-| 18 | Thurs May 29, 2025 | [Junyang Lin](https://justinlin610.github.io/) | Qwen | None |
-| 19 | Tues June 3, 2025 | [Mike Lewis](https://ai.meta.com/people/209431298931133/mike-lewis/) | Llama | None |
+| Edition | Schedule slot | Speaker | Listed as |
+|---|---|---|---|
+| Spring 2026 | L18 | Daniel Selsam | [Spring 2026 schedule](https://cs336.stanford.edu/), no title given |
+| Spring 2025 | L18, May 29, 2025 | [Junyang Lin](https://justinlin610.github.io/) | [Spring 2025 schedule](https://cs336.stanford.edu/spring2025/), no title given |
+| Spring 2025 | L19, June 3, 2025 | [Mike Lewis](https://ai.meta.com/people/209431298931133/mike-lewis/) | [Spring 2025 schedule](https://cs336.stanford.edu/spring2025/), no title given |
 
-Dates and speakers come from the [Spring 2025 schedule](https://cs336.stanford.edu/spring2025/). Neither entry lists a talk title; the model families reflect each speaker's public affiliation.
+The other 2026 guest, Dan Fu, was recorded. The schedule lists that talk as L19, but it is video 18 in the playlist, so this site calls it [L18: Full-Stack Inference](18-guest-dan-fu-inference-2026.md).
 
----
-
-## Spring 2026 Disambiguation
-
-- **Spring 2026 L18 (Daniel Selsam):** listed on the [Spring 2026 schedule](https://cs336.stanford.edu/), with no public recording in the official playlist.
-- **Spring 2026 L19 (Dan Fu):** recorded and published as video 18 in the Spring 2026 YouTube playlist. See [L18: Full-Stack Innovation for Language-Model Inference](18-guest-dan-fu-inference-2026.md).
+Junyang Lin worked on Qwen and Mike Lewis on Llama. To read about those models instead, start with [L03: Architectures](03-architectures-hyperparameters.md), which compares their design choices, and [L16: RLVR](16-alignment-rlvr.md), which covers how reasoning models such as Qwen3 are trained.
 
 ---
 
-## Related Pages
+## Related pages
 
-- [Editions: 2025 vs. 2026](../editions-2025-vs-2026.md) — full crosswalk of Spring 2025 and Spring 2026 lectures
-- [Unit 1: Basics](../units/01-basics.md) — architectural choices (GQA, RoPE, SwiGLU, MoE) used across Qwen and Llama
-- [Unit 5: Alignment](../units/05-alignment.md) — SFT, RLHF, and RLVR post-training methods used in both families
+- [Editions: 2025 vs. 2026](../editions-2025-vs-2026.md): how the two years line up
 - [Big Picture](../big-picture.md)

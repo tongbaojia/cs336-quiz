@@ -1,25 +1,30 @@
-/* "The Why" essay — 简体中文 (Lecture 13, data curation). 信达雅: technical terms kept in English;
-   math \(..\), <code>/<strong>/<em>, numbers and $amounts preserved verbatim. Pure ES5 data. */
+/* "The Why" essay — 简体中文 (Lecture 13, data curation). Technical terms kept in English; pure ES5 data. */
 registerEssayZh(13, {
   "read": 3,
   "blocks": [
     {
-      "p": "数据不会从天而降。语言模型的世界观并不是「整个互联网」——登录墙、付费墙、动态应用、CAPTCHA，以及越收越紧的 <code>robots.txt</code> 限制（即已被量化的 Decline of Consent），统统挡在前面，你没法直接对着线上服务器训练。每一个 token 背后都是人力：线上服务变成原始快照，快照变成抽取出的文本，文本再变成精选语料，每一个箭头都是苦工。架构换个巧 kernel 就能进步；数据却是长尾硬仗，只能靠人力一步步啃。"
+      "p": "语言模型是拿什么训练的？最常听到的回答是「整个互联网」，好像文本就摆在那里，等着模型去读。可是各家公司讲起架构来事无巨细，一说到数据就含糊其辞。要是答案真这么简单，又有什么好藏的？"
     },
     {
-      "p": "最大的水源是 <strong>Common Crawl</strong>——2007 年成立的非营利组织，如今大约每月爬一遍全网（累计约 300B 网页；2026 年 4 月单次爬取就达 2.19B 网页、372.2 TB）。把模型直接对准原始爬取结果，眼前是一片充斥着导航栏、cookie 弹窗、广告、SEO 垃圾和模板套话的荒原。更麻烦的是，HTML 转文本既有损，又远未解决。Common Crawl 提供 <strong>WARC</strong>（含原始 HTML 的 HTTP 响应）和 <strong>WET</strong>（预抽取纯文本）。WET 省事却脏：DCLM 证明，<em>只换抽取器</em>，就能把 CORE 准确率从 WET 的 20.7 拉到 <code>resiliparse</code> 的 24.1（速度还快 8 倍）和 <code>trafilatura</code> 的 24.5。Pile-CC、RefinedWeb 和 FineWeb 早已弃用 WET，改从 WARC 重新抽取。HTML 转文本应当作 hyperparameter 来调，别当成管道杂活。"
+      "p": "先看程序到底能拿到什么。网页都在一台台在线的服务器上，crawler 只能看到服务器愿意给它的内容。Facebook 要登录，Discord 的消息得点进去才显示，报纸有付费墙。明确拒绝 crawler 的网站也越来越多：截至 2024 年 4 月的一年里，某个常用训练集中维护得最好的那批网站，约有 28% 的文本不再允许抓取。"
     },
     {
-      "p": "光靠网页撑不起整套语料，每个认真的配方都会混入专门来源，而每个来源都有暗坑。<strong>Wikipedia</strong>（361 种语言共 67M 词条）足够干净，却怕攻击者掐着周期性 dump 的时间点恶意篡改（data poisoning）。代码主力来自 <strong>GitHub</strong>：<strong>The Stack</strong>（克隆来的 51.8B 个文件，先按 hash 去重掉九成剩 5.28B，再做宽松许可证过滤和近重复去重）与 <strong>Stack v2</strong>（纳入 Software Heritage 仓库、把小众语言与 LLVM IR 配对、把 PR diff 线性化）。<strong>arXiv</strong> 贡献 LaTeX 数学与科研文献；<strong>StackExchange</strong> 和 Reddit 带来问答结构；书籍提供长程连贯性。配方也在一路演进：从靠手工规则的 C4（156B token，丢掉所有含 <code>{</code> 的页面直接把代码删光）和 FineWeb（横跨 96 份快照共 15T），走到用分类器精选的 <strong>DCLM-baseline</strong>（240T 里只留 3.8T）以及靠集成打分加 LLM 改写「抢救」token 的 <strong>Nemotron-CC</strong>（6.3T）。"
+      "p": "抓回来的是原始 HTML：大半是菜单、广告和 cookie 弹窗，中间夹着一点正文。非营利组织 Common Crawl 已经积累了 3000 多亿个这样的网页，还附带一份现成的纯文本版。这一版用着省事，但菜单之类的杂物都还在里面。DCLM 项目做过一个对比：网页不变，模型不变，只是把 Common Crawl 的纯文本换成 <code>trafilatura</code> 或快约 8 倍的 <code>resiliparse</code> 这类 HTML 提取工具，benchmark 分数就从 20.7 涨到了 24 左右。看着像打杂的一步，效果不输给模型上的一个好点子。"
     },
     {
-      "p": "接下来是任何 kernel 都修不好的部分：<strong>法律</strong>。按美国版权法，原创<em>表达</em>（而非思想）一经固定便自动受保护，无需登记，保护期通常为<strong>作者有生之年加 70 年</strong>（职务作品为发表后 95 年或创作后 120 年，取较短者）。网上几乎一切都有版权，合法的路只剩两条：拿 <strong>license</strong>（Creative Commons 或 Google–Reddit、OpenAI–StackExchange 这类商业授权），或走 <strong>fair use</strong>（四要素权衡里，市场替代最要命）——而平台的 <strong>Terms of Service</strong> 还独立叠在版权之上（哪怕是 CC 许可的 YouTube 视频，下载照样违反 YouTube 的 ToS）。"
+      "p": "正文干净了，还得挑。挑的办法这些年变了不少。早期靠人写规则，比如 Google 的 C4 规定，凡是带花括号的网页一律丢掉。这样确实清掉了网页里的零碎代码，但模型本来能学到的编程内容也几乎全没了。现在常见的做法是拿一批好文本当样例，训练一个小 classifier，让它给每个网页打分。DCLM 从 240 万亿 token 里只留下 3.8 万亿，用它们训练出的模型，比用规则过滤的数据训练出的更好。网页里缺的东西再另外补：代码来自 GitHub，论文来自 arXiv，问答来自 StackExchange。"
     },
     {
-      "p": "法律压力塑形了每一份主流语料。BooksCorpus 因违反 Smashwords 的 ToS 下架，来自影子图书馆的 Books3 因版权诉讼撤下；Project Gutenberg 能留下来，全靠版权清晰。2025 年两份简易判决在各自案卷上认定用书训练属于 fair use，但都没有放过盗版：<em>Bartz v. Anthropic</em> 判训练和买书扫描属于 fair use，囤积盗版书库则不然（最终以 $1.5B 和解）；<em>Kadrey v. Meta</em> 同样在训练环节判 fair use，种子下载指控则继续悬而未决。数据集整体的开放许可证（如 Dolma 的 ODC-By）也洗白不了内部受版权保护的单篇文档——这正是 <strong>CommonPile</strong>（8 TB）试图解开的溯源死结。正是这份法律风险叠加商业竞争，让 Llama 3 把架构写到最后一层，对训练数据却几乎缄口不言。"
+      "p": "第一重代价是扔得太多。这种 classifier 会丢掉它看到的九成左右，而它眼里的「好」，无非就是像当初那批样例。Nemotron-CC 这类较新的流程会让语言模型改写质量较差的网页，把一部分内容救回来。"
     },
     {
-      "callout": "语料就是模型的世界观，而作者是你——主要靠决定扔掉什么来写。从 pre-training、mid-training 到 post-training，质量是一道<strong>级联</strong>：海量低质网页一路收窄到稀缺而关键的信号。找来源、抽正文、理清版权溯源才是这份工作的大头，Transformer 反而是容易的部分。数据不会从天而降，得靠你一点一点拖出来。",
+      "p": "第二重代价在法律上。在美国，网上的东西几乎一写出来就有版权，要用，要么拿到 license，要么主张 fair use。2025 年，两位联邦法官先后认可用书籍训练属于 fair use，但都只针对各自案子里的事实。其中一位同时判定，长期保存盗版书库不属于 fair use，Anthropic 随后同意支付 15 亿美元和解。也就是说，数据怎么来的，和拿它做了什么，法院是分开看的。"
+    },
+    {
+      "p": "那干脆只用开放许可的文本，行不行？CommonPile 试过，一共收集了 8 TB。训练出来的模型和同等大小的 Llama 2 差不多，成绩不算差，但离今天最好的模型还很远。问题出在量不够：有些来源最多重复用了 16 遍。"
+    },
+    {
+      "callout": "训练集是一连串选择的结果：能拿到什么，怎么提取，扔掉什么，又有权留下什么。这些选择对模型的影响，至少不比架构小，而各家公司最不愿意讲的也正是这一部分。",
       "kind": "key"
     }
   ]

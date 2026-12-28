@@ -4,22 +4,28 @@ registerEssayZh(7, {
   "read": 3,
   "blocks": [
     {
-      "p": "“分布式训练”听上去是个庞大的系统，这一讲却让你看到底层机制有多精简：每张 GPU 跑的是同一个程序，彼此只在几个 <strong>collective</strong> 处碰头。亲眼看过 <code>reduce_scatter</code> 接 <code>all_gather</code> 打印出 [6, 10, 14, 18]，和一次 <code>all_reduce</code> 的结果分毫不差，那些成本示意图就都变成了具体的字节数。大部分工作由三个 collective 完成，MoE 再加一个 <code>all_to_all</code>，pipeline 则用普通的 <code>send</code>/<code>recv</code>。铁律只有一条：同一个 group 里的每个 rank 必须以相同顺序调用相同的 collective，否则作业会一直卡住，直到超时终止。"
+      "p": "八张 GPU 一起训练一个模型，每张分到八分之一的 batch，各自算出一份梯度。要更新参数，得先把这八份梯度求平均，而且每张卡都要拿到结果。怎么做？"
     },
     {
-      "p": "通信为什么值得专门讲一课？因为有<strong>带宽墙</strong>。在 B200 上，HBM 有 8&nbsp;TB/s；到同节点其他 GPU 的 NVLink 5.0，双向相加是 1.8&nbsp;TB/s（单向 900&nbsp;GB/s）；到下一个节点的 400&nbsp;Gb/s InfiniBand 端口，只剩 50&nbsp;GB/s。最后这一步差了 18 倍，所以 NVIDIA 才会造 <strong>NVL72</strong> 这样的机柜，把 72 张 GPU 放进同一个 NVLink 域。程序实际能拿到的只是标称值的一部分：课上 4 卡实测，<code>all_reduce</code> 为 366–426&nbsp;GB/s，<code>reduce_scatter</code> 为 450–490&nbsp;GB/s，日志没有写明 GPU 型号。测速本身也有坑，因为你面对的是<strong>两层异步</strong>：GPU stream（<code>torch.cuda.synchronize()</code>）和各自独立的进程（<code>dist.barrier()</code>）。漏掉前者，测到的是 Python 的耗时；漏掉后者，每个 rank 掐的就不是同一段时间。设有 \\(p\\) 个 rank，耗时为 \\(T\\)，all-reduce 的数据为 \\(S\\) bytes，reduce-scatter 每个 rank 的输入为 \\(D\\) bytes，则："
+      "p": "最容易想到的是找个「组长」：大家都发给 0 号卡，它加完再发回去。假设梯度有 4&nbsp;GB，那么 0 号卡要收 28&nbsp;GB，再发 28&nbsp;GB，全挤在它一条链路上，别人的链路基本闲着。换成 64 张卡，就是收发各 252&nbsp;GB。人越多，组长越慢。"
     },
     {
-      "math": "B^{\\text{all-reduce}} = \\frac{2(p-1)}{p}\\frac{S}{T}, \\qquad B^{\\text{reduce-scatter}} = \\frac{p-1}{p}\\frac{D}{T}"
+      "p": "更好的办法是不要组长。把梯度切成八片，每张卡负责加总其中一片，这一步叫 <strong>reduce-scatter</strong>；然后各自把加好的那片发给所有人，这一步叫 <strong>all-gather</strong>。两步合起来就是 <strong>all-reduce</strong>。所有链路一直都在干活，每张卡只发 7&nbsp;GB。一般地，\\(p\\) 张卡、\\(S\\) bytes 的梯度："
     },
     {
-      "p": "有了这些原语，切模型的办法有三种。切 <strong>batch</strong>：data parallelism 只比单卡训练多一步，在 <code>optimizer.step()</code> 之前调用 <code>dist.all_reduce(param.grad, op=ReduceOp.AVG)</code>（误用 <code>SUM</code>，SGD 的学习率就悄悄变成了 \\(p\\) 倍）。切<strong>宽度</strong>：每一层算完都要对 activation 做一次 all-gather。切<strong>深度</strong>：每个 rank 把 microbatch 传给下一个。以课上的 4 层 MLP、4 个 rank 为例，第一种每步每个 rank 发送 24&nbsp;MiB，但只发一次；第二种 forward 只发 1.5&nbsp;MiB，却要停四次，每次所有人一起等；第三种只发 0.5&nbsp;MiB，代价是有 rank 闲着。每种切法各有各的瓶颈，所以大规模训练总是组合着用。"
+      "math": "\\text{每张卡发送量} \\;=\\; 2\\,\\frac{p-1}{p}\\,S \\;<\\; 2S"
     },
     {
-      "p": "但正确不等于快。课上的写法是等 backward 全部跑完，再逐个参数做 all-reduce：计算时网络闲着，通信时 GPU 闲着。真正的 DDP 会把梯度<strong>分桶</strong>（每桶约 25&nbsp;MB），backward 填满一个桶，就立刻发出去。靠后的层最先算好，它们的梯度在路上时，靠前的层还在计算。数学上什么都没变，等待却大多消失了。重叠是调度问题，collective 还是那个 collective。"
+      "p": "也就是说，梯度是 4&nbsp;GB，哪怕有几千张卡，每张也发不到 8&nbsp;GB。多卡训练能成立，靠的就是这一点。这类通信模式统称 <strong>collective</strong>，都有现成的库可用。每张卡跑同一份程序，只知道自己是几号。代价是必须守纪律：有一张卡漏调一次，其他卡就一直等它，不报错，直到超时作业被杀掉。"
     },
     {
-      "callout": "这一切背后其实是同一个问题：一个值以后还要用，是<strong>重算</strong>一遍，<strong>留</strong>在显存里，还是放在<strong>别的 GPU 的显存</strong>里，用时再取？第 8 讲的 <strong>FSDP</strong> 对权重选了第三种：某一层要用时才把参数 all-gather 进来，用完立刻释放，梯度再做 reduce-scatter。PyTorch 用一个封装把这些全藏了起来；亲手写过这些原语，你就知道它到底在传什么。",
+      "p": "不过，一定要切 batch 吗？也可以把每一层按<strong>宽度</strong>切开，或者按<strong>深度</strong>切，每张卡管几层。课上拿一个 4 层的小网络，用 4 张卡把三种都试了一遍。切 batch 发得最多，每张卡 24&nbsp;MiB，但每步只发一次。切宽度，forward 只发 1.5&nbsp;MiB，却要停四次，每次所有人一起等。切深度只发 0.5&nbsp;MiB，但没轮到的卡只能闲着。"
+    },
+    {
+      "p": "哪种划算，要看线路有多快。B200 读自己的显存是 8,000&nbsp;GB/s，访问同一台机器里的其他卡是 900&nbsp;GB/s，到另一台机器，每个网口只有 50&nbsp;GB/s，慢了 18 倍（H100 上是 9 倍）。所以每层都要停下来等的切法，只能留在机器内部。另外两种可以跨机器：切深度是因为发得少，切 batch 是因为后面几层的梯度可以在前面几层还在计算时就先发出去。NVIDIA 推出 72 张卡共享高速链路的机柜，也是为了这个。"
+    },
+    {
+      "callout": "还剩一个问题没解决：每张卡都存着完整的一份，每个参数 16 bytes，70B 的模型就是 1.12&nbsp;TB。但回头看 all-reduce 的中间那一刻，每张卡其实只负责一片。如果它干脆<strong>只存</strong>这一片呢？第 8 讲就从这里开始。",
       "kind": "key"
     }
   ]

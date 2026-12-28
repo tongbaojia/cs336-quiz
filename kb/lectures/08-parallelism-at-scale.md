@@ -31,7 +31,7 @@ Three scarce resources govern every layout: **memory**, **bandwidth**, and **bat
 ### 1. Networking, Topology & Collectives
 - **The bandwidth cliff:**
   - **Intra-node (8× H100):** NVLink 4.0 + NVSwitch at **450 GB/s unidirectional** (900 GB/s bidirectional) per GPU.
-  - **Inter-node:** 400 Gb/s NDR InfiniBand at **50 GB/s unidirectional** per port (~9× slower per port).
+  - **Inter-node:** 400 Gb/s NDR InfiniBand at **50 GB/s unidirectional** per port (9× slower per port; 18× on a B200, the figure in [Lecture 7](07-parallelism-in-code.md)).
   - **Rack-scale NVLink domain:** GB200 NVL72 connects **72 GPUs** at **900 GB/s unidirectional** (1.8 TB/s bidirectional) per GPU, shifting the cliff from 8 GPUs to 72.
   - Rule of thumb: collectives that run inside every layer stay on the fast side of the cliff; infrequent or small messages can cross it.
 - **Collective primitives** (built in code in [Lecture 7](07-parallelism-in-code.md)):
@@ -67,19 +67,19 @@ Write static memory per parameter as $4 + K$ bytes (2 B BF16 weights + 2 B BF16 
 | **ZeRO-2** | + Gradients | $2 + (2+K)/N$ | 2 (layerwise `RS` + `AG`) | 16.6 GB |
 | **ZeRO-3 / FSDP** | + Weights | $(4+K)/N$ | 3 (2 `AG` weights + 1 `RS` grads) | 1.9 GB |
 
-- **ZeRO-1** exploits the gap inside `all-reduce`: after `reduce-scatter`, each rank owns the summed gradient for its shard, updates its shard, and `all-gather`s updated weights at the exact same $2\times$ #params cost—making ZeRO-1 a free memory win.
+- **ZeRO-1** exploits the gap inside `all-reduce`: after `reduce-scatter`, each rank owns the summed gradient for its shard, updates its shard, and `all-gather`s updated weights at the same $2\times$ #params cost, so the memory saving is free.
 - **ZeRO-2** frees each layer's gradient immediately after reducing it to its owner during backward (same total volume, smaller messages).
 - **ZeRO-3 / FSDP** shards weights as well and fetches them on demand, overlapping the next layer's `all-gather` with the current layer's matmul. Because it wraps blocks generically, it requires minimal model-code changes.
-- **Two limits ZeRO does not solve:** (1) it leaves **activation memory** unsharded, and (2) it remains data parallelism, so it still spends batch size. With global batch fixed, Narayanan et al. measured ZeRO-3 throughput on a 175B model dropping from ~145 to ~45 TFLOP/s per GPU at 1,536 GPUs.
+- **Two limits ZeRO does not solve:** (1) it leaves **activation memory** unsharded, and (2) it remains data parallelism, so it still spends batch size. With the global batch fixed at 1,536, Narayanan et al. (Table 2) measured ZeRO-3 on a 175B model at 144 → 88 → 44 TFLOP/s per GPU on 384 → 768 → 1,536 GPUs.
 
 ### 4. Model Parallelism: Pipeline (Depth) & Tensor (Width)
 Model parallelism keeps weights stationary on their assigned GPUs and communicates **activations** instead.
 - **Pipeline Parallelism (PP, by depth):** Assign contiguous layers across $p$ stages and split the batch into $m$ micro-batches so stages overlap.
-  - **Bubble:** idle-to-useful ratio $\frac{p-1}{m}$ (idle share $\frac{p-1}{m+p-1}$). Small batches hurt sharply: in Narayanan et al.'s 8-stage benchmark, batch 8 fell from ~165 to ~87 TFLOP/s per GPU, while batch 128 lost only ~10%.
+  - **Bubble:** idle-to-useful ratio $\frac{p-1}{m}$ (idle share $\frac{p-1}{m+p-1}$). Small batches hurt sharply: going from 1 to 8 stages in Narayanan et al., batch 8 fell from ~165 to ~87 TFLOP/s per GPU, while batch 128 lost only ~10%.
   - **1F1B:** starts a micro-batch's backward as early as possible; same bubble as GPipe, but caps activation memory at $O(p)$ micro-batches instead of $O(m)$.
   - **Interleaved 1F1B:** gives each GPU $v$ non-contiguous chunks of layers, shrinking the bubble ratio to $\frac{p-1}{vm}$ at $v\times$ point-to-point transfers.
-  - **Zero-bubble pipelining** (Qi et al. 2024): splits backward into activation gradients $B = \partial L/\partial x$ (critical path for the prior stage) and weight gradients $W = \partial L/\partial W$ (no cross-stage dependency), slotting $W$ into bubble gaps.
-  - **Role:** sends only $bsh$ point-to-point activations per stage boundary (~40× less traffic than TP over a 10-layer stage), so it crosses slow inter-node links well at the cost of batch size and complex scheduling.
+  - **Zero-bubble pipelining** (Qi et al. 2024): splits backward into activation gradients $B = \partial L/\partial x$ (critical path for the prior stage) and weight gradients $W = \partial L/\partial W$ (no cross-stage dependency), slotting $W$ into bubble gaps. Reported gain over 1F1B: up to 23% throughput at similar memory and up to 31% with more; the near-zero-bubble schedule needs about twice the activation memory.
+  - **Role:** sends only $bsh$ point-to-point activations per stage boundary (35× less than TP at $t=8$ over a 10-layer stage), so it crosses slow inter-node links well at the cost of batch size and complex scheduling.
 - **Tensor Parallelism (TP, by width, Megatron-LM):** Pairs a **column-parallel** linear layer with a **row-parallel** linear layer so each pair requires one all-reduce:
   - **Column-parallel:** $W_{Q,K,V}$ projections, MLP up-projection (identity forward, `all-reduce` backward).
   - **Row-parallel:** attention output $W_O$, MLP down-projection (`all-reduce` forward, identity backward).
@@ -139,7 +139,7 @@ During training, activations accumulate through forward and release in backward,
 | --- | --- |
 | **OLMo 7B** | FSDP alone (fits intra-node) |
 | **DeepSeek LLM** | ZeRO-1 + TP + SP + 1F1B PP |
-| **DeepSeek-V3** | ZeRO-1 + PP=16 + EP=64 (across 8 nodes via DeepEP, 1F1B A2A overlap), TP=1 |
+| **DeepSeek-V3** | ZeRO-1 + PP=16 + EP=64 (across 8 nodes), TP=1; the DualPipe schedule overlaps `all-to-all` with compute |
 | **Yi / Yi-Lightning** | Yi: ZeRO-1 + TP + PP; Yi-Lightning replaces TP with EP |
 | **Llama 3 405B (pretrain)** | 16,384 GPUs: TP=8, PP=16, DP=128; 400 TFLOP/s/GPU (41% peak) |
 | **Llama 3 405B (131K ctx)** | 16,384 GPUs: TP=8, CP=16, PP=16, DP=8; 380 TFLOP/s/GPU (38% peak) |
@@ -148,7 +148,7 @@ During training, activations accumulate through forward and release in backward,
 | **Qwen3 235B-A22B (Megatron)** | 512 GPUs: TP=2, PP=8, EP=32 |
 | **Nemotron 3 Super (1M ctx)** | GB200: TP=2, CP=64, EP=64; global batch 16 |
 
-- **Patterns:** TP stays $\le 8$; MoEs trade TP for EP (even across nodes with custom libraries like DeepEP); long-context stages swap DP for CP.
+- **Patterns:** TP stays $\le 8$; MoEs trade TP for EP (even across nodes, with custom all-to-all kernels); long-context stages swap DP for CP.
 - **Failures at scale:** Llama 3 recorded **419 unexpected interruptions in 54 days** (~8/day), ~78% from confirmed or suspected hardware faults (faulty GPU 148, HBM3 72, software bug 54, network 35, host maintenance 32). Fast checkpointing and restart are part of the parallelism stack.
 
 ---
@@ -176,14 +176,14 @@ With $p = 4$ stages: $m = 4$ gives $U = 57\%$; $m = 32$ gives $U = 91\%$.
 
 ### Communication Volume: PP vs. TP
 - **PP:** $bsh$ values point-to-point per direction per micro-batch ($2bsh$ fwd + bwd per stage boundary).
-- **TP:** 4 all-reduces per Transformer layer = $8\,b\,s\,h\frac{t-1}{t}$ values per GPU per layer (~40× PP for 10-layer stages).
+- **TP:** 4 all-reduces per Transformer layer = $8\,b\,s\,h\frac{t-1}{t}$ values per GPU per layer (at $t=8$ and 10-layer stages, $70\,bsh$ against $2\,bsh$: 35× PP).
 
 ---
 
 ## Common Pitfalls, Gotchas & Subtle Facts
 
 - **ZeRO-1/2/3 never shrink activations:** only TP+SP, CP, and activation recomputation reduce per-GPU activation memory.
-- **TP across node boundaries destroys throughput:** blocking per-layer all-reduces stall on inter-node links (-43% at TP=16, -66% at TP=32 on 8-GPU nodes).
+- **TP across node boundaries destroys throughput:** blocking per-layer all-reduces stall on inter-node links (another −43% going from TP=8 to 16, and −66% from 16 to 32, on 8-GPU nodes).
 - **Pipeline requires large batches; TP does not:** PP and DP both spend the global batch budget; TP spends none.
 - **Small tensors on large rings are latency-bound:** packing gradients into buckets avoids paying $2(N-1)\alpha$ per tensor.
 - **Topology is not portable:** a TPU torus layout does not transfer naively to a switched GPU cluster (and vice versa).
@@ -194,10 +194,10 @@ With $p = 4$ stages: $m = 4$ gives $U = 57\%$; $m = 32$ gives $U = 91\%$.
 
 - **Previous:** [Lecture 7 — Parallelism in Code](07-parallelism-in-code.md) implements these collectives, DDP, TP, and PP in `torch.distributed` + NCCL.
 - **Next:** [Lecture 9 — Scaling Laws Basics](09-scaling-laws-basics.md) governs the compute/model-size targets that drive cluster sizing.
-- **Foundations:** [Lecture 2 — PyTorch & Resource Accounting](02-pytorch-resource-accounting.md) derives the 16 B/param Adam footprint; [Lecture 4 — Attention Alternatives & MoE](04-attention-alternatives-moe.md) introduces the MoE routing that motivates EP; [Lecture 6 — Kernels & Triton](06-kernels-triton.md) covers single-GPU locality and FlashAttention.
+- **Foundations:** [Lecture 2 — PyTorch & Resource Accounting](02-pytorch-resource-accounting.md) derives the AdamW static footprint (`12 B/param` without an FP32 master copy, `16 B/param` with one); [Lecture 4 — Attention Alternatives & MoE](04-attention-alternatives-moe.md) introduces the MoE routing that motivates EP; [Lecture 6 — Kernels & Triton](06-kernels-triton.md) covers single-GPU locality and FlashAttention.
 - **Downstream:** [Lecture 10 — Inference](10-inference.md) (TP/EP serving & KV-cache parallelism), [Lecture 16 — RLVR](16-alignment-rlvr.md) (distributed rollout vs. training sync), [Lecture 18 — Guest: Dan Fu](18-guest-dan-fu-inference-2026.md) (multi-GPU serving topology).
 - **Unit & Course Maps:** [Unit 2 — Systems](../units/02-systems.md) · [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md) · [Editions 2025 vs 2026](../editions-2025-vs-2026.md).
-- **Assignment:** [Assignment 2: Systems](../assignments.md) (DDP, gradient bucketing, optimizer state sharding).
+- **Assignment:** [Assignment 2: Systems](../assignments.md) (DDP, optimizer state sharding, FSDP, and parallelism calculations).
 
 ---
 

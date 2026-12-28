@@ -21,15 +21,15 @@
 
 ## 2. Core Thesis & Big Picture
 
-Training produces a static DAG of tensor operations and learned weights; **inference** is the live distributed system that converts electricity and silicon into interactive intelligence:
+Training produces a fixed set of weights; **inference** is the live system that runs them for users:
 
 > "You can think of inference as the engine that turns electricity into intelligence." — Dan Fu, `00:05:07--00:05:18` ([05:07](https://www.youtube.com/watch?v=9EEm4iMAF5s&t=307s))
 
-Fu's thesis is **full-stack co-design**: bottlenecks propagate across organizational boundaries—from cluster traffic routing and OS-style KV caching down to streaming-multiprocessor (SM) instruction scheduling and back up into model architecture and training. The talk develops this in three acts:
+Fu's thesis is **full-stack co-design**: improving one layer moves the bottleneck to another, so cluster routing, GPU kernels, and model architecture have to be designed together. The talk develops this in three acts:
 
 1. **Production inference systems & traffic structure** — token lifetime, workload distributions, prefill/decode disaggregation, the HBM→DRAM→SSD KV hierarchy, production-only failure modes, and cache-aware prefill routing.
 2. **Decode megakernels** — fusing across operators into a persistent CUDA/ThunderKittens kernel that treats a GPU's SMs as a distributed scheduler and overlaps HBM loads with compute.
-3. **Parcae (stable looped transformers)** — adding recurrence $T$ as a third scaling axis alongside parameters $N$ and data $D$, stabilized via spectral-radius control ($\rho(A) < 1$) to cut weight memory and unlock nonlinear inference gains.
+3. **Parcae (stable looped transformers)** — adding recurrence $T$ as a third scaling axis alongside parameters $N$ and data $D$, stabilized via spectral-radius control ($\rho(A) < 1$) to cut weight memory.
 
 ---
 
@@ -52,7 +52,7 @@ Serving design starts from the **workload distribution**, not an imaginary avera
 ### 3.2 Prefill vs. Decode Asymmetry, Disaggregation & Hardware Topology
 - **Prefill** (`00:14:20--00:14:57`): processes all unseen prompt tokens in parallel (e.g., 10,000 tokens in, 1 token out)—identical to a training forward pass without backward. High arithmetic intensity; **compute-bound**.
 - **Decode** (`00:14:57--00:15:40`, `00:20:14--00:20:25`): generates 1 token/step sequentially (or ~3–4 tokens/step under speculative decoding). Small-batch decode performs minimal arithmetic while streaming full weights and KV state from HBM; **memory-bandwidth-bound**.
-- **Prefill/decode disaggregation** (`00:19:58--00:21:52`): placing prefill and decode on separate worker pools prevents long prefills from stalling interactive decode and enables heterogeneous hardware specialization (Fu cites NVIDIA pairing GPUs for prefill with acquired Groq LPU chips for decode, alongside OpenAI–Cerebras and SambaNova).
+- **Prefill/decode disaggregation** (`00:19:58--00:21:52`): placing prefill and decode on separate worker pools prevents long prefills from stalling interactive decode and enables heterogeneous hardware specialization (Fu's example is NVIDIA planning to pair its GPUs for prefill with Groq LPU chips for decode; Fu says NVIDIA "bought" Groq, while the December 2025 deal was [reported](https://www.cnbc.com/2025/12/24/nvidia-buying-ai-chip-startup-groq-for-about-20-billion-biggest-deal.html) as a technology license plus hiring. Fu also mentions OpenAI–Cerebras and SambaNova).
 - **Large-scale sharding & fault tolerance** (`00:19:03--00:19:58`, `00:29:56--00:31:29`): trillion-parameter models on 280 GB-class GPUs require tensor parallelism (TP) or MoE expert parallelism (EP); 72-GPU Grace Blackwell **NVL72** domains and million-token contexts (context parallelism) make single-GPU and NVLink cable failures a first-order reliability problem.
 
 ### 3.3 Continuous Batching, Prefix Reuse & the KV Memory Hierarchy
@@ -69,7 +69,7 @@ At trillions of tokens/day, defects occurring at $\le 0.001\%$ surface reliably 
 - **Takeaway:** production observability must monitor token repetition, completion-length shifts, language distributions, NaN rates, and replayable request traces—not just crashes.
 
 ### 3.5 Cache-Aware Prefill Routing
-In multi-turn traffic (e.g., ~10 turns/conversation $\implies$ ~10% fresh cold prompts with thousands of uncached tokens vs. ~90% warm follow-ups), co-scheduling cold misses and warm turns on the same prefill pool creates head-of-line interference (`00:31:31--00:33:37`). A ~2-line router splitting low-cache-hit cold prefills and high-cache-hit warm prefills across separate prefill pools yields **up to 40% faster serving** (measured by Together as sustainable QPS over an already disaggregated baseline):
+In multi-turn traffic (e.g., ~10 turns/conversation $\implies$ ~10% fresh cold prompts with thousands of uncached tokens vs. ~90% warm follow-ups), co-scheduling cold misses and warm turns on the same prefill pool creates head-of-line interference (`00:31:31--00:33:37`). A ~2-line router splitting low-cache-hit cold prefills and high-cache-hit warm prefills across separate prefill pools yields **up to 40% faster serving** in the talk. Together's post on the method, [cache-aware prefill–decode disaggregation](https://www.together.ai/blog/cache-aware-disaggregated-inference), reports up to 35–40% more sustainable requests per second than ordinary disaggregation, on B200 GPUs with a synthetic coding-agent workload:
 
 > "send it to one set of GPUs so that those can all process things together and then send all my other warm requests to another set of prefill nodes. Turns out if you do this you can get up to 40% faster serving" — `00:33:01--00:33:26`
 
@@ -77,14 +77,14 @@ In multi-turn traffic (e.g., ~10 turns/conversation $\implies$ ~10% fresh cold p
 Operator-per-kernel execution leaves SMs idle due to kernel launch/teardown gaps, HBM round-trips for intermediates, dependency bubbles, and **tail effects** across the GPU's many SMs:
 > "on a H100 there's 132 of these. On the B200 there's I think 148 etc." — `00:36:15--00:36:30`
 
-A **megakernel** (Stanford + Together collaboration; demonstrated on a **Llama-1B** layer/model, `00:34:25--00:34:32`, `00:38:30--00:38:42`) treats the GPU as a distributed system of SMs: one persistent kernel schedules fine-grained sub-operator instructions via a virtualized shared-memory orchestrator and overlaps memory loads with compute (`00:38:42--00:40:40`):
+A **megakernel** (Stanford + Together collaboration; demonstrated on a **Llama-1B** layer/model, `00:34:25--00:34:32`, `00:38:30--00:38:42`) treats the GPU as a distributed system of SMs: one persistent kernel runs a sequence of sub-operator instructions, planned ahead of time, and overlaps memory loads with compute (`00:38:42--00:40:40`; [blog post](https://hazyresearch.stanford.edu/blog/2025-05-27-no-bubbles)):
 1. Start loading the KV cache while Q/K/V projection and RoPE are still executing.
 2. Prefetch output-projection ($W_O$) weights before attention finishes.
 3. Begin reductions as soon as partial dependencies complete.
 
 Implemented with **ThunderKittens** (`00:40:42--00:40:56`), Fu reports:
 - **30–70% speedups** on an attention inference kernel (`00:38:25--00:38:30`).
-- **72% H100 HBM bandwidth utilization** on the shown decode benchmark (`00:41:11--00:41:32`; Fu notes subsequent numbers improved further—the original Llama-1B blog post reached 78%).
+- **72% H100 HBM bandwidth utilization** on the shown decode benchmark (`00:41:11--00:41:32`). The May 2025 blog post reports 78% for Llama-3.2-1B with a single sequence, where vLLM and SGLang reach at most 50%.
 
 **Limits & engineering tradeoffs** (Q&A):
 - **Extreme labor cost** (`01:03:42--01:04:44`): one skilled kernel engineer over a full year covers roughly **1 hardware target, 2–3 models, and batch sizes 1–16** ("You go batch size 17, you're like, nope, start over."). Automated compilers remain an open challenge.
@@ -97,12 +97,12 @@ Implemented with **ThunderKittens** (`00:40:42--00:40:56`), Fu reports:
 
 **Residual dynamical-system stabilization (`00:46:38--00:52:37`):** Observing that per-step residual deltas are empirically small, Parcae isolates transformer nonlinearities (attention, FFN, activations) into $R(h_t, x)$ and analyzes the linearized pathway $h_{t+1} = Ah_t + Bx + R(h_t, x)$. Dropping $R$ gives $h_T = A^T h_0 + \sum_{i=0}^{T-1} A^i B x$, whose stability is governed by the **spectral radius** $\rho(A) = \max_j \lvert\lambda_j(A)\rvert$:
 - Prior designs chose $A = I$ (marginally stable) or unconstrained learnable $A$ (unstable).
-- Drawing on SSM theory, Parcae parameterizes $A$ as "effectively a negative diagonal matrix" (`00:51:29--00:51:40`—i.e., negative continuous-time eigenvalues that discretize inside the unit disk so $\rho(A) < 1$ and $A^T \to 0$; the talk does not write the exact closed-form reparameterization) and applies a simple linear norm to $B$ (applied once per input injection, not exponentiated).
-- **Result (`00:51:55--00:54:13`):** stable loss curves even at **`lr = 6e-4`** (where the unconstrained baseline's state norm blows up to **$10^{19}$**), outperforming prior Recurrent Depth models and a strong fixed-depth NanoChat-style baseline.
+- Drawing on SSM theory, Parcae parameterizes $A$ as "effectively a negative diagonal matrix" (`00:51:29--00:51:40`—i.e., negative continuous-time eigenvalues that discretize inside the unit disk so $\rho(A) < 1$ and $A^T \to 0$; the [paper](https://arxiv.org/abs/2604.12946) uses $A = \mathrm{diag}(-\exp(a))$ with learned $a$ and $\bar{A} = \exp(\Delta A)$, so every eigenvalue lies in $(0,1)$ by construction) and applies a simple linear norm to $B$ (applied once per input injection, not exponentiated).
+- **Result (`00:51:55--00:54:13`):** stable loss curves even at **`lr = 6e-4`** (where the unconstrained baseline's state norm blows up to **$10^{19}$**), outperforming prior Recurrent Depth models and a strong fixed-depth NanoChat-style baseline. The paper reports up to 6.3% lower validation perplexity than earlier looped models, and a 770M Parcae roughly matching a 1.3B Transformer trained on the same data. The stability guarantee covers only the linear part; at 1.3B the authors still hit late loss spikes, fixed by one extra normalization before the loop.
 
 **Recurrence scaling & inference benefits:**
 - **Scaling laws (`00:54:13--00:59:30`):** Holding $N$ fixed across IsoFLOP curves, optimal loop count $T$ shifts **upward** with training data $D$ ("down and to the right" power law). At fixed $N$ and equal training FLOPs, allocating compute to more loop iterations yields lower validation loss than fixed depth. Preliminary 3D $(N, D, T)$ fits suggest scaling all three jointly, though practical allocation depends on deployment constraints (`01:06:35--01:07:54`).
-- **Nonlinear inference gains (`01:02:09--01:03:25`):** Fewer unique parameters free HBM for KV cache, cut required GPU count and cross-GPU communication, and could eventually cross hardware capacity thresholds—keeping a compact loop resident in a megakernel or on-chip SRAM (e.g., ~250 MB LPUs; still aspirational as blocks are not yet small enough).
+- **Inference gains (`01:02:09--01:03:25`):** Fewer unique parameters free HBM for KV cache, cut required GPU count and cross-GPU communication, and could eventually cross hardware capacity thresholds—keeping a compact loop resident in a megakernel or on-chip SRAM (e.g., ~250 MB LPUs; still a hope, as blocks are not yet small enough). One catch the talk does not cover: each loop iteration normally keeps its own KV cache, so the cache grows with $T$ unless iterations share it, as the same lab's later paper [BeNice!](https://arxiv.org/abs/2610.31633) proposes.
 - **Post-hoc looping caveat (`01:00:46--01:01:58`):** Repeating 2–3 layers of a pretrained Qwen model improved math benchmarks without retraining, but Fu explicitly stressed the mechanism is unexplained and under investigation.
 
 ### 3.8 Hardware–Model–Workload Co-Design
@@ -124,7 +124,7 @@ Implemented with **ThunderKittens** (`00:40:42--00:40:56`), Fu reports:
 | $h_{t+1} = A h_t + B x + R(h_t, x)$ | Residual dynamical-system decomposition used in Parcae's stability analysis. |
 | $h_T = A^T h_0 + \sum_{i=0}^{T-1} A^i B x$ | Closed-form linearized trajectory ($R=0$), showing $A^T$ governs stability while $B$ enters linearly. |
 | $\rho(A) = \max_j \lvert\lambda_j(A)\rvert < 1$ | Discrete spectral-radius stability condition so powers $A^T \to 0$ instead of exploding exponentially. |
-| $C_{\text{train}} \propto N D T$ | Approximate training-FLOP scaling when most parameters $N$ reside inside a block looped $T$ times over $D$ tokens. |
+| $C_{\text{train}} \propto N D T$ | Not from the talk: approximate training-FLOP scaling when most parameters $N$ reside inside a block looped $T$ times over $D$ tokens. |
 
 **Worked numerical example (stability, from the talk at `00:50:39--00:50:49`):** For a scalar $A = 2$ looped $T = 16$ times, $A^{16} = 2^{16} = 65{,}536$—showing why even modest eigenvalues above 1 cause hidden states and losses to explode over repeated iterations.
 
@@ -162,9 +162,9 @@ There are **no official code files** for Spring 2026 Lecture 18 in `stanford-cs3
 - **Unit home:** [Unit 2: Systems](../units/02-systems.md).
 - **Inference foundations:** [Lecture 10 — Inference](10-inference.md) (KV caching, prefill/decode intensity, speculative decoding, continuous batching, PagedAttention)
 - **Architectures & MoE:** [Lecture 03 — Architectures & Hyperparameters](03-architectures-hyperparameters.md) (GQA/MLA, attention variants & KV reduction) and [Lecture 04 — Mixture of Experts](04-attention-alternatives-moe.md) (active vs. total params, routing & expert serving)
-- **GPU hardware & rooflines:** [Lecture 05 — GPUs](05-gpus.md) (H100/B200 SMs, HBM bandwidth, arithmetic intensity)
+- **GPU hardware & rooflines:** [Lecture 05 — GPUs & TPUs](05-gpus.md) (H100/B200 SMs, HBM bandwidth, arithmetic intensity)
 - **Kernels & fusion:** [Lecture 06 — Kernels & Triton](06-kernels-triton.md) (FlashAttention tiling, SRAM vs. HBM, kernel fusion)
-- **Parallelism & collectives:** [Lecture 07](08-parallelism-at-scale.md) & [Lecture 08](07-parallelism-in-code.md) (TP, EP, context parallelism, NCCL latency)
+- **Parallelism & collectives:** [Lecture 07 — Parallelism in Code](07-parallelism-in-code.md) & [Lecture 08 — Parallelism at Scale](08-parallelism-at-scale.md) (TP, EP, context parallelism, NCCL latency)
 - **Scaling laws:** [Lecture 09](09-scaling-laws-basics.md) & [Lecture 11](11-scaling-laws-details.md) (extending $(N, D)$ scaling with recurrence $T$)
 - **Edition & companion guest lecture:** [2025 vs. 2026](../editions-2025-vs-2026.md) · [Lecture 19 (S2025 Guest Status)](19-guests-without-recordings.md).
 - **Assignments:** [Assignments Guide](../assignments.md) — connects directly to **Assignment 2 (Systems: profiling & Triton FlashAttention-2)** and **Assignment 3 (Scaling laws)**.
@@ -177,4 +177,7 @@ There are **no official code files** for Spring 2026 Lecture 18 in `stanford-cs3
 - **Community notes:** [narain1, Spring 2026](https://github.com/narain1/stanford-cs336-2026-notes/blob/main/lecture-18.md)
 - **Spring 2026 transcript:** [hqhq1025/ai-course-notes](https://github.com/hqhq1025/ai-course-notes/tree/main/cs336-2026/lecture18)
 - **Companion essay:** [Chapter 18](https://tongbaojia.github.io/cs336-quiz/book.html#l-18)
+- **Together AI:** [Cache-aware prefill–decode disaggregation](https://www.together.ai/blog/cache-aware-disaggregated-inference) · [Parcae](https://www.together.ai/blog/parcae)
+- **Hazy Research (Stanford):** [Look Ma, No Bubbles!](https://hazyresearch.stanford.edu/blog/2025-05-27-no-bubbles) (the Llama-1B megakernel)
+- **Paper:** [Parcae, arXiv:2604.12946](https://arxiv.org/abs/2604.12946)
 - **Video:** [Dan Fu, Spring 2026 guest lecture](https://www.youtube.com/watch?v=9EEm4iMAF5s)

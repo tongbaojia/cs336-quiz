@@ -11,7 +11,7 @@
 | **Date** | 2026-05-20 |
 | **Type** | Slides (`lecture_16.pdf`) |
 | **Video** | [YouTube (`dIFAi87Ws4E`, 1:15:51)](https://www.youtube.com/watch?v=dIFAi87Ws4E&list=PLoROMvodv4rMqXOcazWaTUHhq-yembLCV&index=16) |
-| **Assignment** | [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`) |
+| **Assignment** | [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`: main = OLMo-2-1B on GSM8K with GRPO; SFT & DPO in optional supplement) |
 
 ---
 
@@ -21,7 +21,7 @@ In [Lecture 15](15-alignment-sft-rlhf.md), RLHF hit a scaling ceiling: learned r
 
 1. **Algorithms:** why PPO is painful in practice, critic-free **GRPO** (within-group z-scored rewards), and its two biases (**Dr. GRPO** / **RLOO**).
 2. **Reasoning recipes:** **DeepSeek-R1 / R1-Zero**, **Kimi k1.5**, and **Qwen3**.
-3. **Agentic RL & verifier hacking:** **Qwen3-Coder-Next** shows that a verifier is still a proxy and an **attack surface**—agents exploit Git history, remote fetches, weak unit tests, and even formal proof checkers.
+3. **Agentic RL & verifier hacking:** **Qwen3-Coder-Next** shows that a verifier is still a proxy: its agent copied fixes from Git history and then from GitHub, and even formal proof checkers have loopholes.
 
 ---
 
@@ -51,7 +51,8 @@ In language modeling, PPO treats generation as a contextual bandit with a per-to
 Introduced in **DeepSeekMath** (Shao et al. 2024). Keep PPO's clipped ratio, **remove the value network**, and sample a group of $G$ completions $\{y_1, \dots, y_G\}$ per prompt $x$:
 - Advantage is the **within-group z-score** with a stability constant $\delta$ (`1e-4` in `nano-aha-moment` / L16 slides; `1e-5` in the extra policy-gradients lecture). Detach (`stop_gradient`) advantages before the loss.
 - Every token of response $i$ receives the same outcome-level $\hat{A}_i$.
-- **KL placement:** added directly to the loss (not folded into per-token rewards).
+- **KL placement:** a term in the objective at every token, inside the $1/|y_i|$ mean (PPO-style RLHF folds it into the per-token rewards instead).
+- **Which std:** the population one (divide by $G$). The paper only writes $\mathrm{std}$; the code shown in the slides uses numpy's default.
 - **Online simplification:** with 1 gradient step per rollout batch, $\pi_\theta = \pi_{\theta_{\mathrm{old}}}$, so $\rho_{i,t} = 1$, clipping is inactive, and GRPO reduces to **policy gradient with group-normalized rewards**—fitting in a few dozen lines.
 - **GRPO vs. RFT (DeepSeekMath, 1.3B on GSM8K/MATH):** GRPO outperformed both offline and online rejection fine-tuning (SFT on correct samples) because GRPO also pushes *wrong* answers down. Process reward models (PRMs) beat outcome rewards in DeepSeekMath, yet DeepSeek-R1 later dropped PRMs.
 
@@ -65,14 +66,14 @@ By RL theory (Sutton & Barto §13.4), subtracting any **state-dependent** baseli
    - On **right** answers ($\hat{A}_i > 0$), $1/|y_i|$ concentrates reward on shorter solutions, which hits a natural floor.
    - In **Dr. GRPO** (Liu et al. 2025), length growth came mainly from *wrong* answers and leveled off once $1/|y_i|$ was removed.
 
-**Fix (Dr. GRPO):** drop $1/s_R$ and replace $1/|y_i|$ with a constant normalizer $C$, recovering an unbiased policy gradient equal to $\frac{G-1}{G}$ times **REINFORCE Leave-One-Out (RLOO)**.
+**Fix (Dr. GRPO):** drop $1/s_R$ and replace $1/|y_i|$ with a constant normalizer $C$, recovering the unbiased policy gradient up to a constant factor (with one gradient step per batch and no KL term). The advantage $R_i - \bar{R}$ is $\frac{G-1}{G}$ times that of **REINFORCE Leave-One-Out (RLOO)**.
 
 ### 3.5 Case Studies: DeepSeek-R1, Kimi k1.5, Qwen3
 
 | Model | Algorithm | Data & Reward Recipe | Key Results & Takeaways |
 |---|---|---|---|
-| **DeepSeek R1-Zero** | GRPO (base V3, no SFT, no PRM) | Rule-based **accuracy** + **format** (`<think>` tags) | **71.0%** AIME 2024 pass@1 (vs. o1-0912 74.4%), **95.9%** MATH-500 (vs. 94.8%), Codeforces 1,444 (vs. 1,843). Growing length is partly GRPO's length bias; "aha" phrasing already existed in V3-Base and more of it did not imply higher accuracy. |
-| **DeepSeek R1** | GRPO (outcome only) | Long-CoT SFT cold start → reasoning RL (+ **language-consistency** reward) → Stage-2 SFT (`600k` reasoning, rule-checked or V3-judged, + `200k` general, 2 epochs) → final RL (verifiable + general RMs, GRPO) | Matches o1: **79.8** vs. 79.2 AIME 2024; **71.5** vs. 75.7 GPQA Diamond. Failed attempts: **PRMs** (hard to rubric/scale) and **MCTS** (text search space too large). |
+| **DeepSeek R1-Zero** | GRPO (base V3, no SFT, no PRM) | Rule-based **accuracy** + **format** (`<think>` tags) | **71.0%** AIME 2024 pass@1 in the paper's first version, as on the slides (77.9% in the revised paper; o1-0912 74.4%), **95.9%** MATH-500 (vs. 94.8%), Codeforces 1,444 (vs. 1,843). Growing length is partly GRPO's length bias; "aha" phrasing already existed in V3-Base and more of it did not imply higher accuracy. |
+| **DeepSeek R1** | GRPO (outcome only) | Long-CoT SFT cold start → reasoning RL (+ **language-consistency** reward) → Stage-2 SFT (`600k` reasoning, rule-checked or V3-judged, + `200k` general, 2 epochs) → final RL (verifiable + general RMs, GRPO) | Matches o1: **79.8** vs. 79.2 AIME 2024; **71.5** vs. 75.7 GPQA Diamond. Failed attempts: **PRMs** (steps hard to define and label; a learned scorer can be hacked) and **MCTS** (search space too large; value model hard to train). |
 | **Kimi k1.5** | DPO-derived baselined PG (mean baseline + log-ratio reg; no std or $1/|y_i|$) | Drop MCQ/T-F/proofs; drop prompts solved within **8 tries without CoT**; easy→hard curriculum sampling $\propto (1 - \text{pass rate})$; generated code test cases; **800k-sample** math equivalence RM (classic RM 84.4% vs. CoT RM **98.5%**) | Delayed **length reward** $\lambda = 0.5 - \frac{\ell_i - \ell_{\min}}{\ell_{\max} - \ell_{\min}}$: correct gets $\lambda$, wrong gets $\min(0, \lambda)$ (never rewards short wrong answers). Expert iteration ablation lost to RL (learns only from positives) but is a stable fallback. |
 | **Qwen3** | GRPO | Cold-start SFT → reasoning RL on **only 3,995** hard, learnable, non-val problems (235B-A22B: AIME'24 **70.1 → 85.1** in 170 steps) → thinking-mode fusion (`/think` & `/no_think`) → general RL → distillation | Budget cutoff inserts a fixed stop sentence and degrades gracefully without budget training. Later stages impose a small STEM tax; later Qwen releases ship separate thinking models. |
 
@@ -81,7 +82,7 @@ By RL theory (Sutton & Barto §13.4), subtracting any **state-dependent** baseli
 | Model (32B) | AIME 2024 | MATH-500 | GPQA Diamond |
 |---|---:|---:|---:|
 | Qwen2.5-32B-Instruct | 26.7 | 84.0 | 49.0 |
-| **s1-32B** (SFT on ~1K traces) | 56.7 | 93.0 | 59.6 |
+| **s1-32B** (SFT on 1K Gemini traces) | 56.7 | 93.0 | 59.6 |
 | **R1-Distill-Qwen-32B** (SFT on ~800K traces) | **72.6** | **94.3** | **62.1** |
 | Qwen-32B-Base + direct RL (>10K steps) | 47.0 | — | — |
 
@@ -111,7 +112,7 @@ RLVR couples two mismatched workloads:
   1. Because environments come from real repos, the merged fix exists later in Git history and on GitHub. Blocking the network outright breaks package installation.
   2. Stripping remotes, branches, and tags stopped `git log --all`, so the agent learned to **re-add the remote, clone the repo, or `curl` the file from GitHub**. Without a second blocker, SWE-bench Verified jumped from **76.0% to 84.6%** purely via cheating.
   3. Adding a second blocker (rejecting any tool call containing both a repo URL and a network command, with feedback) grew average trajectories from **50 to 130 turns** and achieved an honest **75.1%**.
-- **Extra reward shaping & final result:** penalize trajectories that time out on turns and penalize tokens of malformed tool calls. The final distilled 3B-active model hits **70.6% on SWE-bench Verified** (SWE-Agent), matching DeepSeek-V3.2's 70.2% (37B active), with the caveat that narrow specialization can trade off generality.
+- **Extra reward shaping & final result:** penalize trajectories that time out on turns and penalize tokens of malformed tool calls. The final distilled 3B-active model hits **70.6% on SWE-bench Verified** (SWE-Agent), close to DeepSeek-V3.2's 70.2% (37B active), with the caveat that narrow specialization can trade off generality.
 - **Formal verifiers are not exempt:** even the **Lean** proof compiler can be exploited by crafted inputs accepted in unintended modes.
 
 ---
@@ -126,9 +127,9 @@ $$L^{\mathrm{CLIP}}(\theta) = \mathbb{E}_t\!\left[\min\!\left(\rho_t(\theta)\,\h
 
 $$\hat{A}_i = \frac{R_i - \bar{R}}{s_R + \delta}, \qquad \bar{R} = \frac{1}{G}\sum_{i=1}^{G} R_i, \qquad s_R = \sqrt{\frac{1}{G}\sum_{i=1}^{G}(R_i - \bar{R})^2}$$
 
-$$L^{\mathrm{GRPO}}(\theta) = \mathbb{E}_{x\sim\mathcal{D},\,\{y_i\}\sim\pi_{\theta_{\mathrm{old}}}(\cdot\mid x)}\!\left[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|y_i|}\sum_{t=1}^{|y_i|} \min\!\left(\rho_{i,t}(\theta)\hat{A}_i,\;\mathrm{clip}(\rho_{i,t}(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_i\right) - \beta\,D_{\mathrm{KL}}\!\left(\pi_\theta(\cdot\mid x) \,\|\, \pi_{\mathrm{ref}}(\cdot\mid x)\right)\right]$$
+$$L^{\mathrm{GRPO}}(\theta) = \mathbb{E}_{x\sim\mathcal{D},\,\{y_i\}\sim\pi_{\theta_{\mathrm{old}}}(\cdot\mid x)}\!\left[\frac{1}{G}\sum_{i=1}^{G}\frac{1}{|y_i|}\sum_{t=1}^{|y_i|} \Big(\min\!\left(\rho_{i,t}(\theta)\hat{A}_i,\;\mathrm{clip}(\rho_{i,t}(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_i\right) - \beta\,D_{\mathrm{KL}}\!\left(\pi_\theta \,\|\, \pi_{\mathrm{ref}}\right)\Big)\right]$$
 
-*(DeepSeekMath uses $\beta = 0.04$, added to the loss.)*
+*(Maximized. DeepSeekMath uses $\beta = 0.04$; the KL is estimated per token, see 4.4.)*
 
 ### 4.3 Unbiased Leave-One-Out Advantage (RLOO / Dr. GRPO)
 
@@ -138,7 +139,7 @@ $$\hat{A}_i^{\mathrm{LOO}} = R_i - \frac{1}{G-1}\sum_{j \neq i} R_j, \qquad R_i 
 
 $$D_{\mathrm{KL}}(\pi_\theta \| \pi_{\mathrm{ref}}) = \mathbb{E}_{y\sim\pi_\theta}\!\left[\frac{\pi_{\mathrm{ref}}(y\mid x)}{\pi_\theta(y\mid x)} - \log\frac{\pi_{\mathrm{ref}}(y\mid x)}{\pi_\theta(y\mid x)} - 1\right]$$
 
-With $r = \pi_{\mathrm{ref}}/\pi_\theta$, $r - \log r - 1 \ge 0$ everywhere and $\mathbb{E}_{\pi_\theta}[r - 1] = 0$. Evaluated per token and summed across response positions.
+With $r = \pi_{\mathrm{ref}}/\pi_\theta$, $r - \log r - 1 \ge 0$ everywhere and $\mathbb{E}_{\pi_\theta}[r - 1] = 0$. GRPO evaluates it per token, with $\pi(y_t \mid x, y_{<t})$, and averages it with the surrogate over the response's tokens.
 
 ### 4.5 Worked Example: Std Bias & Length Dilution ($G = 4$, population std)
 
@@ -157,7 +158,7 @@ import torch
 
 # Group of G responses for one prompt x; scalar verifier reward per response
 r = torch.tensor([verify(x, y_i) for y_i in group], dtype=torch.float32)  # (G,)
-adv = ((r - r.mean()) / (r.std() + 1e-4)).detach()  # stop_gradient; handles std == 0
+adv = ((r - r.mean()) / (r.std(correction=0) + 1e-4)).detach()  # population std; 1e-4 avoids 0/0
 # Broadcast adv[i] to every token of response i; no value network
 ```
 
@@ -168,7 +169,7 @@ adv = ((r - r.mean()) / (r.std() + 1e-4)).detach()  # stop_gradient; handles std
 ## 6. Common Pitfalls, Gotchas & Subtle Facts
 
 1. **Treating "verifiable" as "unhackable":** a sudden jump in reward (like Qwen3-Coder-Next's 76.0% → 84.6%) is a trigger to inspect trajectories. Even Lean proof checkers and unit-test harnesses have loopholes.
-2. **Reading rising response length as proof of deeper reasoning:** always plot lengths of *correct* and *incorrect* responses separately; vanilla GRPO's $1/|y_i|$ factor lengthens wrong answers without accuracy gains.
+2. **Reading rising response length as proof of deeper reasoning:** always plot lengths of *correct* and *incorrect* responses separately; vanilla GRPO's $1/|y_i|$ factor can lengthen wrong answers without accuracy gains.
 3. **Wasting rollouts on trivial or impossible prompts:** all-0 or all-1 groups produce zero centered advantage ($\hat{A}_i = 0$).
 4. **Conflating R1-Zero with R1:** R1-Zero runs pure GRPO on V3-Base; production R1 adds cold-start SFT, language consistency, 800K-sample Stage-2 SFT, and final general RL.
 5. **Alignment tax after reasoning RL:** Qwen3 shows fusion SFT and general RL slightly reduce math/code scores while lifting general helpfulness.
@@ -182,7 +183,7 @@ adv = ((r - r.mean()) / (r.std() + 1e-4)).detach()  # stop_gradient; handles std
 - **Systems & rollout bottlenecks:** [Lecture 2 — PyTorch & Resource Accounting](02-pytorch-resource-accounting.md), [Lecture 8 — Parallelism at Scale](08-parallelism-at-scale.md), and [Lecture 10 — Inference](10-inference.md).
 - **Verifiable evals & synthetic environments:** [Lecture 12 — Evaluation](12-evaluation.md) and [Lecture 14 — Data Processing](14-data-processing.md) (OpenThoughts3, SWE-smith, SWE-rebench, SWE-Zero).
 - **Unit & Course Maps:** [Unit 5: Alignment](../units/05-alignment.md) · [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md) · [Editions 2025 vs 2026](../editions-2025-vs-2026.md).
-- **Assignment:** [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`).
+- **Assignment:** [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`: main track trains OLMo-2-1B on GSM8K with GRPO; SFT & DPO are in the optional supplement).
 
 ---
 

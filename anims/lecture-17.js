@@ -21,7 +21,7 @@
         `Slice the image into non-overlapping ${P}×${P} patches: ${side}×${side} = ${N} patches. ` +
           (P === 14 ? "Halving P from 28 to 14 multiplies the patch count by 4×." : "Try P = 14 to see how halving the patch size multiplies tokens by 4×."),
         `Flatten each ${P}×${P}×3 patch into a vector of ${fmt(patchDim)} numbers. Every patch becomes one slot in a 1D sequence of length ${N}.`,
-        `Multiply every patch vector by one learned matrix E (${d}×${fmt(patchDim)}) and add a position embedding. Total numbers: ${N}×${d} = ${fmt(projTotal)} (more than 338,688 raw pixels—projection loses nothing).`,
+        `Multiply every patch vector by one learned matrix E (${d}×${fmt(patchDim)}) and add a position embedding. Total numbers: ${N}×${d} = ${fmt(projTotal)} (more than the 338,688 raw values, so nothing has to be lost).`,
         `All ${N} tokens enter a bidirectional transformer (no causal mask): every patch attends to every other, giving ${N}² = ${fmt(attn)} attention pairs` +
           (P === 14 ? " (16× more than P = 28's 20,736)." : " (16× fewer than P = 14's 331,776)."),
       ];
@@ -145,7 +145,7 @@
   // ---------- 2. contrast: CLIP softmax vs SigLIP independent sigmoid ----------
   ANIMS.contrast = {
     title: "CLIP vs. SigLIP: coupled softmaxes against independent pairs",
-    note: "Four image-caption pairs (N = 4) split across two devices (2 pairs each). Real runs use N = 32,768. In SigLIP, rotating caption blocks lets each device score off-diagonal negatives without ever materializing the full N×N matrix.",
+    note: "Four image-caption pairs (N = 4) split across two devices (2 pairs each). Real runs use N = 32,768. In SigLIP, rotating caption blocks lets each device score the remaining negatives without ever holding the full N×N matrix.",
     controls: [{ key: "mode", label: "Loss", values: ["clip", "siglip"], init: "siglip", fmt: m => m === "clip" ? "CLIP (softmax)" : "SigLIP (sigmoid)" }],
     size: narrow => narrow ? [340, 446] : [680, 326],
     steps({ mode }, narrow) {
@@ -153,16 +153,16 @@
       const W = narrow ? 340 : 680;
       const say = isSig ? [
         "Encode 4 images and 4 captions, normalize to unit length, and form cosine similarities S_ij. Diagonal cells (green) are true pairs; off-diagonal cells are negatives.",
-        "SigLIP turns every cell into its own binary yes/no question: z_ij = +1 on the diagonal, −1 elsewhere. There is no row or column softmax—all 16 cells score independently.",
-        "With N = 32,768, negatives outnumber positives 32,767 to 1. Starting bias b = −10 predicts 'no' at init, cutting starting loss per image from 22,713 (b = 0) down to 11.5.",
-        "Split across 2 devices (2 pairs each). In pass 1, Device 0 scores its local 2×2 block (I1–2 × T1–2) and Device 1 scores its own (I3–4 × T3–4)—no global sync needed.",
-        "In pass 2, caption blocks swap between devices so each scores its off-diagonal 2×2 block and adds it to the sum. No device ever holds the full N×N matrix, and batch size decouples from the loss.",
+        "SigLIP turns every cell into its own binary yes/no question: z_ij = +1 on the diagonal, −1 elsewhere. There is no row or column softmax, so all 16 cells are scored independently.",
+        "With N = 32,768, negatives outnumber positives 32,767 to 1. A starting bias of b = −10 says 'no' to everything, which cuts the starting loss per image from 22,713 (b = 0) to 11.5.",
+        "Split across 2 devices (2 pairs each). In pass 1, Device 0 scores its local 2×2 block (I1–2 × T1–2) and Device 1 scores its own (I3–4 × T3–4). Neither needs the other's data yet.",
+        "In pass 2, caption blocks swap between devices so each scores its off-diagonal 2×2 block and adds it to the sum. No device ever holds the full N×N matrix.",
       ] : [
         "Encode 4 images and 4 captions, normalize to unit length, and form cosine similarities S_ij / τ. Diagonal cells (green) are true pairs; off-diagonal cells are negatives.",
         "CLIP runs a 4-way softmax across every row (image picks its caption) and every column (caption picks its image): 2N = 8 coupled classification tasks.",
-        "Every probability depends on all N entries in its row or column. Changing N changes the task itself (guessing is ln 4 = 1.4 nats here, ln 32,768 = 10.4 nats in CLIP), so small batches degrade CLIP.",
-        "Split across 2 devices (2 pairs each). Because row and column softmaxes need all 4 captions and all 4 images before any loss exists, devices must all-gather embeddings first.",
-        "After all-gather, devices materialize full rows/columns of the N×N matrix to normalize the softmax. Memory scales as O(N²), coupling batch size tightly to both optimization and hardware.",
+        "Every probability depends on all N entries in its row or column. Changing N changes the task itself: guessing costs ln 4 = 1.4 nats here and ln 32,768 = 10.4 nats in CLIP. Small batches make it too easy.",
+        "Split across 2 devices (2 pairs each). Because row and column softmaxes need all 4 captions and all 4 images before any loss exists, devices must first gather the embeddings from each other.",
+        "Each device then computes full rows and columns to normalize its softmaxes. It has to hold every embedding in the batch, so a larger batch costs memory and communication on every device.",
       ];
 
       // 4x4 matrix geometry
@@ -193,7 +193,7 @@
           : t === 1 ? (isSig ? "2. Independent pairwise sigmoids" : "2. Coupled row & column softmaxes")
           : t === 2 ? (isSig ? "3. Bias b = −10 tames the negatives" : "3. Loss changes with batch size N")
           : t === 3 ? (isSig ? "4. Split across 2 devices: pass 1 (local)" : "4. Split across 2 devices: needs all-gather")
-          : (isSig ? "5. Pass 2: rotate captions, sum blocks" : "5. Global softmax couples memory & batch");
+          : (isSig ? "5. Pass 2: rotate captions, sum blocks" : "5. Every softmax spans the whole batch");
         items.push(text("stage", W / 2, 16, stage, { cls: "strong", size: 14 }));
 
         // Row & col headers
@@ -267,7 +267,7 @@
           if (isSig) {
             items.push(text("ph", px + pw / 2, py + 6, "Init loss per image at N = 32,768", { cls: "strong", size: 12.5 }));
             items.push(box("b0", px, py + 22, pw, 44, "off", "b = 0:  0.69 + 22,712 = 22,713", { sub: "99.997% of gradient is saying 'no'", size: 11.5 }));
-            items.push(box("b10", px, py + 76, pw, 46, "c4", "b = −10:  10.0 + 1.5 = 11.5", { sub: "starts at 'no', learns matches immediately", size: 11.5 }));
+            items.push(box("b10", px, py + 76, pw, 46, "c4", "b = −10:  10.0 + 1.5 = 11.5", { sub: "starts at 'no', so matches drive the first steps", size: 11.5 }));
           } else {
             items.push(text("ph", px + pw / 2, py + 6, "Batch size changes the task", { cls: "strong", size: 12.5 }));
             items.push(box("n2", px, py + 22, pw, 44, "c1", "Small batch (N = 2): 1 negative", { sub: "random guess = ln 2 = 0.69 nats (too easy)", size: 11.5 }));
@@ -311,7 +311,7 @@
           ? (t < 3 ? "SigLIP: N² independent sigmoid losses (b = −10)"
             : (narrow ? "SigLIP: block ring · 32K enough, works <16K" : "SigLIP: block ring → 32K batch is enough, works below 16K"))
           : (t < 3 ? "CLIP: 2N coupled softmaxes over the full batch"
-            : (narrow ? "CLIP: all-gather needed · requires 32K batch" : "CLIP: all-gather required → needs large batches (32K)"));
+            : (narrow ? "CLIP: all-gather needed · trained at 32K" : "CLIP: all-gather required, works best with large batches (32K used)"));
         items.push(box("sum", narrow ? 16 : 24, sumY, narrow ? 308 : 632, 30, isSig ? "c4" : "c1", summary, { size: narrow ? 11.5 : 12.5 }));
         return { say: caption, items };
       });
@@ -328,17 +328,17 @@
       const isAny = method === "anyres";
       const W = narrow ? 340 : 680;
       const say = isAny ? [
-        "Start with a 768×768 image. Resizing straight to CLIP's 336×336 drops over 80% of the pixels, turning small text into blur.",
-        "AnyRes keeps the encoder fixed at 384×384 and cuts the 768×768 image into 2×2 = 4 high-resolution crops, so no pixels are discarded.",
+        "Start with a 768×768 image. Shrinking it to CLIP's 336×336 leaves 19% of the pixels, and small text turns into blur.",
+        "AnyRes keeps the encoder fixed at 384×384 and cuts the 768×768 image into 2×2 = 4 crops at full resolution. This size fits exactly, so no pixel is lost.",
         "Crops alone lose global layout across tile edges, so AnyRes adds 1 downsized 384×384 overview of the full image: 5 views total.",
         "The SigLIP SO400M/14 encoder processes all 5 views independently. Each 384×384 view produces 27×27 = 729 patch tokens.",
-        "Concatenating all views gives (1 + 4) × 729 = 3,645 tokens (capped at 9 crops = 7,290). High detail is preserved, at a steep context cost.",
+        "Joining all views gives (1 + 4) × 729 = 3,645 tokens. The detail survives, at a steep cost in context. Beyond 9 crops, LLaVA-OneVision shrinks the grids to stay at 7,290.",
       ] : [
         "Start with the same 768×768 image. Instead of forcing fixed 384×384 tiles, Qwen2-VL and Qwen3-VL give the ViT 2D RoPE so it reads any resolution directly.",
-        "Keep the 768×768 image whole—no tiling borders and no duplicate overview pass are needed.",
+        "Keep the 768×768 image whole. There are no crop borders and no second pass for an overview.",
         "With Qwen3-VL's P = 16 patches, the ViT slices 768×768 into a 48×48 grid of 2,304 patches (shown as a 4×4 zoom of adjacent patches).",
         "Before entering the LM, a small MLP merges every 2×2 group of 4 patches into 1 visual token covering 32×32 pixels: 2,304 ÷ 4 = 576 tokens.",
-        "Add start and end markers: 576 + 2 = 578 tokens—6.3× fewer than AnyRes's 3,645 on the same image. (At 224×224 with P = 14, Qwen2-VL takes 64 + 2 = 66 tokens.)",
+        "Add start and end markers: 576 + 2 = 578 tokens, 6.3× fewer than AnyRes's 3,645 for the same image. (At 224×224 with P = 14, Qwen2-VL takes 64 + 2 = 66 tokens.)",
       ];
 
       const TILES = ["c1", "c2", "c3", "c4"];
@@ -431,7 +431,7 @@
               });
               // Comparison bar
               const cy2 = by + 68;
-              items.push(text("cmplbl", bx, cy2 - 12, "For comparison — Native + 2×2 merge (same 768×768):", { a: "start", size: 11.5 }));
+              items.push(text("cmplbl", bx, cy2 - 12, "Native + 2×2 merge, same 768×768 image:", { a: "start", size: 11.5 }));
               const natW = Math.max(48, Math.round(bw * 578 / 3645));
               items.push(box("natcmp", bx, cy2, natW, 30, "c4", "578", { size: 11.5 }));
               items.push(text("cmptxt", bx + natW + 10, cy2 + 15, "578 tokens (6.3× shorter)", { a: "start", cls: "strong c4", size: 12 }));
@@ -522,21 +522,21 @@
   // ---------- 4. mrope: 3D position IDs (T, H, W) + blocked vs interleaved bands ----------
   ANIMS.mrope = {
     title: "M-RoPE: 3D positions for images, and interleaved frequency bands",
-    note: "Prompt of two words, a 2×3 merged image grid, and the next word. Frequency bands show 12 representative pairs of a 128-dim head (64 RoPE pairs, θ = 10⁶): Qwen2-VL assigns 16 time, 24 height, 24 width pairs in blocks; Qwen3-VL interleaves them.",
+    note: "Prompt of two words, a 2×3 merged image grid, and the next word. The bands show 12 of the 64 RoPE pairs of a 128-dim head. Qwen2-VL (θ = 10⁶) assigns 16 time, 24 height and 24 width pairs in blocks. Qwen3-VL (θ = 5×10⁶) interleaves 24, 20 and 20; its four slowest pairs all go to time.",
     controls: [{ key: "layout", label: "RoPE pairs", values: ["blocked", "interleaved"], init: "interleaved", fmt: v => v === "blocked" ? "Qwen2-VL (blocked)" : "Qwen3-VL (interleaved)" }],
     size: narrow => narrow ? [340, 386] : [680, 326],
     steps({ layout }, narrow) {
       const isInter = layout === "interleaved";
       const W = narrow ? 340 : 680;
       const say = [
-        "Every token gets a 3D position triple (t, h, w). For text tokens, all three equal the 1D index—(0,0,0) and (1,1,1)—which reduces identically to standard 1D RoPE.",
+        "Every token gets a 3D position triple (t, h, w). For text tokens all three equal the 1D index, (0,0,0) and (1,1,1), which is exactly standard 1D RoPE.",
         "A 2×3 merged image grid arrives at index 2 (single frame: t = 2). Rows get h = 2, 3 and columns get w = 2, 3, 4. Vertical neighbors differ by Δh = 1 instead of jumping a whole row.",
-        "The next word starts at max(id) + 1 = 5, getting (5,5,5) instead of 8. On a 32×32 image, M-RoPE consumes only 32 position IDs instead of 1,024, aiding long-context generalization.",
+        "The next word starts at max(id) + 1 = 5, getting (5,5,5) instead of 8. On a 32×32 image, M-RoPE consumes only 32 position IDs instead of 1,024, which helps on inputs longer than those seen in training.",
         isInter
-          ? "Each head has 64 RoPE pairs rotating at θ^(−k/64) from fast (left) to slow (right). Qwen3-VL deals them out like cards—t, h, w, t, h, w—so every axis spans the full spectrum."
+          ? "Each head has 64 RoPE pairs rotating at θ^(−k/64) from fast (left) to slow (right). Qwen3-VL deals them out like cards, t, h, w, t, h, w, so every axis spans nearly the full range."
           : "Each head has 64 RoPE pairs rotating at θ^(−k/64) from fast (left) to slow (right). Qwen2-VL assigns them in three contiguous blocks: 16 time, 24 height, 24 width.",
         isInter
-          ? "Interleaving gives time, height and width both fast pairs (λ ≈ 6, sharp local layout) and slow pairs (λ ≈ 5M, long-range video)—fixing Qwen2-VL's blind width and wrapping time."
+          ? "Interleaving gives time, height and width both fast pairs (λ of 6 to 10 positions, for close neighbors) and slow pairs (λ of 7 to 25 million, for long range)."
           : "Blocked bands starve two axes: time wraps after 160 steps (no slow pairs), while width's fastest pair turns only 0.0002 rad/step (λ ≥ 35,000), making a 40-column image nearly flat.",
       ];
 
@@ -640,7 +640,7 @@
             items.push(text("plbl", sx0, by + bh / 2, "64 pairs", { a: "start", cls: "strong", size: 12 }));
           }
           items.push(text("fl", trX, by - 14, "← Fast (pair 0, λ = 6.3)", { a: "start", size: 11.5 }));
-          items.push(text("fr", trX + barW, by - 14, "Slow (pair 63, λ = 5M) →", { a: "end", size: 11.5 }));
+          items.push(text("fr", trX + barW, by - 14, isInter ? "Slow (pair 63, λ = 25M) →" : "Slow (pair 63, λ = 5M) →", { a: "end", size: 11.5 }));
 
           seq.forEach((ax, k) => {
             items.push(box(`pair${k}`, trX + k * (pw + pgap), by, pw, bh, AXIS_CLS[ax], ax, { size: 12, r: 3 }));
@@ -648,9 +648,9 @@
 
           // Axis coverage bars below (aligned pixel-for-pixel with the 12 pairs above!)
           const rows = [
-            { k: "T", name: "Time (T)", cls: "c1", bRange: [0, 3], bTxt: "λ = 6.3 – 160 (wraps >160)", iTxt: "λ = 6.3 – 4M (local + long video)" },
-            { k: "H", name: "Height (H)", cls: "c2", bRange: [3, 7], bTxt: "λ = 199 – 28K (no fast)", iTxt: "λ = 7.8 – 4.5M (local + global)" },
-            { k: "W", name: "Width (W)", cls: "c3", bRange: [7, 12], bTxt: "λ = 35K – 5M (0.0002 rad/step)", iTxt: "λ = 9.7 – 5M (sharp columns)" },
+            { k: "T", name: "Time (T)", cls: "c1", bRange: [0, 3], bTxt: "λ = 6.3 – 160 (wraps >160)", iTxt: "λ = 6.3 – 25M (local + long video)" },
+            { k: "H", name: "Height (H)", cls: "c2", bRange: [3, 7], bTxt: "λ = 199 – 28K (no fast)", iTxt: "λ = 8.0 – 7.4M (local + global)" },
+            { k: "W", name: "Width (W)", cls: "c3", bRange: [7, 12], bTxt: "λ = 35K – 5M (0.0002 rad/step)", iTxt: "λ = 10 – 9.4M (sharp columns)" },
           ];
           const ry0 = by + bh + (narrow ? 22 : 24);
           const rh = narrow ? 48 : 34;
@@ -665,7 +665,7 @@
               const trackY = y + 18;
               items.push(box(`tr${idx}`, trX, trackY, barW, 24, "ghost", "", { r: 3 }));
               items.push(box(`sp${idx}`, x1, trackY, x2 - x1, 24, r.cls,
-                t === 4 ? (isInter ? "6 – 5M" : ["6–160", "199–28K", "35K–5M"][idx]) : r.k, { size: 11, r: 3 }));
+                t === 4 ? (isInter ? ["6 – 25M", "8 – 7.4M", "10 – 9.4M"][idx] : ["6–160", "199–28K", "35K–5M"][idx]) : r.k, { size: 11, r: 3 }));
               if (t === 4) {
                 const noteTxt = isInter ? "fast + slow ✓" : ["wraps!", "no fast", "almost flat!"][idx];
                 items.push(text(`an${idx}`, trX + barW, y + 8, noteTxt, { a: "end", cls: r.cls, size: 11.5 }));

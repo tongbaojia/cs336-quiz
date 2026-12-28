@@ -29,10 +29,10 @@ registerLecture({
           ]
         },
         {
-          "h": "Processes, ranks, world size"
+          "h": "SPMD: processes, ranks, world size"
         },
         {
-          "p": "The programming model is older than deep learning: it comes from the parallel computing of the 1980s. You start one process per GPU, and all of them run <em>the same program</em>. The number of processes is the <strong>world size</strong>, and each one has a number from 0 to world size − 1, its <strong>rank</strong>. The rank is the only thing that differs between them, so every “which part is mine?” is computed from it:"
+          "p": "The programming model is <strong>SPMD</strong> (<em>Single Program, Multiple Data</em>), a classic idea from 1980s parallel computing. You launch one process per GPU and every process runs <em>the exact same code</em>. The number of processes is the <strong>world size</strong>, and each gets an ID from 0 to world size − 1, its <strong>rank</strong>. Because the rank is the only variable that differs, every “which slice of data or weights is mine?” is computed directly from it:"
         },
         {
           "code": "local_batch_size = batch_size // world_size     # 128 // 4 = 32\nstart = rank * local_batch_size                 # rank 2 starts at row 64\ndata = data[start : start + local_batch_size]   # ... and takes rows 64 to 95",
@@ -48,7 +48,7 @@ registerLecture({
       "title": "Eight collective operations",
       "blocks": [
         {
-          "p": "Programs rarely say “GPU 3, send this to GPU 5”. They call a <strong>collective</strong>: a named pattern that all ranks take part in together. Eight of them cover nearly everything, and three do most of the work in training. Step through them on four ranks:"
+          "p": "Programs rarely say “GPU 3, send this to GPU 5”. Written by hand, such transfers are easy to get wrong and rarely use the network well. Instead the code calls a <strong>collective</strong>: a named pattern that all ranks take part in together, while a library picks the route. Eight of them cover nearly everything. Three do most of the work in a dense model, and a mixture of experts (MoE) adds a fourth, all-to-all. Step through them on four ranks:"
         },
         {
           "anim": "collectives"
@@ -131,13 +131,19 @@ registerLecture({
           "h": "Keeping the CPU out of it: RDMA"
         },
         {
-          "p": "Over ordinary Ethernet, the CPU handles every message: it copies the data into a kernel buffer, cuts it into TCP packets and copies those to the network card. With <strong>RDMA</strong> (remote direct memory access), the network card reads and writes GPU memory by itself. InfiniBand works this way, and so does <strong>RoCE</strong>, RDMA over converged Ethernet, a cheaper option on Ethernet switches. It is good enough for the largest runs: Meta trained Llama 3 405B on a 400&nbsp;Gb/s RoCE network."
+          "p": "Over ordinary Ethernet, the CPU handles every message: it copies the data into a kernel buffer, cuts it into TCP packets and copies those to the network card. With <strong>RDMA</strong> (remote direct memory access), the network card reads and writes GPU memory by itself. <strong>InfiniBand</strong> was built this way and costs more. <strong>RoCE</strong> (RDMA over converged Ethernet) does the same on Ethernet switches, and it is good enough for the largest runs: Meta trained Llama 3 405B on a 400&nbsp;Gb/s RoCE network."
         },
         {
           "h": "Making the fast zone bigger: NVL72"
         },
         {
-          "p": "The other way to escape the factor of 18 is to put more GPUs on the near side. An <strong>NVL72</strong> rack connects 72 GPUs in one NVLink domain, so any of them reaches any other at NVLink speed. A layout that was limited to 8 GPUs can now use 72."
+          "p": "The other way to escape the factor of 18 is to put more GPUs on the near side. An <strong>NVL72</strong> rack (GB200 or GB300) connects 72 GPUs in one NVLink domain, so any of them reaches any other at 900&nbsp;GB/s each way. Which traffic deserves the fast zone? The kind that makes every GPU wait, many times per step:"
+        },
+        {
+          "list": [
+            "<strong>Stay inside if you can</strong>: exchanges in every layer. That is <strong>tensor parallelism</strong>, which cuts each layer, and the all-to-all that sends an MoE's tokens to their experts. The largest MoEs outgrow a node and have to cross anyway (Lecture 8).",
+            "<strong>Can cross nodes</strong>: traffic that is small, or can run while the GPUs compute. That is the activations a <strong>pipeline</strong> hands from one group of layers to the next, and the gradients of <strong>data parallelism</strong>."
+          ]
         },
         {
           "callout": "The lecture notes describe the rack as 9 trays of 8 GPUs. NVIDIA's has 18 compute trays with 4 GPUs each; the 9 other trays hold the NVLink switches. The lecture also lists PCIe 7.0 (242&nbsp;GB/s) for the classic setup, which is the newest standard and faster than what these machines have: PCIe 5.0 x16 gives about 64&nbsp;GB/s each way.",
@@ -178,7 +184,7 @@ registerLecture({
           ]
         },
         {
-          "callout": "Every rank must make the same collective calls in the same order. If one rank skips a call, for example inside an <code>if rank == 0:</code>, the others wait for it. There is no error message, only a job that hangs until a timeout ends it.",
+          "callout": "Every rank must make the same collective calls in the same order. If one rank skips a call, the others wait for it; if a call sits inside <code>if rank == 0:</code>, rank 0 waits for everyone else. There is no error message, only a job that hangs until a timeout ends it.",
           "kind": "pitfall"
         }
       ]
@@ -224,14 +230,14 @@ registerLecture({
                 "400 MiB",
                 "600 MiB",
                 "1.38–1.60 ms",
-                "366–426 GB/s"
+                "366–426 GiB/s"
               ],
               [
                 "reduce_scatter",
                 "1,600 MiB",
                 "1,200 MiB",
                 "2.39–2.61 ms",
-                "450–490 GB/s"
+                "450–490 GiB/s"
               ]
             ]
           }
@@ -269,11 +275,23 @@ registerLecture({
         {
           "list": [
             "<strong>Traffic</strong>: 4.2M parameters are 16&nbsp;MiB of gradients, and each rank sends 1.5 times that, 24&nbsp;MiB per step. The amount doesn't depend on the batch size.",
-            "<strong>Memory</strong>: nothing is saved. All four ranks hold the same weights, gradients and Adam moments, 16 bytes per parameter each. Fixing that is what FSDP and ZeRO are for."
+            "<strong>Memory</strong>: nothing is saved. All four ranks hold the same weights, gradients and Adam moments, 16 bytes per parameter each."
           ]
         },
         {
-          "callout": "The loop above waits for each gradient in turn. PyTorch's real DDP packs gradients into buckets of about 25&nbsp;MB and starts sending a bucket as soon as the backward pass has filled it. The backward pass goes from the last layer to the first, so the last layers' gradients travel while the earlier layers are still computing. The result is the same, and most of the waiting is gone.",
+          "h": "What real DDP adds"
+        },
+        {
+          "p": "The loop above is correct but slow. PyTorch's DDP changes two things about <em>when</em> the gradients are sent:"
+        },
+        {
+          "list": [
+            "<strong>Buckets.</strong> Every all-reduce has a fixed startup cost, and a large model has hundreds of parameter tensors, many of them small. DDP packs the gradients into buckets of about 25&nbsp;MB, so it pays that cost far less often.",
+            "<strong>Overlap.</strong> The loop starts sending when the backward pass has ended, so first the network idles and then the GPUs do. DDP sends each bucket as soon as it is full. The backward pass goes from the last layer to the first, so the last layers' gradients travel while the earlier layers are still computing."
+          ]
+        },
+        {
+          "callout": "The averaged gradient is the same, and most of the waiting is gone. What DDP does not fix is memory: every rank still stores everything, so adding GPUs never makes the 70B model fit. That takes sharding, with ZeRO and FSDP, which is where Lecture 8 begins.",
           "kind": "key"
         }
       ]
@@ -377,8 +395,8 @@ registerLecture({
         },
         {
           "list": [
-            "<strong>Overlap.</strong> Every call here blocks. Real implementations communicate during the computation, and most of their complexity is the bookkeeping for that.",
-            "<strong>Sharded data parallelism.</strong> FSDP and ZeRO cut the batch <em>and</em> spread the parameters: all-gather a layer's weights just before it runs, free them, and reduce-scatter the gradients. Same primitives, much less memory; Lecture 8 covers them.",
+            "<strong>Overlap.</strong> Every call here blocks. Real implementations communicate during the computation, as DDP does with its buckets, and most of their complexity is the bookkeeping for that.",
+            "<strong>Sharded data parallelism.</strong> FSDP cuts the batch <em>and</em> spreads the parameters: all-gather a layer's weights just before it runs, free them, and reduce-scatter the gradients. Same primitives, much less memory.",
             "<strong>The rest of the Transformer.</strong> Attention can be cut too, along the sequence as well, and MoE layers by expert. Large runs combine several cuts.",
             "<strong>Letting a compiler do it.</strong> In JAX you define the model and say how each array is sharded, and the compiler inserts the communication. PyTorch shows you more of the machinery, which is why this course uses it."
           ]
@@ -393,9 +411,9 @@ registerLecture({
   "takeaways": [
     "All ranks run the same program; the rank decides which part of the data or the model is theirs. Every rank must make the same collective calls in the same order, or the job hangs.",
     "All-reduce = reduce-scatter + all-gather. Per rank it sends \\(2\\frac{p-1}{p}\\) times the tensor; each half sends \\(\\frac{p-1}{p}\\). All-to-all transposes, and routes tokens to experts.",
-    "On a B200 node, HBM has 8&nbsp;TB/s, NVLink 0.9&nbsp;TB/s each way, and one InfiniBand port 0.05&nbsp;TB/s: leaving the node costs a factor of 18. RDMA keeps the CPU out of the path, and NVL72 makes the fast zone 72 GPUs wide.",
-    "Time collectives with a warmup, then <code>torch.cuda.synchronize()</code> and <code>dist.barrier()</code> before and after. The lecture measured 366–426&nbsp;GB/s for all-reduce and 450–490 for reduce-scatter on 4 GPUs.",
-    "Data parallelism adds one line, an all-reduce of the gradients with <code>AVG</code>. It saves time but no memory.",
+    "On a B200 node, HBM has 8&nbsp;TB/s, NVLink 0.9&nbsp;TB/s each way, and one 400&nbsp;Gb/s port 0.05&nbsp;TB/s: leaving the node costs a factor of 18. Traffic that blocks every layer belongs inside the NVLink domain (8 GPUs, or 72 in an NVL72). RDMA keeps the CPU out of the path between nodes.",
+    "Time collectives with a warmup, then <code>torch.cuda.synchronize()</code> and <code>dist.barrier()</code> before and after. The lecture measured 366–426&nbsp;GiB/s for all-reduce and 450–490 for reduce-scatter on 4 GPUs.",
+    "Data parallelism adds one loop, an all-reduce of each gradient with <code>AVG</code>. Real DDP sends buckets of about 25&nbsp;MB while the backward pass is still running. It saves time but no memory.",
     "Tensor parallelism all-gathers activations in every layer and needs the fastest links. Pipeline parallelism sends activations only between neighbors and can use slower ones, but has to fight idle time."
   ],
   "references": [
@@ -465,7 +483,7 @@ registerLecture({
         "all-gather"
       ],
       "answer": 3,
-      "explain": "Every rank has a piece and every rank needs the full set. Broadcasting starts from one rank that already has everything, and an all-to-all gives each rank different pieces."
+      "explain": "Every rank has a piece and every rank needs the full set. A broadcast or a scatter starts from one rank that already has everything, and an all-to-all gives each rank different pieces."
     },
     {
       "id": 3,
@@ -504,7 +522,7 @@ registerLecture({
         "about 18&times;"
       ],
       "answer": 3,
-      "explain": "400 <em>gigabits</em> per second is 50 gigabytes per second, and \\(900/50 = 18\\). Dividing 900 by 400 mixes bytes and bits."
+      "explain": "400 <em>gigabits</em> per second is 50 gigabytes per second, and \\(900/50 = 18\\). Dividing 900 by 400 (2.3) mixes bytes and bits."
     },
     {
       "id": 6,

@@ -60,7 +60,7 @@ registerLecture({
           "h": "CPU vs. GPU: latency vs. throughput"
         },
         {
-          "p": "A CPU spends its transistors on making a <em>few</em> threads finish fast: deep caches, branch prediction, out-of-order execution. A GPU spends them on <em>many</em> small arithmetic units with little control logic each. A single GPU thread is slow, and thousands of them together are fast."
+          "p": "A CPU spends its transistors on making a <em>few</em> threads finish fast: deep caches, branch prediction, out-of-order execution. A GPU started life as a graphics processor built to shade millions of independent screen pixels at once, so it spends its silicon on <em>many</em> small arithmetic units with little control logic each. A single GPU thread is slow, and thousands of them together are fast."
         },
         {
           "table": {
@@ -116,7 +116,7 @@ registerLecture({
             "rows": [
               [
                 "Thread",
-                "one lane of an SP",
+                "one streaming processor (CUDA core)",
                 "its own registers"
               ],
               [
@@ -185,7 +185,7 @@ registerLecture({
               "Visible to",
               "Size",
               "Bandwidth, whole chip",
-              "Latency (slides)"
+              "Latency (slides, GPU not named)"
             ],
             "rows": [
               [
@@ -200,7 +200,7 @@ registerLecture({
                 "one block",
                 "256 KB per SM",
                 "~33 TB/s",
-                "~20–33 cycles"
+                "~19–33 cycles"
               ],
               [
                 "L2 cache (SRAM)",
@@ -220,7 +220,7 @@ registerLecture({
           }
         },
         {
-          "p": "NVIDIA doesn't publish the on-chip bandwidths. The first two are the rough estimates used in Lecture 6, and the L2 figure is a measurement quoted in the scaling book; other sources go up to about 12 TB/s. The ratios are what matters: each step outward costs roughly an order of magnitude somewhere. By the lecture's rule of thumb, SRAM is about 8× faster than DRAM and about 100× more expensive per byte, which is why it stays small."
+          "p": "NVIDIA doesn't publish the on-chip bandwidths. The first two are the rough estimates used in Lecture 6, and the L2 figure is a measurement quoted in the scaling book; other sources go up to about 12 TB/s. The latencies come from a table on the slides that doesn't name its GPU. What matters is the drop from top to bottom: bandwidth falls more than 100×, from registers to HBM. By the lecture's rule of thumb, SRAM is about 8× faster than DRAM and about 100× more expensive per byte, which is why it stays small."
         },
         {
           "callout": "Horace He's picture: <strong>the chip is a factory and DRAM is the warehouse</strong>. The factory is fast, its floor is tiny, and the road to the warehouse is narrow. Fast kernels bring materials in once, do as much work as they can on the floor, and ship the result once.",
@@ -251,13 +251,13 @@ registerLecture({
       "title": "Matmul hardware: tensor cores and TPUs",
       "blocks": [
         {
-          "p": "The first people to use GPUs for linear algebra encoded matrices as textures and had the shader hardware multiply them (Larsen &amp; McAllister, 2001). Matmul is now what the chip is built around. Since the V100, NVIDIA GPUs have <strong>tensor cores</strong>, circuits that multiply small matrices in one instruction. On an H100 they reach about 990 TFLOP/s in bf16, while the ordinary cores reach 67 in fp32. That gap of more than 10× is why models are designed so that nearly all their FLOPs are matmuls."
+          "p": "The first people to use GPUs for linear algebra encoded matrices as textures and had the pixel-shader hardware multiply them (Larsen &amp; McAllister, 2001). Neural networks made matmul worth its own circuit. Since the V100, NVIDIA's SMs contain <strong>tensor cores</strong>, which multiply small matrices in one instruction. On an H100 they reach about 990 TFLOP/s in bf16, while the ordinary CUDA cores reach 67 in fp32. A model runs fast only if nearly all its FLOPs are matmuls that can use them."
         },
         {
-          "h": "TPUs: the same idea with fewer parts"
+          "h": "TPUs: the same core, fewer and larger units"
         },
         {
-          "p": "GPUs, TPUs and most other accelerators agree on the core: <strong>lightweight control, a big and fast matmul unit, and fast memory</strong> close by. The names differ, and one of them is a trap. NVIDIA's \"tensor core\" is a matmul circuit inside an SM. Google's \"TensorCore\" is the whole processor core."
+          "p": "GPUs grew out of graphics chips. Google designed TPUs for neural networks from the start, and still arrived at the same core: <strong>light control, a big and fast matmul unit, and fast memory</strong> close by. Watch one naming trap: NVIDIA's \"tensor core\" is a single matmul circuit inside an SM, while Google's \"TensorCore\" is the whole processor core."
         },
         {
           "table": {
@@ -287,15 +287,15 @@ registerLecture({
                 "8"
               ],
               [
-                "Shared memory",
+                "Shared memory / L1",
                 "VMEM",
-                "32 MB",
+                "~33 MB (256 KB × 132)",
                 "128 MB"
               ],
               [
                 "Registers",
                 "vector registers",
-                "32 MB",
+                "~33 MB (256 KB × 132)",
                 "256 KB"
               ],
               [
@@ -314,13 +314,39 @@ registerLecture({
           }
         },
         {
-          "p": "Divide peak by the number of matmul units: about 1.9 TFLOP/s for each H100 tensor core and 57 for each MXU, 30 times as much. A TPU is a few very large units, and a GPU is hundreds of small ones. A TPU also has <strong>no warps, only blocks</strong>. That saves the hardware for switching threads and the registers behind it. In exchange, the compiler has to plan data movement ahead of time, and the chip is less flexible on work that isn't matmul. The other big difference is the network between chips, which is a topic for Lecture 8."
+          "p": "The difference is in the size of the pieces. Divide peak by the number of matmul units: an H100 tensor core does about 1.9 TFLOP/s and a TPU MXU about 57, 30 times as much. A TPU also has <strong>no warps, only blocks</strong>. Each choice buys something and costs something:"
+        },
+        {
+          "table": {
+            "head": [
+              "Question",
+              "GPU",
+              "TPU"
+            ],
+            "rows": [
+              [
+                "Who hides memory latency?",
+                "The hardware: it switches warps. Most programs run without planning, but their speed is hard to predict.",
+                "The compiler: it schedules every load ahead of time. The chip is simpler, and a poor plan means idle units."
+              ],
+              [
+                "How big is a matmul unit?",
+                "Small, 528 of them. Odd shapes waste little.",
+                "Large, 8 of them. They need less control per FLOP, but small matrices are padded up to the full size."
+              ],
+              [
+                "How are chips connected? (Lecture 8)",
+                "Through switches. Any GPU can reach any other, and the switches cost money.",
+                "By direct links to neighbors in a 2D or 3D torus. Cheaper, and best when every chip talks in the same regular pattern."
+              ]
+            ]
+          }
         },
         {
           "h": "Inside the MXU: a systolic array"
         },
         {
-          "p": "The MXU is a grid of multiply-add cells, 128×128 on most TPUs and 256×256 from v6e on. The weights sit still in the cells. Inputs move one cell to the right per tick, partial sums move one cell down, and no cell ever addresses memory."
+          "p": "The MXU is a grid of multiply-add cells, 128×128 up to TPU v5 and 256×256 from v6e on. The weights sit still in the cells. Inputs move one cell to the right per tick, partial sums move one cell down, and no cell ever addresses memory."
         },
         {
           "anim": "systolic"
@@ -365,7 +391,7 @@ registerLecture({
           }
         },
         {
-          "p": "Compute gained a factor of 600 on DRAM. The first question about a slow kernel is therefore rarely \"how many FLOPs?\" but \"can memory keep up?\" The next section makes that question precise."
+          "p": "Compute gained a factor of 600 on DRAM. So the first question about a slow kernel is whether memory can keep up. The next section makes that question precise."
         }
       ]
     },
@@ -377,7 +403,7 @@ registerLecture({
           "p": "Measure the throughput of square matmuls on an A100, from tiny up to 4,096 on a side, and you get a curve that climbs, bends, and then jumps up and down in a plateau near 250 TFLOP/s. The climb is explained by the <strong>roofline</strong>. The jumps are explained by tiles and waves, two sections further on."
         },
         {
-          "p": "The roofline compares two times. A kernel needs \\(\\text{FLOPs}/P_{\\max}\\) seconds of arithmetic and \\(\\text{bytes}/B\\) seconds of memory traffic. In the best case they overlap completely, and the larger one decides. With the <strong>arithmetic intensity</strong> \\(I = \\text{FLOPs}/\\text{bytes moved}\\), that reads:"
+          "p": "Say a kernel needs 3 ms of arithmetic and 10 ms to move its data. Even if the two overlap completely, it takes 10 ms: the slower one sets the time. In general a kernel needs \\(\\text{FLOPs}/P_{\\max}\\) seconds of arithmetic and \\(\\text{bytes}/B\\) seconds of memory traffic. Define its <strong>arithmetic intensity</strong> as \\(I = \\text{FLOPs}/\\text{bytes moved}\\), and the best speed it can reach is:"
         },
         {
           "math": "\\text{attainable FLOP/s} \\;=\\; \\min\\!\\big(P_{\\max},\\; B \\cdot I\\big), \\qquad I_{\\text{ridge}} \\;=\\; \\frac{P_{\\max}}{B}"
@@ -462,7 +488,7 @@ registerLecture({
           "chart": "dtypes"
         },
         {
-          "p": "The trick is to use few bits only where they don't hurt. A tensor core takes 16-bit inputs, keeps the full-precision product, and adds it to an <strong>fp32 accumulator</strong>. A sum over thousands of terms would otherwise lose the small ones. The same reasoning sorts the other operations:"
+          "p": "Training started in <strong>FP32</strong>. <strong>FP16</strong> halved the bytes but overflows above 65,504 and turns small gradients into zero, so the loss had to be scaled up and the scale adjusted during training. <strong>BF16</strong> keeps the 8 exponent bits of FP32 and gives up mantissa bits instead. Neural networks tolerate the coarser steps, the scaling is no longer needed, and BF16 became the default. In every format, a tensor core multiplies low-bit inputs and adds the products into an <strong>fp32 accumulator</strong>, so that small terms don't vanish in a long sum. Which operations can use 16 bits?"
         },
         {
           "table": {
@@ -491,16 +517,16 @@ registerLecture({
           }
         },
         {
-          "h": "FP8 comes in two flavors"
+          "h": "FP8: precision vs. range"
         },
         {
-          "p": "With 8 bits, every exponent bit is taken from the mantissa. <strong>E4M3</strong> has 4 exponent and 3 mantissa bits: finer steps, but a largest value of 448. <strong>E5M2</strong> reaches 57,344 with coarser steps. The number that the slides store as 0.395 in FP16 becomes 0.40625 in E4M3 and 0.375 in E5M2. Early FP8 recipes used E4M3 for weights and activations and E5M2 for gradients, which vary more in size."
+          "p": "With 8 bits, every exponent bit is taken from the mantissa. <strong>E4M3</strong> (4 exponent bits, 3 mantissa bits) has finer steps and ends at 448. <strong>E5M2</strong> has coarser steps and reaches 57,344. The slide's 0.395 becomes 0.40625 in E4M3 and 0.375 in E5M2. The first FP8 recipes used E4M3 for weights and activations and E5M2 for gradients, which vary more in size. Each tensor got one scale factor that fits it into the format's range."
         },
         {
-          "h": "Microscaling: a scale for every small block"
+          "h": "Microscaling: why MXFP8 and NVFP4 replaced per-tensor scaling"
         },
         {
-          "p": "One scale factor for a whole tensor lets a single outlier push everything else toward zero. The newer formats give each short run of values its own scale. NVIDIA's Blackwell chips support them in the tensor cores:"
+          "p": "One scale per tensor has a weakness: the largest value sets it for everyone. A single outlier pushes the scale up, and ordinary values are rounded coarsely or to zero. In the 4-bit format below, anything smaller than 1/24 of the largest value becomes zero. <strong>Microscaling</strong> gives each run of 16 or 32 neighboring values its own scale, so an outlier only hurts its neighbors. Blackwell tensor cores support this in hardware, and MXFP8 can then use E4M3 everywhere, gradients included:"
         },
         {
           "table": {
@@ -533,7 +559,7 @@ registerLecture({
           }
         },
         {
-          "p": "Four bits leave 16 codes: \\(\\pm\\{0, 0.5, 1, 1.5, 2, 3, 4, 6\\}\\). The scale does most of the work, so it gets finer and more frequent. (The slide titled MXFP4 describes one E4M3 scale per 16 values, which is what NVIDIA calls NVFP4.)"
+          "p": "Four bits leave 16 codes: \\(\\pm\\{0, 0.5, 1, 1.5, 2, 3, 4, 6\\}\\). With so few codes the scale matters more, so NVFP4 stores it more precisely and twice as often. (The slide titled MXFP4 describes one E4M3 scale per 16 values, which is what NVIDIA calls NVFP4.)"
         },
         {
           "p": "Block scales make a <strong>transpose</strong> awkward. The scales belong to groups of 32 neighbors along one axis, and after a transpose those neighbors are no longer together. Training needs both directions, since the backward pass multiplies by the transposed weights and activations. The MXFP8 recipe from NVIDIA therefore quantizes each tensor twice from the BF16 original, once along the rows and once along the columns."
@@ -543,7 +569,7 @@ registerLecture({
           "kind": "pitfall"
         },
         {
-          "p": "The quality holds up so far. The MXFP8 paper trained an 8B model on 15T tokens and ended within 0.5% of BF16 in validation perplexity. The NVFP4 paper trained a 12B model on 10T tokens with accuracy close to FP8, keeping the first 2 and the last 8 blocks in BF16."
+          "p": "The quality holds up so far. The MXFP8 paper trained an 8B model on 15T tokens and ended within 0.5% of BF16 in validation perplexity. The NVFP4 paper trained a 12B hybrid Mamba-Transformer on 10T tokens. Its loss stayed within 1% of an FP8 run for most of training and ended about 1.5% higher, with the first 2 and last 8 blocks kept in BF16."
         }
       ]
     },
@@ -641,10 +667,10 @@ registerLecture({
       "title": "Putting it together: FlashAttention",
       "blocks": [
         {
-          "p": "Given \\(Q\\), \\(K\\) and \\(V\\), attention is two matmuls with a softmax between them: \\(S = QK^\\top/\\sqrt{d}\\), \\(P = \\text{softmax}(S)\\), \\(O = PV\\). Done as separate kernels, it writes the \\(N \\times N\\) matrix \\(S\\) to HBM, reads it for the softmax, writes \\(P\\), and reads that for the last matmul. For \\(N = 1024\\) tokens and \\(d = 64\\) per head, \\(S\\) has 16 times as many entries as \\(Q\\). Most of the traffic is intermediate results that nobody wants to keep."
+          "p": "Given \\(Q\\), \\(K\\) and \\(V\\), attention runs two matmuls with a softmax between them: \\(S = QK^\\top/\\sqrt{d}\\), \\(P = \\text{softmax}(S)\\), \\(O = PV\\). As separate kernels, they write the \\(N \\times N\\) matrix \\(S\\) to HBM, read it back for the softmax, write \\(P\\), and read \\(P\\) again. At \\(N = 1024\\) tokens and \\(d = 64\\) per head, \\(S\\) has 16× as many entries as \\(Q\\); at \\(N = 32{,}768\\) it has 512×. Most of the traffic is \\(S\\) and \\(P\\), which nobody needs once \\(O\\) is done."
         },
         {
-          "p": "<strong>FlashAttention</strong> (Dao et al. 2022) keeps them on the chip. It <em>tiles</em> \\(Q\\), \\(K\\) and \\(V\\), <em>fuses</em> the matmuls and the softmax into one kernel, and in the backward pass <em>recomputes</em> \\(S\\) and \\(P\\) tile by tile. The result is exact, and on GPT-2 medium on an A100 the paper measured:"
+          "p": "<strong>FlashAttention</strong> (Dao et al. 2022) keeps them on the chip. It <em>tiles</em> \\(Q\\), \\(K\\) and \\(V\\), <em>fuses</em> the matmuls and the softmax into one kernel, and in the backward pass <em>recomputes</em> \\(S\\) and \\(P\\) tile by tile. The result is the same as standard attention, and on GPT-2 medium on an A100 the paper measured:"
         },
         {
           "table": {
@@ -711,7 +737,7 @@ registerLecture({
   "takeaways": [
     "A GPU trades latency for throughput: 100+ SMs run blocks of 32-thread warps, and a scheduler hides slow loads by switching to another resident warp. Threads of one warp that branch differently run both sides in turn.",
     "Registers, shared memory, L2 and HBM differ by orders of magnitude in size and speed. HBM is read in bursts of at least 128 bytes, so consecutive threads should read consecutive addresses.",
-    "GPUs and TPUs share a design: light control, a big matmul unit, fast memory. A TPU has a few large systolic arrays (MXUs) and no warps; an H100 has 528 small tensor cores.",
+    "GPUs and TPUs share a core: light control, fast matmul, fast local memory. A GPU has hundreds of small matmul units and hides latency by switching warps. A TPU has a few large systolic arrays and no warps, so its compiler has to plan every load.",
     "Attainable FLOP/s is \\(\\min(P_{\\max}, B \\cdot I)\\). The bf16 ridge is ~295 FLOP/byte on an H100, ~156 on an A100 and ~164 on a TPU v5p. Elementwise ops sit far below it; large matmuls with enough reuse sit above.",
     "Fewer bits mean fewer bytes and faster tensor cores. MXFP8 and NVFP4 add a scale per 32 or 16 values, which makes transposes awkward; since only the matmuls run in FP8, it saves about 20–30% of training time.",
     "Fusion and recomputation cut HBM transfers, and tiles of width \\(T\\) cut global reads by \\(T\\). Partial tiles, misaligned bursts and extra waves explain why one more row can cost a large part of the throughput.",
@@ -773,13 +799,13 @@ registerLecture({
       "section": "Execution model",
       "q": "In a 32-thread warp, 8 threads run <code>A; B; C;</code> and the other 24 run <code>X;</code>. Every instruction takes one issue slot. What share of the lane slots does useful work?",
       "options": [
-        "100%",
+        "62.5%",
         "37.5%",
         "50%",
         "25%"
       ],
       "answer": 1,
-      "explain": "The warp issues A, B, C and X in turn, which is \\(4 \\times 32 = 128\\) lane slots. Useful are \\(8 \\times 3 + 24 \\times 1 = 48\\), or 37.5%. The two sides don't run side by side, because a warp issues one instruction at a time."
+      "explain": "The warp issues A, B, C and X in turn, which is \\(4 \\times 32 = 128\\) lane slots. Useful are \\(8 \\times 3 + 24 \\times 1 = 48\\), or 37.5% (leaving 62.5% masked). The two sides don't run side by side, because a warp issues one instruction at a time."
     },
     {
       "id": 2,
@@ -852,12 +878,12 @@ registerLecture({
       "q": "A serving system multiplies a batch of 32 token vectors by large bf16 weight matrices that are read from HBM each time. The chip's ridge point is 256 FLOP/byte. What share of peak FLOP/s can it reach?",
       "options": [
         "100%",
-        "4%",
-        "33%",
+        "6.25%",
+        "25%",
         "12.5%"
       ],
       "answer": 3,
-      "explain": "The weights dominate the traffic: \\(2bDF\\) FLOPs for \\(2DF\\) bytes, so the intensity is about \\(b = 32\\) FLOP/byte. That is \\(32/256\\) of the ridge. The size of the weight matrix cancels out."
+      "explain": "The weights dominate the traffic: \\(2bDF\\) FLOPs for \\(2DF\\) bytes, so the intensity is about \\(b = 32\\) FLOP/byte, which is \\(32/256 = 12.5\\%\\) of the ridge (the weight matrix size cancels). Dropping the factor of 2 in multiply-add FLOPs gives 6.25%; treating bf16 as 1 byte gives 25%."
     },
     {
       "id": 8,

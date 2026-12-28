@@ -46,7 +46,7 @@ It ends with two ways to trade compute or time for memory: **gradient accumulati
 - **Master copy.** Many recipes also keep the parameters in fp32, because a small update can round away when added to a bf16 weight. The lecture's count leaves this out. It takes 12 B/param to 16 B/param (section 4).
 - **AMP:** `torch.amp.autocast("cuda", dtype=torch.bfloat16)` casts operations to bf16 where that is safe (matmuls) and leaves others in fp32 (`exp`).
 - **NVFP4 scales.** Each block of 16 values shares an fp8 (E4M3) scale, and each tensor has an fp32 scale, so storage is $4 + 8/16 = 4.5$ bits per value. Values in one block can't vary far from each other.
-- **NVFP4 in training.** Nemotron 3 Super was pre-trained in NVFP4 on 25T tokens. Most linear layers used it. The last 15% of the network, the latent projections and the embeddings stayed in bf16, and the Mamba output projection used MXFP8 (NVIDIA's technical report).
+- **NVFP4 in training.** Nemotron 3 Super was pre-trained in NVFP4 on 25T tokens. Most linear layers used it. The last 15% of the network, the attention and latent projections and the embeddings stayed in bf16, and the Mamba output projection used MXFP8 (NVIDIA's technical report).
 
 ### 3.2 Tensors & Devices
 - Data, parameters, gradients, optimizer state and activations are all tensors. In a Transformer many have rank 4: batch × sequence × heads × dimension per head.
@@ -266,7 +266,7 @@ With Adam the state is 384 B and the total 624 B. In a Transformer the same four
 - **Spring 2025:** [`lecture_02.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_02.py). Community notes: [Qihong Ruan](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec02.md).
 - **Companion lesson and quiz:** [Lecture 2](https://tongbaojia.github.io/cs336-quiz/lecture.html?id=2)
 - **Precision:** Micikevicius et al. 2017, mixed precision ([arXiv:1710.03740](https://arxiv.org/abs/1710.03740)); Micikevicius et al. 2022, FP8 ([arXiv:2209.05433](https://arxiv.org/abs/2209.05433)); [NVIDIA on NVFP4](https://developer.nvidia.com/blog/introducing-nvfp4-for-efficient-and-accurate-low-precision-inference/); [Nemotron 3 Super technical report](https://research.nvidia.com/labs/nemotron/files/NVIDIA-Nemotron-3-Super-Technical-Report.pdf).
-- **Compute and memory:** [einops tutorial](https://einops.rocks/1-einops-basics/); [How to Scale Your Model, roofline chapter](https://jax-ml.github.io/scaling-book/roofline/); Chen et al. 2016, sublinear memory cost ([arXiv:1604.06174](https://arxiv.org/abs/1604.06174)); Rajbhandari et al. 2019, ZeRO ([arXiv:1910.02054](https://arxiv.org/abs/1910.02054)); Duchi et al. 2011, [AdaGrad](https://www.jmlr.org/papers/volume12/duchi11a/duchi11a.pdf); Rees, [Transformer memory](https://erees.dev/transformer-memory/); Casson, [Transformer FLOPs](https://www.adamcasson.com/posts/transformer-flops).
+- **Compute and memory:** [einops tutorial](https://einops.rocks/1-einops-basics/); [How to Scale Your Model, roofline chapter](https://jax-ml.github.io/scaling-book/roofline/); Chen et al. 2016, sublinear memory cost ([arXiv:1604.06174](https://arxiv.org/abs/1604.06174)); Rajbhandari et al. 2019, ZeRO ([arXiv:1910.02054](https://arxiv.org/abs/1910.02054)); Duchi et al. 2011, [AdaGrad](https://www.jmlr.org/papers/volume12/duchi11a/duchi11a.pdf); EleutherAI, [Transformer Math 101](https://blog.eleuther.ai/transformer-math/); Casson, [Transformer FLOPs](https://www.adamcasson.com/posts/transformer-flops).
 
 ---
 

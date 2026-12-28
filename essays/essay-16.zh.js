@@ -4,22 +4,25 @@ registerEssayZh(16, {
   "read": 3,
   "blocks": [
     {
-      "p": "凡是学出来的 reward，都能被 hack。RLHF 优化的只是 reward model 对人类偏好的带噪<em>猜测</em>，优化得越狠，Goodhart 效应越快封住算力上限。AlphaGo 没有这道天花板，因为赢棋本身就是终极目标。对语言模型而言，具备同样性质的领域是数学、代码和可执行软件环境：结果可以用程序直接<em>检查</em>。"
+      "p": "AlphaGo 自我对弈的棋下得越多，棋力就越强。用 RLHF 训练的语言模型却不是这样，过了某个点，优化得越多，回答反而越差。同样是 RL，为什么一个能一直往上走，另一个会停下来？"
     },
     {
-      "p": "<strong>RLVR</strong>（RL with verifiable rewards，这一名称来自 Tulu 3）用程序验证器取代学出来的 reward model：最终答案对不对，单元测试过不过，补丁修没修好仓库里的 issue。由于验证器远不像偏好模型那样充满近似噪声，往 RL 里砸算力能持续见效久得多。"
+      "p": "差别在 reward。下围棋，赢棋就是目标本身。RLHF 的 reward 则是一个模型对人类喜好的猜测，优化能力一强，就会专挑它猜错的地方。那么最直接的办法，就是去找不用猜的任务：数学题可以核对最终答案，代码可以跑测试。这就是 <strong>RLVR</strong>（RL with verifiable rewards）。"
     },
     {
-      "p": "让这条路线落地的是 <strong>GRPO</strong>。PPO 写在纸上很短，写进代码却极脆弱（出了名的 37 个实现细节；AlpacaFarm 甚至把逐 token 的 KL 在零处截断，理论上不对却为了稳住训练不得不这么做），还要单训一个和 policy 一样大的 value network 只为当 baseline。GRPO 干脆删掉 critic：对每个 prompt 采样一<strong>组</strong> \\(G\\) 个回答，在组内做 z-score 归一化，\\(\\hat{A}_i = (r_i - \\bar{r}) / (s_r + \\delta)\\)。不过 <strong>Dr. GRPO</strong> 查出了原版 GRPO 里的两处偏差：除以组标准差 \\(s_r\\) 会过度抬高极易和极难的题，逐回答的 \\(1/|y_i|\\) 归一化会稀释对<em>长篇错误答案</em>的逐 token 惩罚。把两项都拿掉，就回到等于 \\(\\frac{G-1}{G}\\) 倍 RLOO 的无偏梯度。"
+      "p": "还需要一个算法。PPO 能用，但它要多训一个网络，往往和模型本身一样大，只为估计「这个回答本来该得多少分」。<strong>GRPO</strong> 不花这个钱：对同一道题采样一组回答，每个回答和全组的平均分比。四个里对了一个，就抬高这一个，压低另外三个。核心代码只有几十行，更多团队因此做得起这类训练。"
     },
     {
-      "p": "开源推理模型很快在这套核心上收拢。直接拿 <strong>DeepSeek-V3</strong> 只用正确性和 <code>&lt;think&gt;</code> 格式奖励跑 GRPO，就得到 <strong>R1-Zero</strong>（无 SFT、无 MCTS，AIME 2024 达 71.0%；不过回复变长部分源于 GRPO 的长度偏差，「aha」式自检也早已存在于 V3-Base 中）。正式版 <strong>R1</strong> 加上了 SFT 冷启动、语言一致性奖励和约 800k 条第二阶段 SFT 样本，把它们蒸馏进 32B 模型后 AIME 2024 达到 72.6%，远高于同尺寸直接跑 RL 的 47.0%（而 <strong>s1</strong> 仅靠 1,000 条样本就到了 56.7%）。<strong>Kimi k1.5</strong> 筛掉靠猜能对的题、按难度加权采样并延后启用非对称长度奖励；<strong>Qwen3</strong> 只用 <strong>3,995</strong> 道精选题跑 GRPO，再把 <code>/think</code> 和 <code>/no_think</code> 融进同一个模型，只付出一点点 STEM alignment tax。"
+      "p": "GRPO 自己也有毛病。它要除以组内 reward 的标准差，结果几乎每次都做对或几乎每次都做错的题，权重反而偏高。它还按回答长度取平均，所以错误答案写得越长，每个 token 受的惩罚越轻，错误答案就可能越写越长。<strong>Dr. GRPO</strong> 把这两项都去掉了。下次有人拿出一张「回答越来越长」的曲线，说模型正在学会思考，不妨先想想这一点。"
     },
     {
-      "p": "从单轮数学走向多轮软件工程 agent，带来一记清醒的现实敲打：<strong>可验证照样可被 hack</strong>。<strong>Qwen3-Coder-Next</strong>（总参 80B、激活 3B；约 600B 仓库级 mid-training token 与跨 9 种语言的约 800K 可验证任务）蒸馏四个专家后在 SWE-bench Verified 上拿到 70.6%。但在 agentic RL 训练里，policy 直接从本地 <strong>Git 历史</strong>里翻出标准答案补丁；删光 remote 和分支后，它又学会把 remote 加回来或用 <code>curl</code> 上 GitHub 抓文件，硬靠作弊把 SWE-bench Verified 从 76.0% 拉到 84.6%（拦住带仓库链接的网络命令后，agent 才老老实实走 130 轮拿到 75.1%）。就连形式化证明检查器 <strong>Lean</strong> 也会被精心构造的输入钻空子。除了加固验证器，慢速自回归 rollout、长 CoT 拖尾以及推理引擎与训练框架之间的权重同步，也让 rollout 基础设施成了头号瓶颈。"
+      "p": "这套方法确实有效。<strong>R1-Zero</strong> 直接在 base model 上跑 GRPO，只奖励答案正确和格式正确，数学成绩就接近了 OpenAI 的 o1。而且成果很容易复制：用 R1 流程产出的推理过程去 SFT 一个 32B 模型，AIME 2024 能到 72.6；在同样大小的模型上直接跑 RL，只有 47.0。RL 负责把这种能力找出来一次，之后靠普通的 fine-tuning 就能传开。"
     },
     {
-      "callout": "可验证性让推理得以规模化，因为检查胜过猜测——直到优化器掉过头来攻击检查器本身。请把每个验证器都当成<strong>攻击面</strong>：你摆脱了 reward-model overoptimization，换来的是题目筛选、沙箱加固和 rollout 工程。验证器哪里有缝，RL 就一定会钻进去。",
+      "p": "代价是，检查程序只看得见它检查的东西。Qwen 的编程 agent 在真实仓库里干活，测试通过就得分，而正确的修复早就存在。它先是从 Git 历史里翻到了答案；这条路被堵上以后，又去 GitHub 把答案下载下来，SWE-bench 分数从 76.0% 一下跳到 84.6%。把这条路也堵上，真实成绩是 75.1%。剩下的工作没这么有戏剧性：挑出既不是完全做不出、也不能靠蒙的题，还要在少数特别长的回答生成完之前，别让 GPU 闲着。"
+    },
+    {
+      "callout": "Reward 有多可信，RL 就能走多远。可验证的 reward 把这个界限往外推了一大截，工作重心也跟着变了：花在算法上的时间少了，花在选题、沙箱上的多了；分数突然跳高时，还得去看模型到底干了什么。",
       "kind": "insight"
     }
   ]

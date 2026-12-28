@@ -9,41 +9,41 @@ registerLecture({
     "compute-optimal",
     "6ND"
   ],
-  "overview": "Given 10,000 B200s for a month, tuning architecture, optimizer, data mix, and token-to-parameter ratios directly at full scale is unaffordable. Scaling laws convert that irreversible bet into a regression: fit power laws on cheap small runs, validate held-out extrapolation, and allocate compute via <strong>C &approx; 6ND</strong>, IsoFLOP profiles, and Chinchilla's <strong>D* &approx; 20N*</strong> optimum.",
+  "overview": "Suppose you have 10,000 B200s for a month. That pays for one full-size training run, so you cannot tune at full size. Scaling laws are the workaround: train many small models, fit how the loss falls as data, parameters and compute grow, and use the fit to choose the big run. This lecture builds that tool, then applies it to the largest decision: for a fixed compute budget, how big should the model be and how many tokens should it read?",
   "sections": [
     {
       "id": "why-scale",
       "title": "Why scaling laws exist",
       "blocks": [
         {
-          "p": "The motivating scenario: a friend hands you <strong>10,000 B200s for a month</strong> and asks for a good open-source language model. You put together an infrastructure team and distributed training framework (Assignment 2) and a pretraining dataset (Assignment 4), and then face the single highest-leverage decision: <em>which model to run</em>. Wide or deep? How many heads? Which nonlinearity and optimizer? How many parameters versus tokens? The old approach is tuning directly on big models (unaffordable); the scaling-law approach is to <strong>tune on small models and extrapolate</strong>."
+          "p": "A friend hands you <strong>10,000 B200s for a month</strong> and asks for a good open-source language model. You have training code (Assignment 2) and data (Assignment 4), and must decide <em>which model to run</em>: wide or deep, which optimizer, how many parameters, how many tokens. Tuning on big models, the old approach, is unaffordable when one run uses the whole budget. The scaling-law approach is to <strong>tune on small models and extrapolate</strong>."
         },
         {
-          "callout": "A scaling law is a simple, <em>predictive</em> rule mapping a resource (data, parameters, or compute) to model loss. Its value is economic: you fit it across cheap small runs and use it to derisk a single multi-million-dollar run you can only execute once.",
+          "callout": "A scaling law is a simple, <em>predictive</em> rule from a resource (data, parameters, or compute) to model loss, fitted on cheap small runs.",
           "kind": "key"
         },
         {
-          "h": "Historical roots: empirical sample complexity"
+          "h": "Where the idea came from"
         },
         {
-          "p": "Theorists studied scaling long before modern LLMs via worst-case generalization bounds — for example \\(O(\\sqrt{(\\log |\\mathcal{H}| + \\log(1/\\delta))/n})\\) for finite hypothesis classes or smooth density rates (Hall 1989). Those are upper bounds rather than realized loss values. Empirical learning-curve extrapolation began with <strong>Cortes et al. (1993)</strong>, followed by <strong>Banko &amp; Brill (2001)</strong> (log-linear NLP gains with corpus size) and <strong>Kolachina et al. (2012)</strong> (power laws in machine translation). <strong>Hestness et al. (2017)</strong> delivered the first large-scale neural scaling study across translation, speech, and language modeling, identifying three curve regions (small-data random guess, power-law region, and irreducible floor) and foreshadowing thresholded “emergence,” compute scaling, and the principle that systems speed converts directly into accuracy."
+          "p": "Learning theory asked first how much data is enough, but its answers are worst-case bounds that say little about the loss you will actually get. Practitioners measured instead. They trained on growing subsets, plotted the error, and extended the curve; <strong>Cortes et al.</strong> did this for classifiers in 1993. <strong>Hestness et al. (2017)</strong> brought the method to deep networks for translation, speech, and language modeling, and described three regions: too little data, where the model barely beats guessing; a straight power-law stretch; and a floor where more data stops helping. Extrapolation works only from the middle region."
         },
         {
           "h": "The scaling-law design procedure"
         },
         {
-          "p": "Almost every engineering decision in this lecture uses the same three-step recipe, turning an irreversible gamble into a controlled regression:"
+          "p": "Most decisions in this lecture follow the same three steps:"
         },
         {
           "list": [
             "Train a few small models that vary the one knob you care about (optimizer, architecture, data mix, \\(N\\), or \\(D\\)).",
-            "Fit a scaling law to the resulting loss-versus-resource curves across orders of magnitude.",
-            "Read off the optimal choice at the target compute scale from the fitted curves."
+            "Fit a scaling law to the loss-versus-resource curves across orders of magnitude.",
+            "Read off the best choice at the target scale from the fitted curves, and check the fit on a run you held out."
           ],
           "ordered": true
         },
         {
-          "callout": "To pick between Transformer and LSTM, or Adam and SGD, you do not need to run both at frontier scale. You need the curve with the better slope or lower offset — and you check whether two lines cross before your target budget.",
+          "callout": "To choose between Adam and SGD you do not need either at full scale. You need to know which curve is lower, which is steeper, and whether they cross before your target budget.",
           "kind": "insight"
         }
       ]
@@ -53,13 +53,13 @@ registerLecture({
       "title": "Data scaling and why it's a power law",
       "blocks": [
         {
-          "p": "The core empirical finding (Kaplan et al. 2020): when model capacity is not the bottleneck, test loss versus dataset size is <strong>linear on a log–log plot</strong> — a “scale-free” power law. Including the irreducible floor gives:"
+          "p": "Take a model large enough that its size is not the bottleneck, and train it on more and more data. Kaplan et al. (2020) found that test loss against dataset size is a straight line on log–log axes. A straight line there means a <strong>power law</strong>: each time you multiply the data by the same factor, the loss shrinks by the same percentage. The line cannot stay straight forever, because text is partly unpredictable even to a perfect model. So the full form is a floor plus a part that shrinks:"
         },
         {
           "math": "L(X) = L_{\\infty} + \\left(\\frac{X_0}{X}\\right)^{\\alpha}"
         },
         {
-          "p": "Here \\(X\\) is the resource (tokens \\(D\\), parameters \\(N\\), or compute \\(C\\)), \\(\\alpha\\) is the scaling exponent, and \\(L_{\\infty}\\) is the <strong>irreducible loss</strong> (the entropy of the data distribution no model can beat). The floor flattens the log–log curve as you approach it: the local slope is \\(-\\alpha\\,(L - L_{\\infty})/L\\). Fitting a pure power law near the floor therefore understates \\(\\alpha\\), while fitting far above the floor without \\(L_{\\infty}\\) extrapolates straight through the floor and predicts losses that are too low."
+          "p": "\\(X\\) is the resource: tokens \\(D\\), parameters \\(N\\), or compute \\(C\\). \\(L_{\\infty}\\) is the floor, called the <strong>irreducible loss</strong>. The exponent \\(\\alpha\\) says how fast the gap above the floor closes, and \\(X_0\\) sets the scale. Near the floor the curve flattens: its local log–log slope is \\(-\\alpha\\,(L - L_{\\infty})/L\\). If you fit a line without a floor, two things go wrong. The fitted slope is smaller than the true \\(\\alpha\\), and the line eventually promises losses below the floor."
         },
         {
           "chart": "lossfloor"
@@ -68,16 +68,16 @@ registerLecture({
           "h": "Why a power law? Estimation error decays polynomially"
         },
         {
-          "p": "Monotonicity is obvious, but why linear in log–log? Because statistical estimation error naturally decays polynomially as \\(1/n^{\\alpha}\\). In the simplest parametric toy example — estimating the mean \\(\\mu\\) from \\(n\\) samples \\(x_i \\sim \\mathcal{N}(\\mu, \\sigma^2)\\) via \\(\\hat{\\mu} = \\frac{1}{n}\\sum_i x_i\\) — the squared error is:"
+          "p": "Why a straight line on log–log axes? Because simple estimation problems already behave this way. Estimate a mean \\(\\mu\\) by averaging \\(n\\) samples \\(x_i \\sim \\mathcal{N}(\\mu, \\sigma^2)\\), and the squared error falls as \\(1/n\\):"
         },
         {
           "math": "\\mathbb{E}\\big[(\\hat{\\mu} - \\mu)^2\\big] = \\frac{\\sigma^2}{n} \\quad\\Longrightarrow\\quad \\log \\mathrm{Error} = -\\log n + 2\\log\\sigma"
         },
         {
-          "p": "That is already a scaling law with log–log slope \\(-1\\), and most classical parametric estimators (such as linear regression) share this \\(1/n\\) rate. Measured neural exponents are <em>far shallower</em>: roughly \\(-0.13\\) for machine translation and \\(-0.3\\) for speech (Hestness et al. 2017), and in Kaplan et al. (2020) language modeling \\(\\alpha_D \\approx 0.095\\) (data), \\(\\alpha_N \\approx 0.076\\) (non-embedding parameters), and \\(\\alpha_C \\approx 0.050\\) (compute). At \\(\\alpha = 0.1\\), multiplying data by \\(10\\times\\) cuts excess loss by only \\(1 - 10^{-0.1} \\approx 21\\%\\)."
+          "p": "That is a scaling law with slope \\(-1\\), and classical models with a fixed number of parameters, such as linear regression, share it. Neural networks improve <em>far more slowly</em>. Hestness et al. measured about \\(-0.13\\) for translation and \\(-0.3\\) for speech. For language models, Kaplan et al. fit \\(\\alpha_D \\approx 0.095\\) for data, \\(\\alpha_N \\approx 0.076\\) for parameters, and \\(\\alpha_C \\approx 0.050\\) for compute, all without a floor. At \\(0.095\\), \\(10\\times\\) more data cuts the loss by only about 20%, where slope \\(-1\\) would cut it by 90%."
         },
         {
-          "p": "Why so shallow? Neural nets behave like flexible <strong>nonparametric</strong> estimators. To estimate a smooth function \\(f(x)\\) on a 2D unit box from \\(n\\) noisy points, tiling into squares of side \\(n^{-1/4}\\) creates \\(\\sqrt{n}\\) bins with \\(\\sqrt{n}\\) samples each, giving \\(\\mathrm{Error} \\approx 1/\\sqrt{n}\\). In \\(d\\) dimensions this informal argument yields \\(\\mathrm{Error} \\approx n^{-1/d}\\), i.e. slope \\(-1/d\\) (the textbook squared-error rate for Lipschitz functions is \\(n^{-2/(d+2)}\\); both flatten as \\(d\\) grows). <strong>Bahri et al. (2021)</strong> link small neural exponents to the data's <strong>intrinsic dimensionality</strong>, though intrinsic-dimension estimators are fragile — treat this as intuition, not proof."
+          "p": "Why so slow? One explanation is that a neural network can represent almost any function, so it has to learn the shape of the function region by region. Suppose you estimate a smooth function on a 2D square from \\(n\\) noisy points. Split the square into \\(\\sqrt{n}\\) tiles with \\(\\sqrt{n}\\) points each, average within each tile, and the error is about \\(1/\\sqrt{n}\\). In \\(d\\) dimensions the same argument gives about \\(n^{-1/d}\\), because the space to cover grows with \\(d\\). A slope of \\(-0.1\\) would match \\(d \\approx 10\\). <strong>Bahri et al. (2021)</strong> connect measured exponents to the data's <strong>intrinsic dimension</strong> in this way. That dimension is hard to estimate, so treat this as intuition."
         }
       ]
     },
@@ -86,38 +86,38 @@ registerLecture({
       "title": "Mixtures, repetition, and scale-aware filtering",
       "blocks": [
         {
-          "p": "Dataset size is only half the data story. In practice you also choose dataset composition, decide how many epochs to repeat a finite corpus, and set quality-filtering thresholds."
+          "p": "Real corpora raise three questions: which sources to mix, how often to repeat them, and how strictly to filter."
         },
         {
           "h": "Distribution shift and data mixtures"
         },
         {
-          "p": "Distribution-shift scaling laws (<strong>Hashimoto 2021</strong>) show that changing data composition primarily shifts the <strong>offset</strong>, leaving the slope nearly unchanged. Diverse mixtures push the intercept down. When two mixtures produce parallel log–log lines, they sit a fixed horizontal ratio apart: the mix that wins at small scale keeps the same multiplicative token advantage at large scale."
+          "p": "Changing the data mix mostly moves the curve up or down (the <strong>offset</strong>) and leaves its slope almost unchanged (<strong>Hashimoto 2021</strong>). Two such lines are parallel on log–log axes, so they stay a fixed horizontal distance apart. If mix A needs half as many tokens as mix B to reach a loss at small scale, it needs half as many at large scale too. So the mix that wins in a small test should keep winning."
         },
         {
-          "p": "In practice, however, selecting mixtures via full scaling laws is noisy. <strong>Data Mixing Laws</strong> (Ye et al. 2024) fits a three-stage scaling law across training steps, model sizes, and unseen mixtures. <strong>DataDecide</strong> (Magnusson et al. 2025) benchmarked 25 pretraining datasets and found that simply training 150M-parameter models and taking the small-scale winner predicts the better dataset of a pair at 1B roughly <strong>80% of the time</strong> — a tough baseline for fancier extrapolation."
+          "p": "<strong>Data Mixing Laws</strong> (Ye et al. 2024) fits scaling laws over steps, model size, and mixture weights. It can predict mixtures nobody has trained, but it needs many small runs and inherits their noise. The simple way is to train a small model on each candidate and pick the winner. <strong>DataDecide</strong> (Magnusson et al. 2025) tested this on 25 datasets: 150M-parameter models picked the better of two datasets for a 1B model about <strong>80% of the time</strong>, and no scaling-law fit they tried did better for the same compute. The simple test fails when two curves cross."
         },
         {
-          "h": "Repeating finite data and compute-unbounded limits"
+          "h": "Repeating finite data"
         },
         {
-          "p": "Standard scaling laws assume fresh unique tokens at every step. With a finite corpus of \\(U_D\\) unique tokens repeated \\(R_D\\) times (so \\(R_D = \\text{epochs} - 1\\)), <strong>Muennighoff et al. (2023)</strong> model the decay in marginal value through an effective token count \\(D'\\):"
+          "p": "Standard scaling laws assume every token is new. When the corpus runs out you repeat it, and each pass teaches less. <strong>Muennighoff et al. (2023)</strong> convert repeated tokens into an equivalent number of new ones, \\(D'\\). With \\(U_D\\) unique tokens repeated \\(R_D = \\text{epochs} - 1\\) times:"
         },
         {
           "math": "D' = U_D + U_D R_D^* \\left(1 - e^{-R_D / R_D^*}\\right)"
         },
         {
-          "p": "Up to roughly <strong>4 epochs</strong>, repeated tokens behave nearly like fresh data. Beyond that, returns drop sharply, and by ~40 epochs additional passes add almost nothing (Lecture 11 unpacks the full data-constrained allocation law)."
+          "p": "The fitted constant is \\(R_D^* \\approx 15.4\\), so even endless repetition is worth at most about 16 times the unique data. Up to roughly <strong>4 epochs</strong>, repeated tokens are almost as good as new ones. By 40 epochs, another pass adds almost nothing. Lecture 11 turns this into an allocation rule."
         },
         {
-          "callout": "<strong>Scaling laws can break in compute-unbounded settings — and they are recipe bounds, not ceilings.</strong> Kim, Kotha, Liang, and Hashimoto (<em>Pre-training under infinite compute</em>) show that pushing epochs past ~8 on a fixed dataset causes validation loss to <em>rise</em> from overfitting, while growing parameters past ~600M plateaus. At the same time, better recipes beat the standard curve: adding regularization or ensembling lowers the data-constrained asymptote (from \\(1.30/D^{0.23}+1.89\\) to \\(1.03/D^{0.23}+1.96\\) and \\(0.88/D^{0.24}+1.90\\)) with essentially the same slope.",
+          "callout": "<strong>A scaling law describes one recipe, and a better recipe can beat it.</strong> Kim et al. (2025) fix the data and let compute be free. With the usual recipe, more epochs eventually overfit and the loss <em>rises</em>, which no power law predicts. With weight decay up to about 30 times the usual value, plus ensembling (averaging the predictions of several models), the loss kept falling and matched the baseline with about 5 times less data.",
           "kind": "pitfall"
         },
         {
           "h": "Scale-aware data filtering"
         },
         {
-          "p": "Because repeated tokens lose value, data curation cannot be compute-agnostic (<strong>Goyal et al. 2024</strong>). Think of a web pool stratified into quality buckets from highest (E) to lowest (A). At <strong>small compute</strong>, aggressive filtering (bucket E only) wins because you never exhaust the best pool. At <strong>medium compute</strong>, mildly aggressive filtering (E + D) wins. At <strong>large compute</strong>, strict filters force heavy repetition, so looser filters (E + D + C) overtake them by supplying fresh unique tokens."
+          "p": "Because repeated tokens lose value, the best filter depends on compute. <strong>Goyal et al. (2024)</strong> showed this for image–text (CLIP) models trained from a pool of 128M samples. With little compute, keeping only the top tier wins, since you never have to repeat it. With more compute, that small tier gets repeated many times, and adding the next tiers wins because they are new. A popular filter that kept the top 10% lost to <em>no filter at all</em> once training passed 450M samples, about 35 passes over the filtered data."
         }
       ]
     },
@@ -126,7 +126,7 @@ registerLecture({
       "title": "Scaling laws for model engineering",
       "blocks": [
         {
-          "p": "Small-scale scaling curves settle major architecture and optimization choices before a large run — turning architectural debates into measured intercepts and slopes."
+          "p": "The same method settles engineering choices: plot loss against size for each option and compare the curves."
         },
         {
           "table": {
@@ -137,51 +137,51 @@ registerLecture({
             "rows": [
               [
                 "Architecture",
-                "Transformers beat LSTMs at every non-embedding size Kaplan et al. plot (LSTMs match on early context tokens, not late ones). Across ~10 architectures, Tay et al. (2022) show curves can cross with scale."
+                "Transformers beat LSTMs at every size Kaplan et al. plot; LSTMs keep up only on early context tokens. Tay et al. (2022) compared ten architectures and found that the best one can change with scale."
               ],
               [
                 "Optimizer",
-                "Adam beats SGD with a similar slope and a clearly better offset (Hestness et al. 2017, pre-Transformer recurrent highway networks)."
+                "Adam and SGD have nearly the same slope, with Adam's curve slightly lower (Hestness et al. 2017, on recurrent networks)."
               ],
               [
                 "Depth vs. width",
-                "1 → 2 layers yields a huge drop in loss; beyond that, aspect ratios have broad, flat optima across scale."
+                "Going from 1 to 2 layers helps a lot. Beyond that, a wide range of depth-to-width ratios does about equally well."
               ],
               [
                 "Batch size",
-                "Strong diminishing returns past the critical batch size \\(B_{\\text{crit}}\\), which grows as target loss falls."
+                "Returns diminish past the critical batch size \\(B_{\\text{crit}}\\), which grows as the target loss falls."
               ],
               [
                 "Learning rate",
-                "Under standard parameterization the optimal LR shifts down with width; \\(\\mu\\)P rescales init and per-layer LRs so it transfers."
+                "With standard parameterization the best LR falls as models get wider. \\(\\mu\\)P rescales the model so one LR works at every width."
               ]
             ]
           }
         },
         {
-          "callout": "<strong>Not all parameters scale alike.</strong> Embedding matrices behave differently from repeated Transformer-block parameters and dominate small models, so exclude embeddings when fitting dense \\(L(N)\\). In <strong>Mixture-of-Experts</strong> models, total parameters \\(N\\) and active parameters \\(N_a\\) decouple: Abnar et al. (2025) show that at fixed FLOPs, higher MoE sparsity shifts optimal total \\(N^*\\) upward and optimal active \\(N_a^*\\) downward while lowering loss.",
+          "callout": "<strong>Not all parameters scale alike.</strong> Embedding parameters do not lower the loss the way Transformer-block parameters do, and they dominate small models, so Kaplan et al. left them out of \\(L(N)\\). <strong>Mixture-of-Experts</strong> models need a similar split between total parameters \\(N\\) and the active parameters \\(N_a\\) used per token. At fixed FLOPs, Abnar et al. (2025) find that a sparser model does best with more total parameters and fewer active ones, and reaches a lower loss.",
           "kind": "pitfall"
         },
         {
           "h": "Critical batch size"
         },
         {
-          "p": "Larger batches unlock data parallelism, but once batch gradient noise falls below curvature limits, extra examples stop reducing optimizer steps. <strong>McCandlish et al. (2018)</strong> model the steps \\(S\\) versus examples \\(E = BS\\) trade-off to reach a target loss as a normalized hyperbola with its knee at the <strong>critical batch size</strong> \\(B_{\\text{crit}}\\):"
+          "p": "Bigger batches use more GPUs in parallel, but how big is useful? Averaging more examples gives a less noisy gradient, so you need fewer steps. Once the gradient is accurate enough, extra examples add cost without saving steps. The turning point is the <strong>critical batch size</strong> \\(B_{\\text{crit}}\\). <strong>McCandlish et al. (2018)</strong> describe the trade between steps \\(S\\) and examples \\(E = BS\\) with one curve:"
         },
         {
           "math": "\\frac{S}{S_{\\min}} - 1 = \\left(\\frac{E}{E_{\\min}} - 1\\right)^{-1}, \\qquad B_{\\text{crit}} = \\frac{E_{\\min}}{S_{\\min}} \\approx \\frac{\\mathrm{tr}(\\mathrm{Cov}[g])}{\\|\\mathbb{E}[g]\\|_2^2}"
         },
         {
-          "p": "Operating at \\(B = B_{\\text{crit}}\\) balances step count and data efficiency, taking \\(2\\times\\) the minimum steps \\(S_{\\min}\\) and \\(2\\times\\) the minimum examples \\(E_{\\min}\\); minimum effective compute scales as \\(C_{\\min}(C) = C / (1 + B / B_{\\text{crit}}(L))\\). Crucially, Kaplan et al. measure \\(B_{\\text{crit}} \\approx 2.1\\times 10^8\\,\\text{tokens} \\cdot L^{-4.8}\\): a <em>lower</em> target loss yields a <em>larger</em> critical batch size, which is favorable for distributed training because bigger, higher-quality runs sustain wider data parallelism."
+          "p": "The last expression is gradient noise divided by gradient signal. At \\(B = B_{\\text{crit}}\\) you take twice the minimum steps and process twice the minimum examples, a fair compromise. Kaplan et al. fit \\(B_{\\text{crit}} \\approx 2.1\\times 10^8 \\cdot L^{-4.8}\\) tokens: about 1.1M tokens at a loss of 3.0, and 2.6M at 2.5. So better models can use larger batches, which suits large clusters."
         },
         {
-          "h": "Scale-aware learning rates and downstream caveats"
+          "h": "Learning rates and downstream caveats"
         },
         {
-          "p": "Under naive width scaling, the optimal learning rate shifts downward roughly as \\(1/\\text{width}\\). <strong>Maximal-update parameterization (\\(\\mu\\)P)</strong> (Yang et al. 2022; Yao et al. 2024) rescales AdamW learning rates, initialization variance for matrix-like weights, and the output-layer multiplier by \\(1/r\\) when scaling width by \\(r\\), keeping the optimal learning rate stable across widths (covered in detail in Lecture 11)."
+          "p": "A learning rate tuned on a small model is usually too high for a wide one. You could fit the best LR against width and extrapolate. <strong>Maximal-update parameterization (\\(\\mu\\)P)</strong> (Yang et al. 2022) removes the need: when width grows by \\(r\\), it scales the AdamW learning rates and initialization variance of matrix-like weights, and the output multiplier, by \\(1/r\\). The best LR then stays about the same at every width. The cost is a more complicated setup (Lecture 11)."
         },
         {
-          "callout": "<strong>Caution — downstream scaling can diverge from perplexity.</strong> Tay et al. (2023) compare negative log-perplexity against SuperGLUE accuracy across T5 model shapes: perplexity falls smoothly with parameter count, while SuperGLUE accuracy is noisy and inverts rankings (for instance, a narrower deep model can beat a much larger wide model on SuperGLUE despite worse perplexity).",
+          "callout": "<strong>Loss is not the final product.</strong> Tay et al. (2021, <em>Scale Efficiently</em>) compared T5 models of many shapes. Perplexity tracks parameter count, but SuperGLUE accuracy can reverse the ranking: a deep, narrow model can beat a shallow one with better perplexity.",
           "kind": "pitfall"
         }
       ]
@@ -191,19 +191,22 @@ registerLecture({
       "title": "Compute-optimal: Kaplan vs Chinchilla",
       "blocks": [
         {
-          "p": "The central allocation question: given a fixed training compute budget, should you train a huge undertrained model or a smaller model on more tokens? For dense Transformers, training FLOPs tie parameters \\(N\\) and tokens \\(D\\) via the accounting identity from Lecture 2 (2 forward + 4 backward FLOPs per parameter per token):"
+          "p": "With a fixed compute budget, do you train a huge model on few tokens or a smaller model on many? For each token, every parameter costs about 2 FLOPs in the forward pass and 4 in the backward pass, so:"
         },
         {
           "math": "C \\approx 6ND"
         },
         {
-          "p": "Joint model–data scaling laws — <strong>Rosenfeld et al. (2020)</strong> (\\(L(N,D) = E + A N^{-\\alpha} + B D^{-\\beta}\\)) and <strong>Kaplan et al. (2020)</strong> (\\([(N_c/N)^{\\alpha_N/\\alpha_D} + D_c/D]^{\\alpha_D}\\)) — accurately predict loss across the \\((N, D)\\) grid from small-scale fits. Substituting \\(D = C/(6N)\\) and minimizing over \\(N\\) at fixed \\(C\\) yields power-law optima:"
+          "p": "The budget is a seesaw: double the parameters and you halve the tokens. For example, \\(6\\times 10^{21}\\) FLOPs buys a 1B model on 1T tokens or a 10B model on 100B tokens."
+        },
+        {
+          "p": "To find the balance, write the loss as a floor, plus a term \\(A/N^{\\alpha}\\) for a model that is too small, plus a term \\(B/D^{\\beta}\\) for too little data (<strong>Rosenfeld et al. 2020</strong>; Kaplan et al. used a related form with no floor). Minimize it along \\(D = C/(6N)\\), and the best size and token count are power laws in compute:"
         },
         {
           "math": "N^{*}(C) \\propto C^{a}, \\qquad D^{*}(C) \\propto C^{b}, \\qquad a = \\frac{\\beta}{\\alpha + \\beta}, \\quad b = \\frac{\\alpha}{\\alpha + \\beta}"
         },
         {
-          "p": "Kaplan et al. (2020) and Hoffmann et al. (2022, <strong>Chinchilla</strong>) disagreed sharply on \\(a\\) and \\(b\\). Kaplan directed most added compute into model size (\\(a \\approx 0.73, b \\approx 0.27\\)), shrinking tokens per parameter as \\(C^{-0.46}\\) and encouraging undertrained giants like GPT-3. Chinchilla found balanced scaling (\\(a \\approx b \\approx 0.50\\)), keeping \\(D^*/N^*\\) roughly constant at about <strong>20 tokens per parameter</strong> (for example, a \\(100\\times\\) larger compute budget scales both \\(N^*\\) and \\(D^*\\) by \\(\\sqrt{100} = 10\\times\\))."
+          "p": "The term that shrinks more slowly needs more of the new compute, and if \\(\\alpha = \\beta\\) both grow as \\(\\sqrt{C}\\). Two teams measured these exponents and disagreed. For \\(10\\times\\) more compute, <strong>Kaplan et al. (2020)</strong> advise a \\(5.4\\times\\) larger model on only \\(1.9\\times\\) more tokens. <strong>Hoffmann et al. (2022, Chinchilla)</strong> advise about \\(3.2\\times\\) more of each, which keeps the ratio near <strong>20 tokens per parameter</strong>. Large models built after Kaplan leaned toward size: GPT-3 read about 2 tokens per parameter and Gopher about 1."
         },
         {
           "table": {
@@ -248,19 +251,29 @@ registerLecture({
           "h": "Why did Kaplan and Chinchilla disagree?"
         },
         {
-          "p": "Hoffmann et al. originally pointed to learning-rate decay: Kaplan read intermediate losses from a single long cosine schedule rather than matching the decay horizon to each run. Later controlled studies uncovered two sharper explanations."
+          "p": "Hoffmann et al. blamed the learning-rate schedule. Kaplan trained every model on one fixed schedule and read losses partway through. A run stopped midway still has a high learning rate, so its loss looks worse than that of a run planned to end there, and short training looks less useful than it is. The problem is real, but it explains little of the gap."
         },
         {
-          "p": "<strong>Explanation 1 — Experimental confounders (Porian et al. 2024).</strong> Starting from a reproduction of Kaplan's setup (\\(a = 0.835\\), projecting a 3T-parameter model at Chinchilla's \\(5.76\\times 10^{23}\\)-FLOP budget), Porian et al. removed confounders one by one: counting last-layer (output head) FLOPs dropped \\(a\\) to \\(0.706\\) (787B); shortening the overly long small-budget warmup dropped \\(a\\) to \\(0.602\\) (292B); adding matched cosine decay alone moved \\(a\\) only to \\(0.571\\) (183B); whereas tuning batch size, learning rate, and Adam \\(\\beta_2\\) per scale dropped \\(a\\) to <strong>\\(0.497\\) (77B) even without decay</strong>."
+          "p": "<strong>Explanation 1: unfair small runs (Porian et al. 2024).</strong> They repeated Kaplan's setup, got \\(a = 0.835\\), and fixed one problem at a time."
+        },
+        {
+          "list": [
+            "<strong>Output-layer FLOPs were not counted.</strong> They are a large share of a small model's compute. Counting them lowers \\(a\\) to 0.706.",
+            "<strong>Warmup was too long.</strong> It lasted a fixed 1.6B tokens, more than some small runs should use in total. Scaling it with model size lowers \\(a\\) to 0.602.",
+            "<strong>Batch size, learning rate, and Adam's \\(\\beta_2\\) were not tuned per size.</strong> Tuning them lowers \\(a\\) to <strong>0.497</strong>, even with no decay. Adding matched cosine decay without this tuning reaches only 0.571."
+          ]
+        },
+        {
+          "p": "Each error tilts the line a little, but the line is extended more than four orders of magnitude. At Chinchilla's budget of \\(5.88\\times 10^{23}\\) FLOPs, the first fit asks for 3T parameters and the last for 77B. (Their starting 0.835 is above the famous 0.73 because Kaplan's 0.73 includes a batch-size correction; Kaplan's uncorrected fit is 0.88.)"
         },
         {
           "anim": "kaplanfix"
         },
         {
-          "p": "<strong>Explanation 2 — Non-embedding accounting and local curvature (Pearce &amp; Song 2024).</strong> Generating synthetic training curves from the <em>exact same</em> Chinchilla loss surface (\\(482 N_T^{-0.35} + 2085 D^{-0.37} + 1.82\\)) across Kaplan's small-model range (1k to 1.5B parameters) yields \\(N_T^* \\propto C_T^{0.51}\\) when measured in total parameters, but a local slope of <strong>\\(N_{\\setminus E}^* \\propto C_{\\setminus E}^{0.78}\\)</strong> when plotted in non-embedding parameters — close to Kaplan's 0.73 because vocabulary matrices distort small models."
+          "p": "<strong>Explanation 2: what counts as a parameter (Pearce &amp; Song 2024).</strong> They applied one Chinchilla loss formula to models of the sizes Kaplan used, up to 1.5B parameters. Counting all parameters gives an exponent of 0.51. Counting only non-embedding parameters, as Kaplan did, gives <strong>0.78</strong>, because embeddings are a big share of a small model and a small share of a large one."
         },
         {
-          "callout": "Equal exponents (\\(a \\approx b \\approx 0.5\\)) tell you only that the optimal ratio \\(D^*/N^*\\) is roughly independent of scale. The value ~20 comes from the fitted prefactors and changes with architecture, tokenizer, and data quality.",
+          "callout": "Equal exponents (\\(a \\approx b \\approx 0.5\\)) tell you only that the best ratio \\(D^*/N^*\\) does not change with scale. The value of about 20 comes from the fitted constants, and it changes with architecture, tokenizer, and data quality.",
           "kind": "key"
         }
       ]
@@ -270,40 +283,34 @@ registerLecture({
       "title": "Chinchilla's three estimation methods",
       "blocks": [
         {
-          "p": "Hoffmann et al. (2022) estimated the compute-optimal frontier three independent ways and projected the optimal model size for Gopher's \\(5.76\\times 10^{23}\\)-FLOP budget:"
+          "p": "Hoffmann et al. (2022) estimated the best size in three ways, and predicted with each the best model for \\(5.76\\times 10^{23}\\) FLOPs, the training budget of Gopher (280B):"
         },
         {
           "table": {
             "head": [
               "Method",
-              "Coeff. \\(a\\) (\\(N^* \\propto C^a\\))",
-              "Coeff. \\(b\\) (\\(D^* \\propto C^b\\))",
-              "Gopher-budget projection"
+              "Exponents (\\(a\\) / \\(b\\))",
+              "Best model at Gopher's budget",
+              "Pros &amp; cons in practice"
             ],
             "rows": [
               [
-                "1. Minimum over training curves",
-                "0.50 (0.488, 0.502)",
-                "0.50 (0.501, 0.512)",
-                "67B params / 1.5T tokens"
+                "1. Lower envelope over curves",
+                "0.50 / 0.50",
+                "67B on 1.5T tokens",
+                "<strong>Pro:</strong> no formula assumed. <strong>Con:</strong> noisy where curves are sparse; uses losses read partway through a schedule."
               ],
               [
-                "2. IsoFLOP profiles",
-                "0.49 (0.462, 0.534)",
-                "0.51 (0.483, 0.529)",
-                "63B params / 1.4T tokens"
+                "2. IsoFLOP profiles (the usual default)",
+                "0.49 / 0.51",
+                "63B on 1.4T tokens",
+                "<strong>Pro:</strong> each optimum has worse runs on both sides. <strong>Con:</strong> every point is a separate full run (WSD schedules in Lecture 11 cut this cost)."
               ],
               [
-                "3. Parametric joint fit (published)",
-                "0.46 (0.454, 0.455)",
-                "0.54 (0.542, 0.543)",
-                "40B params (biased; see below)"
-              ],
-              [
-                "Kaplan et al. (2020)",
-                "0.73",
-                "0.27",
-                "~260B+ params"
+                "3. Parametric joint fit",
+                "0.46 / 0.54 (published)<br>0.51 / 0.49 (refit)",
+                "40B (published)<br>~72B on 1.3T (refit)",
+                "<strong>Pro:</strong> uses every run and predicts any \\((N, D)\\). <strong>Con:</strong> a nonlinear fit that can go wrong without warning."
               ]
             ]
           }
@@ -312,35 +319,35 @@ registerLecture({
           "h": "Method 1 — Minimum over training curves"
         },
         {
-          "p": "Train models spanning 70M to 10B parameters across four cosine cycle lengths, overlay every run's loss-versus-FLOPs curve, and extract the <strong>lower envelope</strong>. The envelope is nonparametric and needs no assumed loss formula, but it is noisy wherever training curves are sparse."
+          "p": "Train models from 70M to 10B parameters, each with four schedule lengths. Plot every run's loss against FLOPs and trace the lowest loss at each FLOP count, the <strong>lower envelope</strong>. Whichever model sits on the envelope is the best size for that budget."
         },
         {
-          "h": "Method 2 — IsoFLOP profiles"
+          "h": "Method 2 — IsoFLOP profiles (practical standard today)"
         },
         {
-          "p": "Pick several fixed compute budgets \\(C_k\\). Within each slice, sweep parameter count \\(N\\) while setting \\(D = C_k/(6N)\\) and matching the cosine decay length to that budget. Plotting terminal loss versus \\(\\log N\\) produces a convex <strong>U-curve</strong>: models to the left underfit; models to the right are starved of tokens. Fitting a parabola locates each valley minimum \\(N^*(C_k)\\), and log–log linear regression across budgets yields \\(N^* \\propto C^a\\) and \\(D^* \\propto C^b\\)."
+          "p": "Fix a compute budget. Train several sizes \\(N\\), giving each \\(D = C/(6N)\\) tokens so that every run costs the same, with a learning-rate schedule that ends when the run ends. Final loss against \\(\\log N\\) is a <strong>U-curve</strong>: models on the left are too small, and models on the right read too few tokens. Fit a parabola, and its bottom is \\(N^*\\) for that budget. Repeat at a few budgets, then fit a line through the bottoms on log–log axes to get \\(a\\)."
         },
         {
           "anim": "isoflopfit"
         },
         {
-          "callout": "<strong>IsoFLOPs are the recommended default</strong> (and the workflow you replicate in Assignment 3): every minimum is interpolated from runs bracketing both sides of the valley rather than extrapolated from a fragile global surface. The same recipe transfers cleanly across domains — including autoregressive vs. <strong>diffusion models</strong> (Gulrajani et al. 2023) and <strong>Mixture-of-Experts</strong> scaling over sparsity and active parameters (Abnar et al. 2025).",
+          "callout": "<strong>Use IsoFLOPs by default</strong> (you will in Assignment 3). Within each budget the best size is measured, with worse runs on both sides; only the step to the target budget is extrapolated. The same recipe has been used for <strong>diffusion language models</strong> (Gulrajani et al. 2023) and <strong>MoE</strong> sparsity (Abnar et al. 2025).",
           "kind": "insight"
         },
         {
           "h": "Method 3 — Parametric joint fit"
         },
         {
-          "p": "Train across a grid of \\((N, D)\\) pairs and fit the full loss surface directly via Huber loss:"
+          "p": "Train a grid of \\((N, D)\\) pairs and fit the whole loss surface at once:"
         },
         {
           "math": "L(N, D) = E + \\frac{A}{N^{\\alpha}} + \\frac{B}{D^{\\beta}}"
         },
         {
-          "p": "Hoffmann et al. published \\(E \\approx 1.69, A \\approx 406.4, B \\approx 410.7, \\alpha \\approx 0.34, \\beta \\approx 0.28\\), implying \\(a = \\beta/(\\alpha+\\beta) \\approx 0.45\\) and \\(b \\approx 0.55\\) (Table 2 prints 0.46 / 0.54 from unrounded values)."
+          "p": "The published fit has \\(\\alpha \\approx 0.34\\) and \\(\\beta \\approx 0.28\\), so \\(a = \\beta/(\\alpha+\\beta) \\approx 0.45\\) (the paper's table prints 0.46). That did not match the other two methods."
         },
         {
-          "callout": "<strong>Forensics on Method 3 (Besiroglu et al. 2024).</strong> Reconstructing the raw points from Chinchilla's published figures revealed systematic residuals (~\\(-0.05\\)) and implausibly tight confidence intervals: averaging the Huber loss over runs caused the optimizer to terminate early. Refitting the exact same formula gives \\(E = 1.82, A = 482, B = 2085, \\alpha = 0.35, \\beta = 0.37\\), which yields \\(a \\approx 0.51, b \\approx 0.49\\) — reconciling Method 3 with Methods 1 and 2.",
+          "callout": "<strong>What went wrong with Method 3.</strong> Besiroglu et al. (2024) recovered the data points from Chinchilla's figures and refit the same formula. The published fit missed the data and implied about 70 tokens per parameter for a Chinchilla-size run. One cause was rounding \\(\\beta\\) from 0.285 to 0.28 in print. The other, confirmed by the authors, was that averaging the loss over runs instead of summing it made the optimizer stop too early. The refit (\\(E = 1.82, A = 482, B = 2085, \\alpha = 0.35, \\beta = 0.37\\)) gives \\(a \\approx 0.51\\) and about 20 tokens per parameter, in line with Methods 1 and 2.",
           "kind": "pitfall"
         },
         {
@@ -353,13 +360,13 @@ registerLecture({
       "title": "Deployment economics and where scaling laws break",
       "blocks": [
         {
-          "p": "Even a clean scaling fit answers only the objective you wrote down. Three practical realities routinely override naive Chinchilla prescriptions."
+          "p": "A scaling fit answers only the question you gave it. Chinchilla's question was: what is the lowest loss for a fixed amount of <em>training</em> compute? Change the question and 20 tokens per parameter is no longer the answer."
         },
         {
           "h": "Train-optimal is not deployment-optimal"
         },
         {
-          "p": "Chinchilla minimizes loss per unit of <em>training</em> compute while treating inference as free. A widely deployed model spends far more lifetime compute serving users than it ever spent training (Lecture 10). To lower total lifecycle compute \\(C_{\\text{train}} + C_{\\text{inference}}\\), labs deliberately <strong>over-train</strong> smaller models far past 20 tokens per parameter — paying upfront training FLOPs once to save inference FLOPs on every generated token (quantified in Lecture 11):"
+          "p": "Chinchilla treats inference as free. A popular model can spend far more compute serving users than it spent in training (Lecture 10), and that cost grows with model size. So labs <strong>over-train</strong>: they pick a smaller model and train it well past 20 tokens per parameter. They pay extra training FLOPs once and save on every token served. Lecture 11 works out the numbers."
         },
         {
           "table": {
@@ -386,33 +393,33 @@ registerLecture({
               ],
               [
                 "Mistral 7B",
-                "\\(\\approx 110\\)"
+                "\\(\\approx 110\\) (lecture's figure; Mistral has not published a token count)"
               ],
               [
                 "Llama 3 70B",
-                "\\(\\approx 215\\)"
+                "\\(\\approx 214\\) (15T / 70B; slides round to 215)"
               ]
             ]
           }
         },
         {
-          "callout": "<strong>More is different — and scaling laws are empirical, not laws of nature.</strong> A scaling law predicts what happens when <em>that specific recipe</em> scales inside the same regime. Over less than a decade of compute, polynomials and exponentials look nearly identical; repeating data past ~4 epochs bends the curve; downstream benchmarks can invert perplexity rankings; and an architecture or optimizer that wins at 100M parameters can lose at 100B.",
+          "callout": "<strong>Scaling laws are empirical, not laws of nature.</strong> A fit describes one recipe over the range you measured. Over less than a decade of compute, a wrong formula can fit well. Heavy data repetition bends the curve, benchmark scores can disagree with loss, and an architecture that wins at 100M parameters may lose at 100B.",
           "kind": "pitfall"
         },
         {
-          "callout": "<strong>Experimental hygiene checklist:</strong> define exact parameter and FLOP accounting (total vs. non-embedding vs. active), tune nuisance hyperparameters (batch size, LR, warmup) per scale, span at least a decade of compute, always include \\(L_{\\infty}\\), prefer IsoFLOP sweeps for allocation, hold out the largest run to validate extrapolation, and verify downstream transfer.",
+          "callout": "<strong>Checklist for your own fits:</strong> say exactly which parameters and FLOPs you count; tune batch size, learning rate, and warmup at each size; cover well over a decade of compute; include the floor \\(L_{\\infty}\\); use IsoFLOP sweeps to split compute between \\(N\\) and \\(D\\); hold out the largest run as a test; and check that lower loss improves the task you care about.",
           "kind": "note"
         }
       ]
     }
   ],
   "takeaways": [
-    "Scaling laws turn an irreversible frontier run (such as 10,000 B200s for a month) into a controlled regression: train across orders of magnitude at small scale, fit power laws, and validate on held-out scale.",
-    "Loss follows \\(L(X) = L_{\\infty} + (X_0/X)^{\\alpha}\\); local log&ndash;log slope is \\(-\\alpha(L - L_{\\infty})/L\\), so omitting \\(L_{\\infty}\\) understates \\(\\alpha\\) near the floor and over-predicts gains on extrapolation.",
-    "Neural LM exponents (\\(\\alpha_D \\approx 0.095, \\alpha_N \\approx 0.076, \\alpha_C \\approx 0.050\\)) are far shallower than classical \\(1/n\\) parametric rates, echoing nonparametric \\(n^{-1/d}\\) scaling in high intrinsic dimension (Bahri et al. 2021).",
-    "Data mixtures mostly shift intercepts (Hashimoto 2021; DataDecide shows 150M predicts 1B pairwise winners ~80% of the time), repeated tokens decay past ~4 epochs (Muennighoff et al. 2023), and optimal quality filtering loosens as compute grows (Goyal et al. 2024).",
-    "Under \\(C \\approx 6ND\\), Kaplan found \\(a \\approx 0.73\\) while Chinchilla found \\(a \\approx b \\approx 0.50\\) (\\(D^* \\approx 20N^*\\)). Porian et al. (2024) trace the gap to output-head FLOPs, overlong small-run warmup, and untuned batch/LR/\\(\\beta_2\\) rather than cosine decay; Pearce &amp; Song (2024) add non-embedding curvature (0.51 vs. 0.78).",
-    "IsoFLOP profiles (Chinchilla Method 2, \\(a = 0.49\\)) are robust across dense LMs, diffusion models, and MoEs; Besiroglu et al. (2024) reconciled Method 3's drift (\\(0.45 \\to 0.51\\)) to early optimizer stopping. In production, heavy inference justifies over-training small models well past 20 tokens/param (e.g., Llama 3 70B at ~215)."
+    "When you can afford the big run only once, tune on small runs, fit how loss scales, check the fit on a held-out larger run, and extrapolate.",
+    "Loss follows \\(L(X) = L_{\\infty} + (X_0/X)^{\\alpha}\\). Leave out the floor and you underestimate \\(\\alpha\\) near it, then predict losses that are too low.",
+    "Language-model exponents are small: in Kaplan's fits, \\(10\\times\\) more data cuts the loss by only about 20%. Learning a flexible function in many dimensions is slow.",
+    "The data mix mostly shifts the curve, so small tests usually pick the right mix. Repeated tokens lose value after about 4 epochs, so the best filter gets looser as compute grows.",
+    "With \\(C \\approx 6ND\\), Kaplan put most new compute into size (\\(a \\approx 0.73\\)); Chinchilla splits it evenly (\\(a \\approx 0.50\\), about 20 tokens per parameter). The gap came mainly from uncounted output-layer and embedding parameters, long warmup, and untuned small runs.",
+    "IsoFLOP profiles are the default way to find the best split. Models that will serve many users are trained well past 20 tokens per parameter, such as Llama 3 70B at about 214."
   ],
   "references": [
     {
@@ -474,6 +481,22 @@ registerLecture({
     {
       "label": "Abnar et al. 2025 — Parameters vs FLOPs: scaling laws for MoE sparsity",
       "url": "https://arxiv.org/abs/2501.12370"
+    },
+    {
+      "label": "Kim et al. 2025 — Pre-training under infinite compute",
+      "url": "https://arxiv.org/abs/2509.14786"
+    },
+    {
+      "label": "Tay et al. 2021 — Scale efficiently",
+      "url": "https://arxiv.org/abs/2109.10686"
+    },
+    {
+      "label": "Tay et al. 2022 — Scaling laws vs model architectures",
+      "url": "https://arxiv.org/abs/2207.10551"
+    },
+    {
+      "label": "Yang et al. 2022 — Tensor Programs V (μP)",
+      "url": "https://arxiv.org/abs/2203.03466"
     }
   ],
   "quiz": [
@@ -488,7 +511,7 @@ registerLecture({
         "B closes in on A but levels off above it."
       ],
       "answer": 2,
-      "explain": "Two straight lines with different slopes must cross, and past the crossing the steeper one sits lower. This is why the design procedure compares fitted curves rather than small-run losses alone."
+      "explain": "Two straight lines with different slopes must cross, and past the crossing the steeper one sits lower. Equal slopes would be needed for A to keep the same relative lead, so small-run losses alone can pick the wrong optimizer."
     },
     {
       "id": 2,
@@ -501,7 +524,7 @@ registerLecture({
         "cuts it by about 0.1"
       ],
       "answer": 0,
-      "explain": "\\(10^{-0.1} \\approx 0.794\\), roughly a 21% reduction. A 90% reduction would require the classical parametric slope of \\(-1\\)."
+      "explain": "\\(10^{-0.1} \\approx 0.794\\), roughly a 21% reduction. The slope \\(-0.1\\) is an exponent rather than a 10% drop or a 0.1 subtraction; a 90% reduction would require the classical parametric slope of \\(-1\\)."
     },
     {
       "id": 3,
@@ -514,7 +537,7 @@ registerLecture({
         "It is below \\(\\alpha\\), as the floor flattens the curve."
       ],
       "answer": 3,
-      "explain": "The local log–log slope is \\(-\\alpha(L - L_{\\infty})/L\\), which shrinks toward zero as \\(L\\) approaches \\(L_{\\infty}\\). A multiplicative offset cannot absorb an additive floor."
+      "explain": "The local log–log slope is \\(-\\alpha(L - L_{\\infty})/L\\), which shrinks toward zero as \\(L\\) approaches \\(L_{\\infty}\\). The bias appears even with noise-free losses, and a multiplicative offset cannot absorb an additive floor."
     },
     {
       "id": 4,
@@ -527,7 +550,7 @@ registerLecture({
         "Minibatch gradients add noise that more data does not remove."
       ],
       "answer": 1,
-      "explain": "A nonparametric learner tiling \\(d\\) dimensions improves at roughly \\(n^{-1/d}\\), so a slope near \\(-0.1\\) resembles \\(d \\approx 10\\). Correlated tokens scale effective \\(n\\) by a constant, shifting the offset rather than the slope."
+      "explain": "A nonparametric learner tiling \\(d\\) dimensions improves at roughly \\(n^{-1/d}\\), so a slope near \\(-0.1\\) resembles \\(d \\approx 10\\). Correlation is tempting, but it shrinks the effective \\(n\\) by a roughly constant factor, which shifts the line without changing its slope."
     },
     {
       "id": 5,
@@ -537,10 +560,10 @@ registerLecture({
         "A needs less than half as many tokens.",
         "A needs more than half as many tokens.",
         "A saves the same number of tokens.",
-        "A needs half as many tokens."
+        "A still needs half as many tokens."
       ],
       "answer": 3,
-      "explain": "Parallel lines stay a fixed horizontal distance apart in log space, which is a constant token ratio. The absolute token saving therefore grows with scale."
+      "explain": "Parallel lines stay a fixed horizontal distance apart in log space, which is a constant token ratio. The number of tokens saved is not constant: it grows as both runs get longer."
     },
     {
       "id": 6,
@@ -558,15 +581,15 @@ registerLecture({
     {
       "id": 7,
       "section": "Data practice",
-      "q": "In Goyal et al. (2024), you curate a fixed web pool into quality tiers. As your training compute grows from small to very large, how should the quality filter change?",
+      "q": "Following Goyal et al. (2024), you sort a fixed web pool into quality tiers. As training compute grows from small to very large, how should the quality filter change?",
       "options": [
         "Tighten the filter to keep only the highest-quality tier.",
         "Loosen the filter so fresh tokens displace heavy repetition.",
         "Hold the filter fixed since data quality is budget-invariant.",
-        "Drop filtering entirely because quality affects only small runs."
+        "Reverse the filter since large runs learn more from low-quality data."
       ],
       "answer": 1,
-      "explain": "At small compute, aggressive filtering wins because you never exhaust the top tier. At large compute, strict filters force excessive repetition, so admitting lower tiers for unique tokens lowers loss."
+      "explain": "At small compute, a strict filter wins because you never exhaust the top tier. At large compute it forces heavy repetition, and a repeated good sample ends up worth less than a new, slightly worse one. The best tier still goes in first, so the filter loosens rather than reverses."
     },
     {
       "id": 8,
@@ -579,12 +602,12 @@ registerLecture({
         "They are counted twice when tied to the output layer."
       ],
       "answer": 2,
-      "explain": "Embedding parameters scale differently from Transformer blocks and dominate small models, so mixing them in distorts the fitted exponent."
+      "explain": "Embeddings are a large share of a small model but do little for its loss compared with block parameters, so including them distorts the fitted exponent. Sparse gradients are real, but they are not the reason: what matters is how loss responds to the parameter count."
     },
     {
       "id": 9,
       "section": "Engineering",
-      "q": "Under McCandlish et al. (2018), what happens to the critical batch size \\(B_{\\text{crit}}\\) as you target a lower loss, and what does that imply for training?",
+      "q": "What did Kaplan et al. (2020) find about the critical batch size \\(B_{\\text{crit}}\\) as the target loss gets lower, and what does that imply for training?",
       "options": [
         "It shrinks, forcing large runs to rely on smaller micro-batches.",
         "It grows, allowing larger runs to sustain wider data parallelism.",
@@ -592,20 +615,20 @@ registerLecture({
         "It drops to zero once gradient variance vanishes near the floor."
       ],
       "answer": 1,
-      "explain": "Empirical fits find \\(B_{\\text{crit}} \\propto L^{-4.8}\\): lower target losses require resolving smaller gradient signals against noise, which raises \\(B_{\\text{crit}}\\) and helps data-parallel scaling."
+      "explain": "Their fit is \\(B_{\\text{crit}} \\propto L^{-4.8}\\). At lower loss the gradient signal is small relative to its noise, so averaging over more examples keeps helping. Noise does not vanish near the floor, and the fit depends on the loss, not directly on the parameter count."
     },
     {
       "id": 10,
       "section": "Engineering",
-      "q": "Tay et al. (2023) plot pretraining negative log-perplexity alongside SuperGLUE accuracy across T5 shapes. What main caution does that comparison show?",
+      "q": "Tay et al. (2021) compare pretraining perplexity with SuperGLUE accuracy across T5 models of many shapes. What main caution does that comparison show?",
       "options": [
         "Downstream rankings can invert even when perplexity scales smoothly.",
-        "SuperGLUE accuracy always improves faster than perplexity with size.",
+        "SuperGLUE accuracy improves steadily whenever perplexity decreases.",
         "Perplexity fails to track parameter count once depth exceeds six layers.",
-        "Wider models always dominate deeper models on downstream benchmarks."
+        "Wider models outperform deeper models of equal size on SuperGLUE."
       ],
       "answer": 0,
-      "explain": "Upstream perplexity scales predictably with parameter count, whereas thresholded downstream benchmarks like SuperGLUE are noisier and can reverse which architecture wins."
+      "explain": "Perplexity improves predictably with parameter count whatever the shape, while SuperGLUE accuracy depends on shape and can reverse the ranking. In their plots, deep narrow models can beat larger shallow ones, the opposite of the claim about width."
     },
     {
       "id": 11,
@@ -644,7 +667,7 @@ registerLecture({
         "tuning batch size, LR, and Adam \\(\\beta_2\\) per scale"
       ],
       "answer": 1,
-      "explain": "Matched cosine decay moved \\(a\\) only from 0.602 to 0.571, whereas output-head accounting (0.835 → 0.706), warmup fixes (0.706 → 0.602), and per-scale optimizer tuning (0.602 → 0.497 without decay) drove the shift."
+      "explain": "Matched cosine decay moved \\(a\\) by only 0.03 (0.602 → 0.571), although the Chinchilla paper named the schedule as a main cause. Each of the other three changes moved it by 0.10 or more: output layer 0.835 → 0.706, warmup 0.706 → 0.602, tuning 0.602 → 0.497."
     },
     {
       "id": 14,
@@ -670,7 +693,7 @@ registerLecture({
         "The formula forced equal exponents for parameters and tokens."
       ],
       "answer": 2,
-      "explain": "Averaging the Huber loss over runs caused early optimizer termination and biased residuals (~\\(-0.05\\)). Refitting the same formula gave \\(a \\approx 0.51, b \\approx 0.49\\), matching Methods 1 and 2."
+      "explain": "Averaging the Huber loss over runs instead of summing it made the optimizer stop early (yielding \\(\\beta \\approx 0.285\\) instead of \\(0.37\\)), which the authors confirmed, and rounding \\(\\beta\\) to \\(0.28\\) in print compounded the published misfit. Refitting the same formula gave \\(a \\approx 0.51\\), in line with Methods 1 and 2."
     },
     {
       "id": 16,
@@ -683,7 +706,7 @@ registerLecture({
         "train a smaller model with more tokens per parameter"
       ],
       "answer": 3,
-      "explain": "Extra training FLOPs are paid once, while a smaller model cuts inference FLOPs on every generated token. That is why heavily served models like Llama 3 70B train at ~215 tokens per parameter."
+      "explain": "Extra training FLOPs are paid once, while a smaller model cuts inference FLOPs on every generated token. Keeping 20 tokens per parameter on a smaller model would save compute but miss the target loss. Llama 3 70B, for example, trained on about 214 tokens per parameter (15T tokens)."
     }
   ]
 });

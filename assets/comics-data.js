@@ -12,6 +12,27 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "Three panels. A child puzzles over a locked box with a robot inside. The child builds a robot with a budget of 8 bricks. Two towers use the same 8 bricks: one wastes 4 and stands 4 high, the other uses all 8 and lifts its robot twice as high.",
         "caption": "The robot is a language model, the bricks are compute and data, and tower height is accuracy. The course opens the closed box, builds every part, and asks what the best model for a fixed budget is: <strong>accuracy = efficiency × resources</strong>. Real accuracy does not rise in even steps like a tower, and no real run wastes nothing."
+      },
+      {
+        "name": "01-pairs",
+        "title": "Glue the most common neighbors",
+        "section": "tokenization",
+        "alt": "Three panels show the words HAT, CAT and THAT as letter cards. First there are 10 cards and A next to T appears 3 times. Gluing A and T leaves 7 cards. Gluing H and AT leaves 5 cards.",
+        "caption": "Each card is one token, and <strong>Byte-Pair Encoding</strong> counts which neighbors appear together most, glues that pair everywhere, then counts again. Common chunks end up on one card and the rare C stays single. Real training starts from bytes and repeats this many times on a huge text."
+      },
+      {
+        "name": "01-shelf",
+        "title": "Bytes, whole words or pieces",
+        "section": "tokenization",
+        "alt": "Three workers each split the new word CHAT using a shelf of known cards. A tiny byte shelf gives 4 cards. An overflowing shelf of whole words has no match and gives a question mark. A medium shelf of pieces gives 2 cards, C and HAT.",
+        "caption": "The shelf is the vocabulary, and the cards on the table are the tokens the model reads. Bytes need only 256 cards but make long sequences; a word list never stops growing and still meets words it has not seen. <strong>BPE lets you choose the shelf size</strong> and falls back to single bytes, so nothing is unknown (shelves are not to scale)."
+      },
+      {
+        "name": "01-looks",
+        "title": "Twice the cards, four times the looks",
+        "section": "tokenization",
+        "alt": "Left: the word CHAT as 2 cards makes a board of 2 by 2, 4 looks. Right: the same word as 4 cards makes a board of 4 by 4, 16 looks.",
+        "caption": "In attention every token is scored against every token, itself included, and one tile is one score. Twice as many tokens make the board twice as wide and twice as tall, so <strong>the scores grow with the square of the length</strong>. That is why raw bytes get expensive, although other parts of the model grow only in step with length."
       }
     ]
   },
@@ -26,6 +47,27 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "Three panels. A child faces an empty shelf with 8 slots and a blank week, asking if the job fits and how long it takes. The child counts 8 bricks and 6 jobs. The shelf is full with 8 bricks, and at 2 jobs a day the work ends after 3 days.",
         "caption": "The top row is memory: bricks are bytes and the shelf is GPU memory. The bottom row is compute: job cards are FLOPs, and jobs per day is the speed you really get, which is well below the advertised peak. <strong>Count both before you ask for a cluster.</strong>"
+      },
+      {
+        "name": "02-bits",
+        "title": "Two ways to spend 16 bits",
+        "section": "dtypes",
+        "alt": "Two rulers made from 16 bits each. FP16 spends 5 on range and 10 on detail: a short ruler with fine marks that misses a tiny gradient, which becomes 0. BF16 spends 8 on range and 7 on detail: a long ruler with coarse marks that catches it.",
+        "caption": "Both formats have 16 bits, one of them the sign. Range bits (the exponent) make the ruler longer, and detail bits (the mantissa) put its marks closer together. A gradient of 0.00000001 falls off the end of fp16 and becomes 0, while <strong>bf16 keeps it, only roughly</strong>, which is why bf16 is the usual training default (rulers are not to scale)."
+      },
+      {
+        "name": "02-passes",
+        "title": "One part forward, two parts back",
+        "section": "six-nd",
+        "alt": "Three panels show one weight between the layer before and the layer after. Forward, numbers pass left to right. Backward job 1, the error arrives from the right and stays to correct the weight. Backward job 2, the error is passed on to the layer before. Each job is one multiply and one add, 6 in total.",
+        "caption": "Follow one weight and one token: going back, the weight is needed twice, to learn <em>how it should change</em>, and to <em>pass the error to the layer before</em>. Each job is one multiply and one add, so N weights and D tokens cost about <strong>6ND</strong>. This counts weights only; attention scores add more at long context."
+      },
+      {
+        "name": "02-memory",
+        "title": "Training keeps more than the weights",
+        "section": "train-memory",
+        "alt": "Two cabinets for the same model. Running it needs 1 weight brick and a cache. Training it needs 1 weight brick, 1 gradient brick, 2 Adam bricks, together 16 bytes, plus a pile of activations that grows with the batch.",
+        "caption": "The colored bricks are what one weight costs in fp32: the weight, its gradient and two running averages for the Adam optimizer, <strong>16 bytes in all</strong>. The white cards on the right are activations kept for the backward pass; they grow with batch size and sequence length, not with the number of weights, and their size here is not to scale."
       }
     ]
   },
@@ -40,6 +82,27 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "Three panels. A robot with four gray parts on its chest stands for the 2017 model. A builder picks four new colored parts. Three teams each show a robot with the same four colored parts.",
         "caption": "The robot is the Transformer: its frame of attention, feed-forward layers and residual connections has stayed since 2017. The four swapped parts are <strong>pre-norm, RoPE, SwiGLU and grouped-query attention</strong>, one per page from here. Not every model uses all four, and part of the agreement is teams copying each other."
+      },
+      {
+        "name": "03-path",
+        "title": "Keep the main road clear",
+        "section": "normalization",
+        "alt": "Two roads, each with 2 layers on side loops. In post-norm, a NORM booth stands on the main road after each layer and the red gradient card arrives shrunken. In pre-norm, the NORM boxes sit on the side loops, the road is clear and the card arrives whole.",
+        "caption": "The road is the residual path, the side loops are the layers, and the red card is the gradient traveling back from the loss. In post-norm it must pass every NORM, which can shrink it or make it spike; <strong>pre-norm moves NORM onto the side loop</strong> and leaves the road clear. Post-norm can still train well, but it needs careful warmup and sometimes diverges."
+      },
+      {
+        "name": "03-turn",
+        "title": "Only the gap between seats counts",
+        "section": "positions",
+        "alt": "The words CAT and SAT sit in seats 1 and 3, then in seats 5 and 7. Each word's clock hand turns one hour per seat. Laid over each other, the two hands are the same angle apart in both cases.",
+        "caption": "<strong>RoPE turns each word's query and key vectors by an amount set by the seat</strong>, here one clock hour per seat. Attention depends on the angle between the two vectors, so moving the pair further along the text changes nothing: the gap is still two hours. In a real model the words also set where each hand starts, and many hands turn at different speeds."
+      },
+      {
+        "name": "03-gates",
+        "title": "A second team works the taps",
+        "section": "activations",
+        "alt": "Left: a plain layer with 2 walls of 3 bricks; three lanes each pass a tap that sets itself. Right: a gated layer with 3 walls of 2 bricks; a separate gate wall sets the taps on two lanes. Both use 6 bricks.",
+        "caption": "The walls are weight matrices and the lanes are the numbers inside a feed-forward layer. In a <strong>gated unit such as SwiGLU, a second matrix computes a tap setting for every lane</strong>, and the two are multiplied, so a tap can do more than open or shut. Making each wall 2/3 as wide pays for the extra one, so both sides use 6 bricks."
       }
     ]
   },
@@ -56,11 +119,32 @@ window.CS336.COMICS = [
         "caption": "The workers are parts of one feed-forward layer. A dense layer uses all of them for every token; a <strong>mixture of experts</strong> sends each token to only a few, so the layer can grow without more work per token. All four still take up memory, and real routers often pick more than one expert."
       },
       {
+        "name": "04-linear",
+        "title": "Keep one summary instead of every note",
+        "section": "linear-attention",
+        "alt": "Left: under FULL ATTENTION, a worker holding card 4 draws arrows back to all four past cards on a long shelf. Right: under FIXED STATE, a worker drops card 4 into one wooden box labeled STATE and reads the answer from that single box.",
+        "caption": "Cards are past tokens. Standard softmax attention rereads every earlier token for each new one, so the shelf and the work grow with length. <strong>Linear attention and state-space models</strong> (such as Mamba-2 and Gated DeltaNet) fold each token into one fixed-size state box instead, trading sharp long-range lookup for constant memory per step."
+      },
+      {
         "name": "moe",
         "title": "One token wakes two rooms",
         "section": "why-moe",
         "alt": "A building with eight expert rooms. A router at the front desk sends one token to rooms 2 and 7, where workers are awake; the other six rooms hold sleeping workers. A combiner merges the two results.",
         "caption": "Each room is an <strong>expert</strong>. All eight have to be built and heated (weight memory), but only two do any work for this token (compute). Where the picture simplifies: a real batch sends thousands of tokens at once, and other tokens wake other rooms."
+      },
+      {
+        "name": "04-balance",
+        "title": "When most tokens pick one expert",
+        "section": "load-balancing",
+        "alt": "Left: expert 2 has five token cards but room for three, so two are skipped, while the other experts have one each. Middle: expert 2's score tower loses a brick and the others gain one, so the token CAT now picks expert 1. Right: every expert has two cards.",
+        "caption": "Cards are tokens, and tokens beyond an expert's room <strong>skip the layer</strong>. The middle bricks are CAT's scores: DeepSeek-V3 lowers a busy expert's score a little and raises the quiet ones, so CAT now picks expert 1. In reality each token has its own scores, the nudges are tiny and repeated, and many other models use a balancing loss instead."
+      },
+      {
+        "name": "04-shared",
+        "title": "Smaller experts mix better",
+        "section": "deepseek",
+        "alt": "A token needs skills A and F. Left: four big experts each hold a star brick and two letters; picking one gives star, A and B, so F is missing. Right: a shared expert holds the star and eight small experts hold one letter each; picking two gives star, A and F.",
+        "caption": "Bricks are what an expert knows: the star is common knowledge, letters are specialties. Both sides run three bricks, but <strong>small experts</strong> can be combined freely, and a <strong>shared expert</strong> that always runs saves the others from relearning the star. Real experts do not hold such neat skills, and OLMoE saw no gain from sharing."
       }
     ]
   },
@@ -110,6 +194,34 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "Left: three workers each make their own round trip to a far shed marked HBM. Middle: the same three workers share one bench marked SRAM with one trip in and one out. Right: a worker handles one small tile at the bench while a giant sheet is crossed out.",
         "caption": "In one BERT profile, the steps other than matrix multiply did about 0.2% of the math but took about 39% of the time, mostly moving data. One <strong>kernel</strong> (a program that runs on the GPU) that does several steps on-chip saves the trips between them. FlashAttention does this for attention, one small tile of scores at a time, and the answer is still exact."
+      },
+      {
+        "name": "06-clock",
+        "title": "Stop the watch when work ends",
+        "section": "benchmark-profile",
+        "alt": "Left: a CPU kid hands an order to the GPU builders and stops the watch at once, at 1 second, with one of five bricks laid. Right: the CPU kid waits for the done signal, then stops the watch at 9 seconds with all five bricks laid.",
+        "caption": "The CPU hands the GPU an order and moves on without waiting, so reading the clock then times only the <strong>order</strong>. <code>torch.cuda.synchronize()</code> makes the CPU wait until the GPU is done. The seconds are made up, and a warm-up run should come first because the first call pays setup costs."
+      },
+      {
+        "name": "06-tiling",
+        "title": "Fill the tray, then reuse it",
+        "section": "tiling",
+        "alt": "Both halves fill a 4 by 4 answer grid from four red row cards and four blue column cards. Left: a wagon brings cards 1 and A and one square is filled. Right: a wagon brings cards 1, 2, A and B and four squares are filled. Totals: 32 cards against 16.",
+        "caption": "Red cards are rows of one matrix, blue cards are columns of the other, and each green square needs one of each. A fresh pair per square takes 32 cards; a tray that holds 2 + 2 fills four squares per load and needs 16. Bigger tiles save more until SRAM is full; real tiles also cut rows and columns into pieces, so squares fill up in partial sums."
+      },
+      {
+        "name": "06-softmax",
+        "title": "A new top score shrinks the rest",
+        "section": "flashattention",
+        "alt": "Left: a box holds four red bricks for score 2 and two blue bricks for score 1. Middle: score 3 arrives, so half of the old bricks are removed, leaving two red and one blue. Right: four green bricks are added, making seven.",
+        "caption": "Bricks are softmax weights, scaled so the top score always has 4. When score 3 beats the old top, everything in the box <strong>shrinks by the same factor</strong>, so the final shares are exact: 4, 2 and 1 out of 7. Real softmax multiplies by about 2.7 per point, not 2, and keeps only the top score and the total, not each color."
+      },
+      {
+        "name": "06-flash",
+        "title": "Attention without the giant sheet",
+        "section": "flashattention",
+        "alt": "Left: a kid writes a 4 by 4 score sheet out to a big shed marked HBM and reads it back. Right: blocks 1 to 4 leave the shed one at a time; a kid makes one score tile on a small slate, adds it to a running total, wipes the slate and takes the next block. Only the answer goes back.",
+        "caption": "The sheet holds a score for every pair of tokens; standard attention writes it to HBM and reads it back. <strong>FlashAttention</strong> makes one tile of scores in fast SRAM, adds its effect to a running total, wipes it and moves on, and the answer is still exact. The picture follows one group of tokens; training rebuilds the tiles on the way back instead of saving them."
       }
     ]
   },
@@ -173,6 +285,13 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "Three panels. A child with one sack of coins looks at the faint outline of a giant robot. Three small robots of growing size have 8, 4 and 2 mistakes. The giant robot is built and has 1 mistake, right where the trend pointed.",
         "caption": "The robots are language models and the red bricks are their mistakes. The full-size run is too expensive to repeat, so you train a few small models, fit the trend, and read off what the big one should do. Real trends drop more slowly than this one, and they can fail far outside the range you tested."
+      },
+      {
+        "name": "09-budget",
+        "title": "Same budget, one sweet spot",
+        "section": "three-methods",
+        "alt": "Three robots each cost 8 coins. A tiny robot gets 8 books, a medium robot gets 4, and a giant robot gets only 1. The medium one does best.",
+        "caption": "A robot twice as big costs twice as much to teach each book, so every robot here uses the same 8 coins. The tiny one has too little capacity, the giant one barely gets taught, and the lowest error sits in between. The exact balance point is invented here; Chinchilla measured about 20 tokens per parameter."
       }
     ]
   },
@@ -181,6 +300,13 @@ window.CS336.COMICS = [
     "title": "One trip per word",
     "gist": "Generating text is slow because every step rereads the model from memory, so faster serving means smaller loads or more words per load.",
     "pages": [
+      {
+        "name": "10-gist",
+        "title": "Lighten the load or share the trip",
+        "section": null,
+        "alt": "Three panels of a child pushing a cart from a memory shed to a workbench. A heavy load gives one word. A light load gives one word sooner. One heavy load with four notebooks gives four words.",
+        "caption": "The shed is GPU memory, the crate is the model's weights, and a notebook is one request's KV cache; reading them for each word takes longer than the math. Quantization and smaller caches lighten the load, while batching shares one read of the weights among requests, each with its own notebook. Speculative decoding, not drawn here, shares a read another way, by checking several guessed words at once."
+      },
       {
         "name": "prefill",
         "title": "Same model, two different jobs",
@@ -219,10 +345,45 @@ window.CS336.COMICS = [
     ]
   },
   {
+    "id": 12,
+    "title": "Which robot is better?",
+    "gist": "No single score says which model is best: every test has a blind spot, so choose one that matches your decision.",
+    "pages": [
+      {
+        "name": "12-gist",
+        "title": "Match the test to the decision",
+        "section": null,
+        "alt": "Left: a shopkeeper looks at a robot with a score of 91 and wonders if it suits the job. Middle: three ways a test can mislead. Right: the shopkeeper tries the robot on real help desk questions.",
+        "caption": "A score such as 91 answers the test's question, which may not be yours. Tests also have blind spots: the model may have seen the questions, or the judge may favor long or flashy answers. So start from the decision you need to make, choose a test close to it, and read some of the answers yourself."
+      }
+    ]
+  },
+  {
+    "id": 13,
+    "title": "Spring cleaning the web",
+    "gist": "Training data is not lying around ready to use: people copy a messy web, clean it, check the rights and choose what goes in.",
+    "pages": [
+      {
+        "name": "13-gist",
+        "title": "Data is made, not found",
+        "section": null,
+        "alt": "Three panels. A child photographs five web pages: story, ad, menu, news and spam. At a table the child keeps story and news and bins the ad, menu and spam. A shelf holds web, books and code, and a small blue robot reads from it.",
+        "caption": "A <strong>crawl</strong> is a snapshot of web pages, and most of what it catches is menus, ads and spam. People clean it, add other sources such as books and code, and the blue robot, the language model, learns only from what they put on the shelf. Not shown here: copyright also limits what may go in."
+      }
+    ]
+  },
+  {
     "id": 14,
     "title": "Sort, unstick, mix",
     "gist": "Raw web text becomes training data in three steps: filter for pages like your good examples, remove copies cheaply with hashing, and choose the mix.",
     "pages": [
+      {
+        "name": "14-gist",
+        "title": "Filter, remove copies, mix",
+        "section": null,
+        "alt": "Three panels. Filter: of six pages, two spam pages go in a bin and pages A, B, A and C stay. Dedup: the second A goes in a bin, leaving A, B and C. Mix: a big web crate and small code and books crates give three, two and one bricks to a bowl for a small blue robot.",
+        "caption": "Three jobs stand between a raw crawl and a model. <strong>Filtering</strong> keeps pages that resemble a chosen good set, and <strong>deduplication</strong> keeps one copy of each. <strong>Mixing</strong> then sets how much the model, the blue robot, reads from each source, which need not follow how big the source is. The 3, 2, 1 split is only an example; the hard part is finding copies without comparing every page with every other."
+      },
       {
         "name": "bloom",
         "title": "A sure no and a maybe yes",
@@ -245,6 +406,13 @@ window.CS336.COMICS = [
     "gist": "Copying good examples gets a model started; learning from which answers people prefer can take it past those examples, up to a point.",
     "pages": [
       {
+        "name": "15-gist",
+        "title": "Copy, compare, improve",
+        "section": null,
+        "alt": "Three panels. A robot copies an example castle with one tower. A child compares two castles and picks the one with three towers. The robot now builds the three-tower castle, which beats the example.",
+        "caption": "The robot is the language model and a castle is an answer. Copying examples (supervised finetuning) aims only to match them; learning from which answers people pick (RLHF or DPO) can go past them, and picking is cheaper than writing. The last page shows what goes wrong when this is pushed too far."
+      },
+      {
         "name": "goodhart",
         "title": "When the score stops meaning better",
         "section": "pitfalls",
@@ -264,6 +432,41 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "A judge gives 10 points to a wrong sum covered in star stickers. An answer key gives the same sum 0 and a plain correct sum 1. After more practice the robot tries, checks, fixes and gets the right answer.",
         "caption": "The gray robot is a learned reward model, which stickers can win over. The key is a program that checks the answer, so stickers earn nothing and training can run much longer; DeepSeek-R1-Zero's reasoning grew longer this way and checked itself more often. It works where answers can be checked, such as math and code."
+      }
+    ]
+  },
+  {
+    "id": 17,
+    "title": "Teaching a model to see",
+    "gist": "Turn pictures into patch tokens, align them with captions, and feed them straight into the language model alongside words.",
+    "pages": [
+      {
+        "name": "m17-gist",
+        "title": "Pictures become tokens too",
+        "section": null,
+        "alt": "Three panels. Left: a framed mountain picture is sliced into four square patch tiles. Middle: a wooden projector box turns the four picture tiles into four blue bricks beside two yellow word cards. Right: the blue robot reads the single row of bricks and cards and answers MOUNTAIN.",
+        "caption": "A language model only reads a sequence of vectors. A <strong>vision-language model</strong> slices an image into patches, projects each patch into the same vector width as a word, and hands the combined sequence to the same Transformer. Real encoders slice a 336×336 image into 576 patches, not 4."
+      },
+      {
+        "name": "m17-siglip",
+        "title": "Grade each pair on its own",
+        "section": "siglip",
+        "alt": "Left: under CLIP, a 3 by 3 grid of image-caption pairs is tied together by one rope labeled 1 BIG SOFTMAX while one worker strains to hold it all. Right: under SIGLIP, the same 3 rows sit on three separate trays held by three cheerful workers, each cell marked YES or NO on its own.",
+        "caption": "Each square is one image paired with one caption: green checks on the diagonal are matches, red crosses are mismatches. <strong>CLIP</strong> runs a softmax across every row and column, coupling the whole batch together; <strong>SigLIP</strong> grades every pair with an independent yes-or-no sigmoid, so batches split cleanly across devices and work well even when small."
+      },
+      {
+        "name": "m17-tiling",
+        "title": "Crops cost far more tokens than native merging",
+        "section": "resolution",
+        "alt": "Left: under ANYRES, a large picture is cut into 4 square crops plus 1 overview (5 views), producing 5 stacks of 3 blue token bricks (15 bricks). Right: under NATIVE + MERGE, the same picture keeps its shape and a 2 by 2 merge shrinks it into 4 blue token bricks.",
+        "caption": "Blue bricks stand for the visual tokens sent to the language model. <strong>AnyRes</strong> keeps a fixed-size encoder by cutting a big image into crops plus an overview, multiplying token count; <strong>native resolution with 2×2 patch merging</strong> (Qwen3-VL) keeps the image intact and compresses neighboring patches, cutting a 768×768 image from 3,645 tokens down to 578."
+      },
+      {
+        "name": "m17-mrope",
+        "title": "Give every patch a row and column",
+        "section": "qwen-vl",
+        "alt": "Left: under 1D POSITIONS, a 2 by 3 image grid is flattened into one line 1 to 6, pulling tile 1 and tile 4 far apart even though 4 sat right below 1. Right: under M-ROPE, tiles keep row and column tags (1,1) through (2,3) so vertical neighbors stay next to each other, and the next word resumes at 4.",
+        "caption": "Standard 1D RoPE numbers image patches left to right like a sentence, so vertically adjacent patches end up far apart. <strong>M-RoPE</strong> (Qwen2-VL and Qwen3-VL) gives every token three coordinates—time, row, and column—so 2D neighbors stay close while plain text resumes at the largest coordinate plus one."
       }
     ]
   },

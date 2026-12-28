@@ -10,17 +10,17 @@ registerLecture({
     "The Stack",
     "CommonPile"
   ],
-  "overview": "Lectures 13 and 14 move from <em>how</em> to train a model to <strong>what data</strong> to train on. Data is the highest-leverage and least-disclosed ingredient in language modeling: open-weight releases specify architectures and training recipes while staying quiet on sources because of competition and copyright liability. Lecture 13 follows text from live web servers and legal constraints through Common Crawl, specialized sources, classic and modern corpora, code datasets, and permissively licensed training.",
+  "overview": "Lectures 13 and 14 move from <em>how</em> to train a model to <strong>what data</strong> to train on. Model reports describe architectures in detail and say little about data, because of competition and copyright. Lecture 13 follows text from a live web server to a training corpus: what a crawler can reach, what the law allows, how HTML becomes text, and how the well-known corpora were built.",
   "sections": [
     {
       "id": "data-doesnt-fall",
       "title": "Why data is the differentiator",
       "blocks": [
         {
-          "p": "Previous lectures trained a model <em>given</em> data; Lectures 13 and 14 ask <em>what</em> data. Data is the most important ingredient to get right in language modeling, and also the least disclosed. Open-weight models such as Llama 3 publish full architecture details and high-level training procedures while giving almost no breakdown of sources or proportions. Two forces drive that secrecy: <strong>competitive dynamics</strong> (data is the moat) and <strong>copyright liability</strong>."
+          "p": "Previous lectures trained a model <em>given</em> data; Lectures 13 and 14 ask <em>what</em> data. Models with similar architectures behave differently mostly because of what they read, yet data is the least disclosed part of training. Llama 3, for example, comes with full architecture details and almost nothing about its sources. There are two reasons: <strong>competition</strong> (a good data mix is hard to copy) and <strong>copyright liability</strong>."
         },
         {
-          "callout": "<strong>Data does not fall from the sky.</strong> Live service (web server, GitHub, Reddit) → raw snapshot (crawl, API, dump) → processed text (extraction, filtering, deduplication) → training mixture. Before foundation models, data work meant manually labeling supervised datasets; today it is a <em>long-tail</em> engineering problem that scales with human effort rather than a single clean algorithm.",
+          "callout": "<strong>Data does not fall from the sky.</strong> Live service (web server, GitHub, Reddit) → raw snapshot (crawl, API, dump) → processed text (extraction, filtering, deduplication) → training mixture. Every arrow is work, and every source needs its own handling, so progress comes from many small fixes more than from one algorithm.",
           "kind": "key"
         },
         {
@@ -38,7 +38,7 @@ registerLecture({
           "ordered": true
         },
         {
-          "p": "A <strong>base model</strong> comes out of pre-training plus mid-training; an <strong>instruct/chat model</strong> comes out of post-training. The lines are blurry, and labs increasingly skip releasing base weights altogether (for example, Qwen3.5-397B-A17B is released only as an instruct model). AI2's <strong>OLMo 2</strong> serves as an open counterexample, documenting its pre-training mix, Dolmino mid-training stage, and Tülu post-training data."
+          "p": "Pre-training plus mid-training gives a <strong>base model</strong>; post-training turns it into an <strong>instruct</strong> or chat model. The lines are blurry, and some labs now release only the instruct model. AI2's <strong>OLMo 2</strong> is a useful exception to the secrecy: it documents the data of all three stages."
         }
       ]
     },
@@ -47,24 +47,24 @@ registerLecture({
       "title": "Why models are not trained on \"the entire Internet\"",
       "blocks": [
         {
-          "p": "People routinely say language models are trained on \"the entire Internet.\" Slightly more accurate is the public World Wide Web, and even that overstates what a corpus contains. The web is a set of live servers you query over HTTP (<code>curl https://cs336.stanford.edu/</code>). You cannot train on live servers directly: a <strong>crawler</strong> has to discover URLs starting from a seed set and download the responses."
+          "p": "People say language models are trained on \"the entire Internet.\" At best they are trained on part of the public web. The web is a set of live servers that answer requests (<code>curl https://cs336.stanford.edu/</code>), and you cannot train on a server. A <strong>crawler</strong> has to start from known URLs, download the responses, and follow the links."
         },
         {
-          "p": "Even a massive crawler misses huge parts of the web for four practical reasons:"
+          "p": "Even a very large crawler misses much of the web, for four reasons:"
         },
         {
           "list": [
-            "<strong>Dynamic apps</strong>: modern web apps (Discord, Weights &amp; Biases) hide content behind JavaScript state, clicks, and forms where the URL never changes.",
-            "<strong>Authentication and paywalls</strong>: Facebook, X, LinkedIn, and the New York Times sit behind logins or paid subscriptions (\"walled gardens\").",
-            "<strong>Technical blocks</strong>: voluntary <code>robots.txt</code> rules, Cloudflare bot detection and CAPTCHAs, IP/country blocks, and rate limits.",
-            "<strong>Legal barriers</strong>: Terms of Service (ToS) prohibiting automated scraping, plus copyright restrictions."
+            "<strong>Dynamic apps</strong>: Discord and similar apps show content only after clicks, and the URL never changes.",
+            "<strong>Logins and paywalls</strong>: Facebook, X, LinkedIn, and the New York Times.",
+            "<strong>Technical blocks</strong>: CAPTCHAs, bot detection, rate limits, and <code>robots.txt</code>, a file that tells crawlers what to leave alone. Obeying it is voluntary.",
+            "<strong>Legal barriers</strong>: terms of service that forbid scraping, and copyright."
           ]
         },
         {
-          "p": "Web consent has also tightened rapidly. The <strong>Decline of Consent</strong> study (Longpre et al., 2024) audited <code>robots.txt</code> and ToS rules on URLs appearing in C4, RefinedWeb, and Dolma and documented a sharp rise in AI-crawling restrictions. Impolite crawlers also impose direct external costs: high request rates degrade service and raise hosting bills for site operators, independent of copyright."
+          "p": "Websites are also withdrawing consent. The <strong>Consent in Crisis</strong> study (Longpre et al., 2024) checked the sites behind C4, RefinedWeb, and Dolma. In about one year, up to April 2024, new <code>robots.txt</code> rules fully closed off about 5% of all tokens in C4, and 28% of the tokens from its most important, actively maintained sites. There is a practical reason besides copyright: aggressive crawlers slow a site down and raise its hosting bill."
         },
         {
-          "callout": "<strong>Shadow libraries</strong> — Library Genesis (~4M books as of 2019), Sci-Hub (~88M papers as of 2022), Z-Library, and Anna's Archive — are technically reachable on the web, yet bypass paywalls and ignore copyright. They face takedowns, blocks, and lawsuits; legally, acquiring copies from them is piracy and copyright infringement even though the files are one HTTP request away.",
+          "callout": "<strong>Shadow libraries</strong> such as Library Genesis (~4M books in 2019), Sci-Hub (~88M papers in 2022), Z-Library, and Anna's Archive offer copyrighted books and papers without permission. They are one download away, which made them tempting for training. They are also where the largest legal bill so far came from, as the next section shows.",
           "kind": "pitfall"
         }
       ]
@@ -74,16 +74,16 @@ registerLecture({
       "title": "Copyright, licenses, fair use, and lawsuits",
       "blocks": [
         {
-          "p": "Intellectual property law (copyright, patents, trademarks, trade secrets) exists to incentivize creation. Tracing back to England's Statute of Anne (1709) and codified in the US Copyright Act of 1976, copyright protects <em>original works of authorship fixed in any tangible medium of expression</em>. Registration ($65) is required before suing, not to own copyright, and the threshold is minimal: almost every personal website is automatically copyrighted on fixation. Under US statute, protection lasts <strong>life of the author + 70 years</strong> (or for works made for hire, <strong>95 years from publication or 120 from creation</strong>, whichever is shorter; the lecture script informally says \"75 years\") before entering the public domain."
+          "p": "Copyright exists to give people a reason to create. In the US it protects <em>original works of authorship fixed in any tangible medium of expression</em>, and it starts the moment a work is written down. No notice or registration is needed; a US author registers ($65) only before suing. Protection lasts for the <strong>author's life plus 70 years</strong>, or, for work made for hire, 95 years from publication or 120 from creation, whichever is shorter. After that the work enters the public domain."
         },
         {
-          "p": "Copyright covers <strong>expression, not ideas</strong>: you may reimplement quicksort (the idea) rather than copying someone's code (the expression). Plain factual collections such as phone directories are unprotected unless selection or arrangement is creative. Still, the practical baseline holds: <strong>nearly everything on the public web is copyrighted.</strong>"
+          "p": "Copyright covers <strong>expression, not ideas</strong>. You may write your own quicksort; you may not copy someone else's code for it. Plain collections of facts, such as a phone directory, are not protected. In practice, <strong>nearly everything on the public web is copyrighted.</strong>"
         },
         {
-          "h": "Two lawful doors: license or fair use"
+          "h": "Two lawful ways in: a license or fair use"
         },
         {
-          "p": "A <strong>license</strong> (contract law) is effectively <em>a promise not to sue</em>. <strong>Creative Commons</strong> (created by Lessig and Eldred in 2001) enables free sharing across Wikipedia, OpenCourseWare, Khan Academy, Flickr (307M images), MusicBrainz (39M images), and YouTube (10M videos). Model developers also sign commercial licensing deals: Google with Reddit, OpenAI with Shutterstock, and OpenAI with StackExchange."
+          "p": "A <strong>license</strong> is in effect <em>a promise not to sue</em>. <strong>Creative Commons</strong> licenses let authors give that promise to everyone; Wikipedia and Khan Academy use them. Developers also buy licenses: Google has a deal with Reddit, and OpenAI with Shutterstock and StackExchange. Without a license, US law leaves <strong>fair use</strong>, where a court weighs four factors:"
         },
         {
           "table": {
@@ -112,25 +112,26 @@ registerLecture({
           }
         },
         {
-          "callout": "Downloading training data makes a copy, which infringes unless covered by a license or fair use — even before a model outputs a single word. Training may be <em>transformative</em> (learning the general concept of wizards rather than reproducing Harry Potter), yet copyright is about <strong>semantics and economics</strong>, not just verbatim memorization: factor 4 (market harm to writers and artists) remains the central risk.",
+          "callout": "Downloading training data already makes a copy, before the model says a word, so it needs a license or fair use. Developers argue that training is <em>transformative</em>: the model learns what wizards are like in general and does not reprint Harry Potter. Authors point to factor 4: a model can hurt the market for their books without repeating a sentence of them.",
           "kind": "insight"
         },
         {
-          "callout": "<strong>Terms of service stack on top of copyright.</strong> A YouTube video released under Creative Commons still cannot lawfully be downloaded if YouTube's ToS prohibits downloading. Clear both copyright and platform terms.",
+          "callout": "<strong>Terms of service come on top of copyright.</strong> A YouTube video may carry a Creative Commons license, so the creator permits copying. Downloading it still breaks YouTube's terms, which are a separate contract. Check both.",
           "kind": "pitfall"
         },
         {
-          "h": "Landmark lawsuits (2023–2025)"
+          "h": "What US courts have decided so far"
         },
         {
           "list": [
-            "<strong>The New York Times v. OpenAI (2023)</strong>: alleges unauthorized training on and reproduction of NYT articles.",
-            "<strong>Authors (Bartz, Graeber, …) v. Anthropic (2024)</strong>: 2025 summary judgment held that training on plaintiffs' books is <em>fair use</em>, and buying plus scanning print books is also fair use — while retaining pirated copies is <strong>not</strong> fair use even without training on them. Anthropic paid <strong>$1.5B</strong> to settle the piracy claims.",
-            "<strong>Authors (Kadrey, Silverman, …) v. Meta</strong>: 2025 summary judgment held that training on books on that specific record was fair use, leaving torrenting allegations pending."
+            "<strong>Bartz v. Anthropic</strong> (N.D. Cal., June 2025): the judge held that training on the authors' books was fair use, and so was buying print books and scanning them. Keeping <strong>pirated copies</strong> in a permanent library was not. Before a trial on those copies, Anthropic agreed to pay <strong>$1.5B</strong>; the court gave final approval in July 2026.",
+            "<strong>Kadrey v. Meta</strong> (N.D. Cal., June 2025): training on 13 authors' books was fair use, because they showed no evidence of harm to their market. The judge said that other authors with better evidence could often win. A claim about sharing pirated files by torrent was still open in December 2026.",
+            "<strong>Thomson Reuters v. ROSS</strong> (3d Cir., September 2026): a company that trained a legal search tool on Westlaw's case summaries, to compete with Westlaw, lost on fair use. The court left generative AI open.",
+            "<strong>The New York Times v. OpenAI</strong> (filed December 2023): no fair-use ruling as of December 2026."
           ]
         },
         {
-          "p": "The takeaway so far: acquisition and training are separate legal acts. Narrow fair-use wins on training do not excuse pirating source copies, and the law remains actively contested."
+          "p": "The practical lesson is that <strong>getting the data and training on it are judged separately.</strong> Two trial judges accepted training on books, each on the facts of one case, and no appeals court has ruled on generative AI. Piracy is where the money was lost. The safer sources are licensed data, books you bought, permissively licensed text, and an open web crawl, which still rests on fair use."
         }
       ]
     },
@@ -139,16 +140,16 @@ registerLecture({
       "title": "Common Crawl, WARC vs. WET, and HTML extraction",
       "blocks": [
         {
-          "p": "<strong>Common Crawl</strong> (non-profit, founded 2007) runs a web crawl roughly monthly, adding 3–5 billion pages per crawl and totaling roughly <strong>300 billion pages</strong> to date. Its <strong>April 2026 crawl</strong> contains <strong>2.19 billion pages (372.2 TB)</strong>. For scale, Google's search index is at least 100 PB."
+          "p": "Most teams do not crawl the web themselves. <strong>Common Crawl</strong>, a non-profit founded in 2007, publishes a new crawl about once a month and has collected more than <strong>300 billion pages</strong>. One recent crawl, April 2026, holds <strong>2.19 billion pages (379 TiB uncompressed)</strong>. Google's search index, by comparison, is at least 100 PB, more than 200 times larger."
         },
         {
-          "p": "Crawling uses Apache Nutch: initialize a queue with hundreds of millions of seed URLs, dequeue and download a page, and enqueue newly discovered hyperlinks. Every crawler balances three policies — <strong>selection</strong> (which pages to fetch), <strong>politeness</strong> (obey <code>robots.txt</code>, avoid overloading hosts), and <strong>re-visit</strong> (how often to recheck changing pages) — while contending with dynamic URLs that serve duplicate content under many addresses."
+          "p": "A crawler keeps a queue. It starts from a large set of known URLs, takes one, downloads the page, and adds the links it finds. Three policies steer it: <strong>selection</strong> (which pages to fetch), <strong>politeness</strong> (obey <code>robots.txt</code> and do not overload a host), and <strong>re-visit</strong> (how often to check a page for changes). One more problem is that many URLs can lead to the same content."
         },
         {
           "anim": "webcrawl"
         },
         {
-          "h": "WARC vs. WET: treat HTML extraction as a hyperparameter"
+          "h": "WARC or WET: the extractor is a hyperparameter"
         },
         {
           "table": {
@@ -160,29 +161,29 @@ registerLecture({
             "rows": [
               [
                 "<strong>WARC</strong>",
-                "Raw HTTP responses (headers + original HTML), plus request and metadata records",
-                "Larger to store and parse, lets you run your own HTML extractor"
+                "The raw HTTP responses, including the original HTML",
+                "Large, and you have to extract the text yourself, with a tool of your choice"
               ],
               [
                 "<strong>WET</strong>",
-                "Pre-extracted plain text (lossy)",
-                "Convenient, retains navigation menus, cookie banners, ads, and boilerplate"
+                "Plain text that Common Crawl has already extracted",
+                "Convenient, but full of menus, cookie banners, and ads"
               ]
             ]
           }
         },
         {
-          "p": "Converting HTML to clean text uses tools like <code>trafilatura</code>, <code>resiliparse</code>, or <code>jusText</code>. Pile-CC, RefinedWeb, and FineWeb each moved from WET back to WARC because WET leaves too much boilerplate. DCLM quantified the gap with everything else held fixed: CORE benchmark accuracy jumped from <strong>20.7</strong> on WET text to <strong>24.1</strong> with <code>resiliparse</code> (8× faster) and <strong>24.5</strong> with <code>trafilatura</code>. (Common Crawl also ships WAT metadata files containing link graphs.)"
+          "p": "Early corpora such as C4 used WET because it was easy. The Pile, RefinedWeb, and FineWeb went back to WARC and ran a better extractor (<code>jusText</code> or <code>trafilatura</code>), because menus and banners that get in are hard to filter out later. DCLM measured what this is worth by changing only the extractor. On its CORE benchmark, WET text gave <strong>20.7</strong>, <code>resiliparse</code> <strong>24.1</strong>, and <code>trafilatura</code> <strong>24.5</strong>. DCLM still chose <code>resiliparse</code>: the two are about equally good, and it runs 8 times faster, which matters when the pool is 240T tokens."
         },
         {
-          "code": "# Re-extracting body text from Common Crawl WARC instead of using lossy WET\nfrom warcio.archiveiterator import ArchiveIterator\nimport trafilatura                       # or resiliparse / jusText\n\nfor record in ArchiveIterator(open('cc.warc.gz', 'rb')):\n    if record.rec_type != 'response':\n        continue\n    html = record.content_stream().read()\n    text = trafilatura.extract(html)     # strip nav / ads / boilerplate, keep body\n    # next: language ID, quality filtering, deduplication (Lecture 14)",
+          "code": "# Extract body text from a Common Crawl WARC file instead of using WET\nfrom warcio.archiveiterator import ArchiveIterator\nimport trafilatura                       # or resiliparse / jusText\n\nfor record in ArchiveIterator(open('cc.warc.gz', 'rb')):\n    if record.rec_type != 'response':\n        continue\n    html = record.content_stream().read()\n    text = trafilatura.extract(html)     # drop menus and ads, keep the body\n    # next: language ID, quality filtering, deduplication (Lecture 14)",
           "lang": "python"
         },
         {
           "anim": "htmltext"
         },
         {
-          "callout": "Most of raw Common Crawl is not useful prose — it is menus, legal notices, ads, and SEO spam. HTML-to-text extraction is lossy and directly shifts downstream benchmark accuracy, so benchmark the extractor alongside your filters.",
+          "callout": "Most of a raw crawl is not useful prose. It is menus, legal notices, ads, and spam. Extraction always loses something, and the choice changes benchmark scores, so test the extractor along with the filters.",
           "kind": "pitfall"
         }
       ]
@@ -192,7 +193,7 @@ registerLecture({
       "title": "Specialized sources: Wikipedia, GitHub, arXiv, books, and Q&A",
       "blocks": [
         {
-          "p": "General web crawls are paired with specialized sources whose structure and provenance are clearer:"
+          "p": "A web crawl is broad and messy. Teams add sources that are smaller, cleaner, and easier to trace:"
         },
         {
           "table": {
@@ -215,7 +216,7 @@ registerLecture({
               [
                 "<strong>Code</strong>",
                 "GitHub (420M+ repos, 28M public), Software Heritage, The Stack / Stack v2",
-                "Improves coding and reasoning (folklore); heavy fork duplication, license filtering required"
+                "Teaches coding, and is widely believed to help reasoning; many forks, so deduplicate, and filter by license"
               ],
               [
                 "<strong>Academic</strong>",
@@ -225,12 +226,12 @@ registerLecture({
               [
                 "<strong>Books</strong>",
                 "Project Gutenberg (~75K public domain / PG-19), BooksCorpus, Books3",
-                "Long-range coherence; severe copyright and ToS minefield"
+                "Long, coherent text; high copyright risk"
               ],
               [
                 "<strong>Q&amp;A / forums</strong>",
                 "StackExchange (XML dumps), Reddit (Pushshift)",
-                "Q&amp;A structure resembles instruction tuning; votes and badges give free quality signals"
+                "Questions with answers resemble chat data; votes give a free quality signal"
               ]
             ]
           }
@@ -239,41 +240,41 @@ registerLecture({
           "h": "Wikipedia and timed data poisoning"
         },
         {
-          "p": "Founded in 2001, Wikipedia holds <strong>67 million articles across 361 language editions</strong> (May 2026), written under policies forbidding original research and enforcing notability, with a small core of prolific editors (e.g., Steven Pruitt with 5M edits). Wikimedia publishes periodic dumps every few weeks so you never need to crawl the site."
+          "p": "Wikipedia allows no original research, requires topics to be notable, and is maintained by a small core of very active editors. Wikimedia publishes a full dump every few weeks, so nobody needs to crawl it."
         },
         {
-          "callout": "Even gold-standard sources can be poisoned (Carlini et al., 2023). Because Wikipedia dumps run on a predictable schedule, an attacker can inject malicious edits right before the snapshot and before administrators revert them — planting examples that bias a model's sentiment on trigger phrases such as \"iPhone.\" High quality does not guarantee adversarial safety.",
+          "callout": "Clean sources can still be poisoned. The dump schedule is predictable, so an attacker can edit a page just before the snapshot; the live page is fixed minutes later, but the dump keeps the bad version. Carlini et al. (2023) estimated that about 6.5% of Wikipedia documents could be changed this way. A few planted examples could, say, make a model dislike the word \"iPhone.\"",
           "kind": "pitfall"
         },
         {
           "h": "GitHub, Software Heritage, and The Stack / Stack v2"
         },
         {
-          "p": "Code aids both programming and general reasoning. As of May 2026, GitHub hosts <strong>420M+ repositories (28M public)</strong>. Datasets fetch two distinct streams: repository contents via the <code>git</code> protocol (not HTML scraping), and social metadata — issues, PRs, comments — via the GitHub API or hourly event snapshots from <strong>GitHub Archive</strong>. <strong>Software Heritage</strong> (non-profit, founded 2016) archives repositories across GitHub, GitLab, Bitbucket, and PyPI, holding nearly <strong>28.8 billion</strong> unique source files (note that the lecture script has a 1000× typo writing \"28.8M\")."
+          "p": "GitHub hosts over 420M repositories, of which 28M are public (May 2026). The files come from cloning with <code>git</code>. The discussion around them (issues, pull requests, comments) comes from the API or from <strong>GitHub Archive</strong>, which records public events every hour. <strong>Software Heritage</strong>, a non-profit, archives code from GitHub, GitLab, PyPI, and others: about 28.8 billion source files."
         },
         {
-          "p": "<strong>The Stack</strong> (2022) took repo names from GitHub Archive (2015–2022) and cloned <strong>137M repositories / 51.8B files</strong>. Exact hash deduplication collapsed that by ~90% to <strong>5.28B unique files</strong>. Filtering to permissive licenses (MIT, Apache via <code>go-license-detector</code>) reduced 29.6 TB across 30 languages to <strong>3.1 TB</strong>, and MinHash + Jaccard near-deduplication halved it again to roughly <strong>1.45 TB</strong> (the lecture quotes 3.1 TB as the final figure, which is the pre-near-dedup size)."
+          "p": "<strong>The Stack</strong> (2022) shows how little of that is usable. It cloned 137M repositories with 51.8B files. Forks and copies are everywhere, so exact deduplication left only <strong>5.28B</strong> files, about 10%. Keeping only permissive licenses such as MIT and Apache cut 30 languages from 29.6 TB to 3.1 TB. Removing near-duplicates halved that to about <strong>1.45 TB</strong>."
         },
         {
           "chart": "stackfunnel"
         },
         {
-          "p": "<strong>Stack v2</strong> (2024) expands well beyond raw source files: repositories from Software Heritage, issues/comments/PRs from GitHub Archive, crawled documentation (PyPI, npm, devdocs.io), and existing math/Q&amp;A sets (GSM8K, StackOverflow, arXiv, Wikipedia, OpenWebMath). It strips binaries, malware, bot traffic, and PII; pairs low-resource languages such as Nim with shared <strong>LLVM intermediate representation</strong> to transfer semantics; and <strong>linearizes pull requests</strong> with inline surrounding code context so the model learns how software changes over time."
+          "p": "<strong>Stack v2</strong> (2024) adds the context around code: issues, documentation, and pull requests written out as text, so the model sees how code changes and why. For rare languages such as Nim, it pairs source files with their <strong>LLVM intermediate representation</strong>, a low-level form that many languages compile to. The model can then connect the rare language to code it knows. Malware, bot activity, and personal data are removed."
         },
         {
           "h": "arXiv, books, and Q&A"
         },
         {
-          "p": "<strong>arXiv</strong> (since 1991, ~3M submissions) offers bulk Amazon S3 downloads with CC0 metadata, PDFs, and optional LaTeX source (each paper is either all-rights-reserved or Creative Commons). Among book sources, <strong>BooksCorpus</strong> (7K free Smashwords e-books, 985M words) was removed for violating Smashwords ToS, and <strong>Books3</strong> (196K books from the Bibliotik shadow library) was pulled amid copyright lawsuits; <strong>Project Gutenberg</strong> (~75K cleared public-domain books, source of PG-19) survives because of copyright clearance. <strong>StackExchange</strong> releases anonymized XML dumps rich in vote, tag, and badge metadata."
+          "p": "<strong>arXiv</strong> offers its ~3M papers for bulk download, often with the LaTeX source, which keeps the math readable. Books show why provenance matters. <strong>BooksCorpus</strong> (free e-books from Smashwords) was taken down for breaking the site's terms. <strong>Books3</strong> (196K books from a shadow library) was taken down over copyright. <strong>Project Gutenberg</strong> (~75K books) is still there, because its books are in the public domain. <strong>StackExchange</strong> publishes dumps with votes and tags."
         }
       ]
     },
     {
       "id": "corpora",
-      "title": "The pre-training corpus lineage: heuristics to learned filters",
+      "title": "Pre-training corpora: from hand rules to learned filters",
       "blocks": [
         {
-          "p": "The evolution of pre-training datasets tracks competing operational definitions of \"quality\" — moving from social proxies and hand-written rules to learned classifiers and synthetic rewriting."
+          "p": "Each corpus below answers the same question: how do you tell good pages from bad ones when there are billions? Early answers used a proxy, such as links that Reddit users liked. Then came hand-written rules, then classifiers trained to recognize good text, and now language models that rewrite it:"
         },
         {
           "table": {
@@ -288,79 +289,79 @@ registerLecture({
                 "<strong>BERT data</strong>",
                 "2019",
                 "Wikipedia + BooksCorpus (985M words)",
-                "Document-level sequences instead of shuffled sentences (1BW)"
+                "Whole documents instead of shuffled sentences"
               ],
               [
                 "<strong>WebText / OWT</strong>",
                 "2019",
                 "8M pages, 40 GB (GPT-2)",
-                "Social quality proxy: outbound links from Reddit posts with ≥3 karma"
+                "People as the filter: pages linked from Reddit posts with at least 3 karma"
               ],
               [
                 "<strong>CCNet</strong>",
                 "2019",
                 "Common Crawl (multilingual)",
-                "Paragraph dedup + fastText LID + Wikipedia 5-gram KenLM filter (boosts low-resource languages like Urdu)"
+                "Keeps text that a language model trained on Wikipedia finds probable; works in many languages"
               ],
               [
                 "<strong>C4 (T5)</strong>",
                 "2019",
-                "1 CC dump (1.4T → 156B tok / 806 GB)",
-                "Hand rules: punctuation, ≥5 words/line, ≥3 sentences, no bad words, no <code>{</code> (drops code), langdetect ≥0.99"
+                "One CC snapshot, 1.4T → 156B tokens",
+                "Hand rules: full sentences only, no \"bad words\", no page with <code>{</code> (which drops code)"
               ],
               [
                 "<strong>GPT-3</strong>",
                 "2020",
-                "CC + WebText2 + Books1/2 + Wiki (570 GB / 400B tok)",
-                "Quality classifier distinguishing curated sets from raw CC + fuzzy dedup"
+                "Filtered CC (570 GB, ~400B tokens) + WebText2 + books + Wikipedia; ~500B in total",
+                "A classifier trained to separate curated sources from raw CC"
               ],
               [
                 "<strong>The Pile</strong>",
                 "2021",
-                "22 domains, 825 GB (~275B tok)",
-                "Grassroots domain diversity (Pile-CC via jusText, PubMed 5M, Enron 500K emails, arXiv, Books3)"
+                "22 sources, 825 GiB (~275B tokens)",
+                "Volunteers combine many domains: web, PubMed, arXiv, GitHub, emails, Books3"
               ],
               [
                 "<strong>MassiveText</strong>",
                 "2021",
-                "10.5 TB (Gopher trained on 300B = ~12%)",
-                "Manual quality rules (e.g., 80% alphabetic words) + Google SafeSearch toxicity filter"
+                "10.5 TB; Gopher trained on 300B tokens, ~13% of it",
+                "Quality rules (e.g., 80% of words must contain a letter) and a toxicity filter"
               ],
               [
                 "<strong>LLaMA</strong>",
                 "2023",
-                "1.2T tok in lecture (1.4T in paper)",
-                "CCNet Wiki-reference classifier + C4 + permissive GH + 28 SE sites; replicated by RedPajama / SlimPajama (627B)"
+                "1.4T tokens (1.2T in RedPajama, the open copy)",
+                "Public sources only; keeps CC pages that resemble pages cited by Wikipedia"
               ],
               [
                 "<strong>RefinedWeb</strong>",
                 "2023",
-                "CC only (600B released of 5T; Falcon)",
-                "\"Web alone rivals curated\": WARC + trafilatura, Gopher rules, MinHash 5-grams, <em>no</em> ML quality filter"
+                "CC only: 5T tokens, 600B released (Falcon)",
+                "Better extraction, rules, and strong deduplication let the web alone rival curated mixes; no learned quality filter"
               ],
               [
                 "<strong>FineWeb</strong>",
                 "2024",
-                "96 CC dumps (95 in first release), 15T tok",
-                "Ablation-driven scaling of RefinedWeb + URL filter + PII redaction (~156B tok/dump, matching C4 per dump)"
+                "96 CC snapshots, 15T tokens",
+                "Tests each filtering choice by training small models on the result"
               ],
               [
                 "<strong>Dolma</strong>",
                 "2024",
-                "CC + Reddit + PeS2o (40M) + C4 + Wiki, 3T tok",
-                "Fully open toolkit (OLMo): Gopher/C4 rules, Jigsaw toxicity, <strong>Bloom filter</strong> dedup"
+                "CC + code + Reddit + papers + books + Wikipedia, 3T tokens",
+                "Data and tools fully open; rules and deduplication, no learned quality filter (OLMo)"
               ],
               [
                 "<strong>DCLM-baseline</strong>",
                 "2024",
-                "240T DCLM-pool → 3.8T tok (1.58%)",
-                "fastText quality classifier (200K OpenHermes-2.5 + ELI5 positives vs 200K RefinedWeb negatives)"
+                "240T-token pool → 3.8T tokens (1.6%)",
+                "A fastText classifier keeps pages that resemble instructions and good explanations"
               ],
               [
                 "<strong>Nemotron-CC</strong>",
                 "2024",
-                "6.3T tok (4.4T web + 1.9T synthetic; 1.1T HQ)",
-                "jusText + classifier ensemble (distilled Nemotron-340B + DCLM) + LLM rephrasing/task generation"
+                "6.3T tokens (4.4T web + 1.9T synthetic)",
+                "Several classifiers combined, plus LLM rewriting of pages"
               ]
             ]
           }
@@ -369,13 +370,43 @@ registerLecture({
           "chart": "corpora"
         },
         {
-          "p": "Watch the pendulum swing on learned filtering. <strong>RefinedWeb</strong> and <strong>Dolma</strong> deliberately avoided ML quality classifiers to keep out hidden classifier biases (using fastText only for language ID), relying on Gopher/C4 heuristics and aggressive deduplication. <strong>DCLM</strong> reversed that consensus by turning data processing into a controlled benchmark: training a fastText classifier on 200K instruction/curiosity positives (OpenHermes-2.5 + ELI5) against 200K RefinedWeb negatives cut a 240T-token pool down to 3.8T tokens and decisively beat rule-only pipelines."
+          "p": "Opinion on learned filters has swung back and forth. GPT-3 and LLaMA used classifiers. <strong>RefinedWeb</strong> and <strong>Dolma</strong> avoided them, because a classifier can carry hidden biases, and relied on rules and deduplication. <strong>DCLM</strong> then tested the question directly: fix the training recipe, vary only the data. A simple classifier, trained on 200K good examples (OpenHermes instructions and Reddit's Explain Like I'm Five) against 200K ordinary web pages, beat the rule-only pipelines."
         },
         {
-          "p": "<strong>Nemotron-CC</strong> exposed the next bottleneck: FineWeb-Edu and DCLM discard roughly 90% of tokens, threatening token supply at frontier scale (for reference, Llama 3 trained on <strong>15T</strong> tokens and Qwen3 on <strong>36T</strong>). Nemotron-CC switched extraction to <code>jusText</code> for higher yield, ensembled a distilled Nemotron-340B educational-value classifier with DCLM's classifier, and used LLMs to transform data directly — rephrasing low-quality pages and generating QA/extraction tasks from high-quality pages — recovering <strong>6.3T tokens</strong> (1.1T high-quality subset)."
+          "p": "The price is volume. Filters like DCLM's throw away about 90% of what reaches them, and large runs need a lot of text: Llama 3 used 15T tokens, Qwen3 36T. <strong>Nemotron-CC</strong> tries to keep more. It uses an extractor that returns more text, combines several classifiers so that a page one of them misses can still get in, and has an LLM rewrite low-quality pages and turn high-quality ones into question-answer pairs. The result is 6.3T tokens, of which 1.1T are rated high quality."
         },
         {
-          "callout": "Defining positive and negative examples for a quality filter encodes a policy choice: DCLM's classifier defines \"good pretraining text\" as text resembling GPT-4 instruction data and ELI5 answers. Lecture 14 opens the hood on the filtering, deduplication, mixing, and synthetic-data algorithms behind these pipelines.",
+          "table": {
+            "head": [
+              "Pipeline era",
+              "Representative corpora",
+              "Pros",
+              "Cons"
+            ],
+            "rows": [
+              [
+                "<strong>Rules</strong>",
+                "C4, RefinedWeb, FineWeb, Dolma",
+                "Easy to inspect, fast, keeps a lot of text",
+                "Blunt: one rule in C4 removes nearly all code; more tokens needed for the same score"
+              ],
+              [
+                "<strong>Learned filter</strong>",
+                "DCLM-baseline, FineWeb-Edu",
+                "Better benchmark scores for the same training compute",
+                "Discards ~90% of the text; copies the taste of its positive examples"
+              ],
+              [
+                "<strong>Learned filter + LLM rewriting</strong>",
+                "Nemotron-CC",
+                "Recovers text that filtering would lose",
+                "Generating the text costs compute; errors and biases of the LLM get in"
+              ]
+            ]
+          }
+        },
+        {
+          "callout": "Choosing the positive examples of a filter is a policy decision. For DCLM, \"good text\" means text that resembles GPT-4 instruction data and ELI5 answers. Lecture 14 covers how filtering, deduplication, mixing, and rewriting work.",
           "kind": "connection"
         }
       ]
@@ -385,36 +416,69 @@ registerLecture({
       "title": "Permissively licensed training: CommonPile",
       "blocks": [
         {
-          "p": "Since nearly everything on the web is copyrighted and fair use remains unsettled across jurisdictions, an obvious question follows: <strong>can you train a strong language model using only permissively licensed data?</strong>"
+          "p": "If nearly everything on the web is copyrighted and fair use is unsettled, an obvious question follows: <strong>can you train a good language model using only permissively licensed data?</strong>"
         },
         {
-          "p": "<strong>CommonPile</strong> (2025) assembled an <strong>8 TB</strong> corpus restricted to permissively licensed and public-domain sources — permissive code, government proceedings, wikis, open academic papers, public-domain books, permissive news, and educational materials. Auditing provenance at that scale surfaces three subtle legal traps:"
+          "p": "<strong>CommonPile</strong> (2025) tried. It gathered <strong>8 TB</strong> from 30 sources that are openly licensed or in the public domain: code, government records, wikis, open papers, old books, and teaching material. Checking licenses at that scale turned up three traps:"
         },
         {
           "list": [
-            "<strong>License laundering</strong>: a third party republishes copyrighted work with a Creative Commons tag they had no authority to grant, which is very hard to detect automatically.",
-            "<strong>Collection vs. item licenses</strong>: a dataset-level license (such as Dolma's ODC-By) covers the compilation, not every individual document enclosed inside it.",
-            "<strong>Synthetic data provenance</strong>: outputs generated by an open-weight model trained on unlicensed copyrighted text have unclear legal status, so a conservative permissive corpus must avoid them."
+            "<strong>License laundering</strong>: someone reposts a copyrighted work with a Creative Commons tag they had no right to give. This is hard to detect automatically.",
+            "<strong>Collection vs. item</strong>: the license of a dataset, such as Dolma's ODC-By, covers the collection. Each document inside keeps its own copyright.",
+            "<strong>Synthetic text</strong>: if a model was trained on unlicensed text, the legal status of what it writes is unclear, so a strict corpus leaves it out."
           ]
         },
         {
-          "p": "Models trained on CommonPile (Comma) perform respectably against older open baselines, yet still struggle to match frontier models trained on far larger, less constrained token pools. Permissive-only pre-training is viable, with total clean token supply as the main bottleneck."
+          "p": "It works up to a point. The 7B <strong>Comma</strong> models trained on it do about as well as Llama 1 and Llama 2 of the same size with similar token budgets: better on MMLU and code, worse on everyday commonsense (HellaSwag). The limit is supply. To reach 2T tokens, some sources had to be repeated up to 16 times. The trade-off looks like this:"
+        },
+        {
+          "table": {
+            "head": [
+              "Approach",
+              "Pros",
+              "Cons"
+            ],
+            "rows": [
+              [
+                "<strong>Permissive-only</strong> (CommonPile / Comma)",
+                "Clear rights for each item; low legal risk",
+                "Little data next to frontier runs of 15T–36T tokens; licenses take work to check; behind the frontier in quality"
+              ],
+              [
+                "<strong>Filtered web + synthetic</strong> (FineWeb, DCLM, Nemotron-CC)",
+                "Plenty of text in every domain; best scores for the same compute",
+                "Relies on fair use, which is unsettled; sites are withdrawing consent; synthetic text has unclear provenance"
+              ]
+            ]
+          }
         }
       ]
     }
   ],
   "takeaways": [
-    "<strong>Data doesn't fall from the sky:</strong> live service → raw snapshot → processed text → training mixture. Secrecy in open-weight reports (e.g., Llama 3) stems from competition and copyright liability; training progresses from vast lower-quality pre-training data to scarce high-quality mid- and post-training data.",
-    "<strong>Not \"the entire Internet\":</strong> crawlers hit dynamic apps, logins/paywalls, <code>robots.txt</code>, CAPTCHAs, ToS, and a documented Decline of Consent; shadow libraries (LibGen, Sci-Hub) are reachable over HTTP yet remain copyright infringement.",
-    "<strong>Copyright, fair use &amp; lawsuits:</strong> US copyright attaches automatically on fixation (expression, not ideas; life + 70 yrs / 95 or 120 yrs for works for hire). Lawful use needs a license or fair use (§107, with market substitution as the hardest hurdle), and ToS stacks on top. <em>Bartz v. Anthropic</em> ($1.5B piracy settlement) and <em>Kadrey v. Meta</em> separate fair-use training from unlawful piracy.",
-    "<strong>Common Crawl &amp; extraction:</strong> ~300B pages total (April 2026: 2.19B pages, 372.2 TB), governed by selection, politeness, and revisit policies. Re-extracting from WARC beats lossy WET: DCLM CORE rose from 20.7 (WET) to 24.1 (<code>resiliparse</code>, 8× faster) and 24.5 (<code>trafilatura</code>).",
-    "<strong>Specialized sources &amp; code:</strong> Wikipedia (67M articles, periodic-dump poisoning risk), arXiv (~3M papers on S3), GitHub (420M+ repos) and Software Heritage (~28.8B source files). The Stack collapsed 51.8B files → 5.28B unique → 3.1 TB permissive → ~1.45 TB near-deduped; Stack v2 adds linearized PRs and LLVM IR pairing.",
-    "<strong>Corpus lineage &amp; CommonPile:</strong> heuristic filters (C4, RefinedWeb, FineWeb 15T, Dolma 3T) gave way to learned filters (DCLM 3.8T of 240T) and synthetic rephrasing (Nemotron-CC 6.3T). CommonPile (8 TB) tests permissive-only training while confronting license laundering, collection-vs-item licenses, and synthetic provenance."
+    "<strong>Data doesn't fall from the sky:</strong> live service → raw snapshot → processed text → training mixture, with work at every arrow. Labs say little about it because of competition and copyright.",
+    "<strong>Not \"the entire Internet\":</strong> dynamic apps, logins, blocks, and terms of service keep crawlers out, and more sites opt out each year.",
+    "<strong>Copyright:</strong> protection is automatic, so using a work takes a license or fair use, and terms of service come on top. US trial courts have accepted training on books in two cases, on their facts. Keeping pirated copies was not fair use and led to a $1.5B settlement.",
+    "<strong>Common Crawl:</strong> over 300B pages since 2007. Extract text from WARC instead of using WET: in DCLM's test, CORE rose from 20.7 to 24.1 with <code>resiliparse</code>, which is about as good as <code>trafilatura</code> and 8 times faster.",
+    "<strong>Specialized sources:</strong> Wikipedia is clean but its dumps can be poisoned. Code is mostly copies: The Stack went from 51.8B files to 5.28B by exact deduplication, then to about 1.45 TB of permissively licensed, near-deduplicated code.",
+    "<strong>Corpora:</strong> hand rules (C4, FineWeb) keep more text; learned filters (DCLM) give better models per token and discard about 90%; LLM rewriting (Nemotron-CC) wins some back. CommonPile shows what permissive data alone can do: roughly Llama 2 7B quality."
   ],
   "references": [
     {
       "label": "CS336 Lecture 13 source (Percy Liang)",
       "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_13.py"
+    },
+    {
+      "label": "Bartz v. Anthropic — order on fair use, June 23, 2025",
+      "url": "https://storage.courtlistener.com/recap/gov.uscourts.cand.434709/gov.uscourts.cand.434709.231.0.pdf"
+    },
+    {
+      "label": "Kadrey v. Meta — order on summary judgment, June 25, 2025",
+      "url": "https://storage.courtlistener.com/recap/gov.uscourts.cand.415175/gov.uscourts.cand.415175.598.0.pdf"
+    },
+    {
+      "label": "Common Crawl — April 2026 crawl",
+      "url": "https://commoncrawl.org/blog/april-2026-crawl-archive-now-available"
     },
     {
       "label": "Longpre et al. 2024 — Consent in Crisis",
@@ -477,7 +541,7 @@ registerLecture({
         "Competition and copyright liability risks"
       ],
       "answer": 3,
-      "explain": "Data curation is the main competitive differentiator across models with similar architectures, and disclosing copyrighted or disputed sources invites legal liability."
+      "explain": "Many labs use similar architectures, so the data mix is what they protect from competitors, and naming copyrighted sources invites lawsuits. Privacy rules and license clauses are real concerns, but the lecture does not give them as the reason for the silence."
     },
     {
       "id": 2,
@@ -490,7 +554,7 @@ registerLecture({
         "They delete pages faster than monthly crawls can store them"
       ],
       "answer": 0,
-      "explain": "Crawlers fetch static URLs without accounts. Interactive apps whose URLs never change, login/paywall walled gardens, robots.txt, CAPTCHAs, and rate limits keep vast parts of the web out of crawls."
+      "explain": "A crawler requests URLs without an account and follows links. Content behind a login, a paywall, or a click never appears in a response. Crawl frequency is not the cause: these pages stay out of reach however often the crawler returns."
     },
     {
       "id": 3,
@@ -503,7 +567,7 @@ registerLecture({
         "The post enters the public domain without a copyright notice"
       ],
       "answer": 0,
-      "explain": "Copyright attaches automatically on fixation with no notice or registration required (registration is needed only before suing). It covers expression (the text and code), not the underlying algorithm."
+      "explain": "Protection starts when the work is written down, with no notice or registration (US authors register only before suing). It covers the expression, meaning the text and the code. Anyone may reimplement the algorithm."
     },
     {
       "id": 4,
@@ -516,7 +580,7 @@ registerLecture({
         "Amount used"
       ],
       "answer": 0,
-      "explain": "Factor 4 examines whether the use substitutes for the original work's market. Because copyright concerns semantics and economics rather than verbatim string overlap alone, market displacement still weighs against fair use."
+      "explain": "Factor 4 asks whether the use harms the market for the original. Factor 3 is about how much was copied, and nothing here is copied in the output. How far factor 4 reaches is disputed: in 2025 one judge took competition from generated books seriously, and another rejected the argument."
     },
     {
       "id": 5,
@@ -529,7 +593,7 @@ registerLecture({
         "Both training and shadow-library downloads counted as fair use"
       ],
       "answer": 1,
-      "explain": "Acquisition and training are separate legal acts: the judge held training on books (and scanning purchased print copies) to be fair use, while retaining pirated copies was not, leading to a $1.5B settlement."
+      "explain": "The judge looked at each copy separately. Training was fair use, and so was scanning purchased books. Building a permanent library from pirated files was not, and Anthropic later agreed to pay $1.5B to settle. The favorable ruling on training did not excuse how the files were obtained."
     },
     {
       "id": 6,
@@ -542,7 +606,7 @@ registerLecture({
         "YouTube's terms of service, which forbid downloading"
       ],
       "answer": 3,
-      "explain": "Creative Commons grants copyright permission from the creator, but platform Terms of Service are a separate contractual layer that stacks on top of copyright."
+      "explain": "The Creative Commons license settles copyright with the creator, so no fair-use argument is needed. YouTube's terms are a separate contract with the platform, and YouTube does not own the copyright in the videos."
     },
     {
       "id": 7,
@@ -555,7 +619,7 @@ registerLecture({
         "WET files, which store cleaned HTML documents"
       ],
       "answer": 2,
-      "explain": "WARC archives preserve the raw HTTP responses including original HTML so you can run custom extractors. WET contains only lossy pre-extracted text."
+      "explain": "WARC files keep the raw HTTP responses, including the HTML, so you can run your own parser. WET files hold plain text that was already extracted, so there is no HTML left to parse."
     },
     {
       "id": 8,
@@ -581,7 +645,7 @@ registerLecture({
         "It stays flat, because both derive from identical HTML"
       ],
       "answer": 0,
-      "explain": "In DCLM's controlled ablation, CORE accuracy rose from 20.7 on WET to 24.1 with resiliparse (8× faster) and 24.5 with trafilatura. Later filters did not recover the loss from WET's boilerplate."
+      "explain": "In DCLM's ablation, CORE rose from 20.7 on WET to 24.5 with trafilatura. The later filters were the same in both runs and did not make up the difference: a page of real text mixed with menus can pass a filter with the menus still in it."
     },
     {
       "id": 10,
@@ -594,7 +658,7 @@ registerLecture({
         "By flooding Wikimedia's search API with synthetic queries"
       ],
       "answer": 2,
-      "explain": "Wikipedia releases periodic snapshots on a known schedule (Carlini et al., 2023). Vandalism inserted just before the snapshot is captured in the dump even if administrators revert the live page minutes later."
+      "explain": "The dump copies whatever is on the page at that moment, so an edit that lives for minutes can stay in the dataset for good (Carlini et al., 2023). Expired domains are a real attack in the same paper, but on image datasets that store URLs, not on Wikipedia dumps."
     },
     {
       "id": 11,
@@ -607,7 +671,7 @@ registerLecture({
         "Dropping exact duplicates matched by git file hash"
       ],
       "answer": 3,
-      "explain": "Forks and copied repositories make roughly nine in ten cloned GitHub files exact duplicates, removed first by git hash. Permissive license filtering (29.6 TB to 3.1 TB) and MinHash near-dedup (to ~1.45 TB) came later."
+      "explain": "Forks and copies make about nine in ten cloned files exact duplicates, and matching hashes is cheap, so it comes first. License filtering also removes about 90%, but later and by size: 29.6 TB to 3.1 TB. Near-deduplication then halves the rest."
     },
     {
       "id": 12,
@@ -620,7 +684,7 @@ registerLecture({
         "Low-resource compilers cannot be parsed without binary disassembly"
       ],
       "answer": 2,
-      "explain": "Many programming languages compile down to LLVM IR, so pairing low-resource source files with LLVM gives the model a shared semantic bridge across languages."
+      "explain": "Many languages compile to LLVM's representation. Seeing rare code next to it lets the model connect that code to languages it knows well. The representation is usually longer than the source, so it does not save context."
     },
     {
       "id": 13,
@@ -633,7 +697,7 @@ registerLecture({
         "A recipe post whose menu lines lack end punctuation"
       ],
       "answer": 1,
-      "explain": "C4 drops any page containing a curly brace (`{`), deliberately discarding code. Short or unpunctuated lines are filtered line by line rather than dropping the entire page."
+      "explain": "C4 drops any page that contains a curly brace, which was meant to remove stray code. Short lines and lines without end punctuation are removed one at a time, and three-sentence deduplication cuts only the repeated span rather than the whole page."
     },
     {
       "id": 14,
@@ -646,12 +710,12 @@ registerLecture({
         "About 100×, from keeping pages that C4 rules drop"
       ],
       "answer": 1,
-      "explain": "15T / 156B is about 96, so FineWeb yields roughly 156B tokens per snapshot — matching C4's yield per snapshot. Its scale comes from covering 96 Common Crawl snapshots rather than looser filtering."
+      "explain": "15T / 156B is about 96, the number of snapshots. FineWeb therefore keeps about as much per snapshot as C4 did, so looser filtering does not explain the gap."
     },
     {
       "id": 15,
       "section": "Corpora",
-      "q": "Nemotron-CC noted that FineWeb-Edu and DCLM discard roughly 90% of web tokens. Which two moves did it combine to recover 6.3T high-quality tokens?",
+      "q": "Nemotron-CC noted that filters like those of FineWeb-Edu and DCLM discard roughly 90% of web tokens. Which two moves helped it reach 6.3T tokens?",
       "options": [
         "Disabling deduplication and reverting from WARC back to WET",
         "Dropping language ID and training only on shadow libraries",
@@ -659,7 +723,7 @@ registerLecture({
         "Classifier ensembles with LLM rephrasing and task synthesis"
       ],
       "answer": 3,
-      "explain": "Nemotron-CC used jusText for higher extraction yield, ensembled a distilled Nemotron-340B educational scorer with the DCLM classifier, and used LLMs to rephrase low-quality pages and generate QA tasks from high-quality ones."
+      "explain": "Combining classifiers keeps good pages that a single one would miss, and an LLM rewrites weak pages and turns strong ones into question-answer pairs, which adds 1.9T synthetic tokens. It switched to a higher-yield extractor on WARC; going back to WET would bring the menus and ads back."
     },
     {
       "id": 16,
@@ -672,7 +736,7 @@ registerLecture({
         "Collection licenses prohibit training models larger than 7B"
       ],
       "answer": 2,
-      "explain": "A dataset's collection license governs the compilation or arrangement without relicensing the underlying copyrighted works inside it — a core provenance trap CommonPile has to audit alongside license laundering."
+      "explain": "ODC-By covers rights in the collection. A copyrighted article inside it is still copyrighted, so CommonPile has to check each source. The license does not expire and does not depend on model size."
     }
   ]
 });

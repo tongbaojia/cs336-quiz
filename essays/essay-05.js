@@ -3,25 +3,31 @@ registerEssay(5, {
   "read": 3,
   "blocks": [
     {
-      "p": "A GPU is a fast factory bolted to a slow, enormous warehouse. The factory is the tensor cores plus tiny, fast on-chip SRAM; the warehouse is 80&nbsp;GB of HBM connected by a narrow road. An H100 SXM packs 132 SMs (148 on a B200) delivering <strong>~990 TFLOP/s</strong> of dense bf16 compute (half the 1,979 TFLOP/s 2:4 sparse headline) against <strong>3.35 TB/s</strong> of HBM bandwidth. Divide the two: <strong>~295 FLOPs for every byte pulled from HBM</strong> just to keep the tensor cores busy. <strong>TPUs</strong> follow the same blueprint with fewer, much larger parts: a TPU v5p pairs 2 TensorCores and 8 systolic-array MXUs (128&times;128 multiply-add grids, 256&times;256 from v6e on) for 459 TFLOP/s bf16 over 2.8 TB/s HBM (~164 FLOP/byte), dropping GPU warp switching in favor of compiler-scheduled block execution."
+      "p": "An H100 can do about 990 trillion bf16 operations per second. When it generates text for a single user, it may use 0.3% of that. The chip isn't broken, and the code may be correct. Where do the other 99.7% go?"
     },
     {
-      "p": "That ratio sets the <strong>roofline</strong>: attainable throughput is \\(\\min(P_{\\max},\\, B \\cdot I)\\), where \\(I\\) is arithmetic intensity (FLOPs per byte moved). Above the ridge point a kernel is compute-bound; below it, the chip waits on memory. Almost every non-matmul op sits far below the ridge: bf16 ReLU runs at 0.25 FLOP/byte (~1,200&times; under the H100 ridge), and norms or softmax fare similarly. Only large matmuls clear it: an \\(n \\times n\\) bf16 matmul has ideal intensity \\(n/3\\) (assuming each element crosses HBM once), reaching the H100 ridge near \\(n \\approx 900\\). Multiplying \\(b\\) token vectors by large bf16 weights gives \\(I \\approx b\\), so single-user decoding (\\(b = 1\\)) uses 0.3% of peak compute."
+      "p": "The obvious answer is that we need a faster chip. That has been tried. In 20 years the peak FLOP/s of server chips grew about 60,000×. The bandwidth of the memory that feeds them grew about 100×. Horace He's picture explains what this does: the chip is a <strong>factory</strong>, and its main memory (HBM) is a <strong>warehouse</strong> at the end of a narrow road. A faster factory doesn't help if it is waiting for trucks."
     },
     {
-      "p": "Even big matmuls hit discrete hardware cliffs. DRAM serves contiguous 128-byte bursts, requiring <strong>memory coalescing</strong> (consecutive threads in a 32-thread warp reading consecutive addresses), while GPUs dispatch thread blocks onto SMs in whole waves. With \\(256\\times 128\\) tiles on a 108-SM A100, \\(N = 1792\\) packs into 98 tiles (1 wave), whereas \\(N = 1793\\) spills to 120 tiles (2 waves, leaving 96 SMs idle on the tail). Shape alignment like this is why padding nanoGPT's vocabulary from 50,257 to 50,304 (a multiple of 64) gave Karpathy a ~25% speedup by hitting a faster tensor-core kernel path."
+      "p": "So count what the road can carry. An H100 loads 3.35 TB per second. Divide 990 by 3.35: it has to do about <strong>295 operations on every byte it loads</strong>, or it waits. This is the <strong>roofline</strong> model:"
     },
     {
-      "p": "Six levers make kernels fast. Avoiding <strong>warp control divergence</strong> is the only non-memory one; the other five shrink or align data traffic. <strong>Low precision</strong> halves bytes and speeds up tensor cores: Blackwell adds hardware microscaling formats such as <strong>MXFP8</strong> (E4M3 values with one E8M0 scale per 32 elements) and <strong>NVFP4</strong> (4-bit E2M1 with one E4M3 scale per 16 elements). Because 1-D block scales break on a transpose, training quantizes weights twice from BF16 along rows and columns, and because attention, norms, and activations stay in BF16, FP8 typically cuts total step time by 20–30%. <strong>Fusion</strong> (automated for pointwise chains by <code>torch.compile</code>), <strong>recomputation</strong> (3 stacked sigmoids drop from 8 to 5 array transfers), and <strong>tiling</strong> (reusing each HBM load \\(T\\) times in SRAM) attack traffic directly."
+      "math": "\\text{FLOP/s you can reach} = \\min(\\text{peak FLOP/s},\\ \\text{bandwidth} \\times \\text{FLOPs per byte})"
     },
     {
-      "p": "<strong>FlashAttention</strong> combines tiling, fusion, and backward recomputation into one exact kernel: tile \\(Q, K, V\\) in SRAM, stream <strong>online softmax</strong> across tiles with a running max \\(m\\) and normalizer \\(\\ell\\) (rescaling by \\(e^{m-m'}\\)), and recompute score tiles in backward. On GPT-2 medium on an A100, it executes 13% <em>more</em> FLOPs (75.2 vs. 66.6 GFLOPs) yet cuts HBM traffic 9&times; (40.3 down to 4.4&nbsp;GB) and runs 5.7&times; faster. Extra HBM memory drops from \\(O(N^2)\\) to <strong>\\(O(N)\\)</strong>, while HBM IO drops from \\(\\Theta(Nd + N^2)\\) to <strong>\\(\\Theta(N^2 d^2 / M)\\)</strong> for SRAM capacity \\(M\\)."
+      "p": "Now most slow code explains itself. A 16-bit ReLU does one operation for four bytes moved, about 1,200 times too few. Generating one token for one user reads every weight, two bytes, for one multiply and one add. That is 1 operation per byte, and \\(1/295\\) is the 0.3%. Large matrix multiplications are the exception: they use each number many times, so they can keep the factory busy. This is why GPUs have tensor cores and Google's TPUs have even larger matmul units, and why models are built mostly out of matmuls."
     },
     {
-      "math": "I_{\\text{ridge}} = \\frac{P_{\\max}}{B} \\approx 295\\text{ FLOP/byte (H100)}, \\qquad \\text{FlashAttention: } O(N)\\text{ extra mem},\\; \\Theta\\!\\left(\\frac{N^2 d^2}{M}\\right)\\text{ HBM IO}"
+      "p": "The idea that works is to <strong>move fewer bytes for the same result</strong>. Store numbers in fewer bits. Fuse several steps into one kernel, so that nothing in between goes back to the warehouse. Compute a value again when that is cheaper than fetching it. Cut large matrices into tiles that fit on the chip, and use each tile many times before letting it go."
     },
     {
-      "callout": "When a kernel is slow, count bytes before counting FLOPs. Over twenty years peak server FLOP/s scaled ~60,000&times; while DRAM bandwidth grew ~100&times;, pushing more workloads onto the memory-bound slope. Fast GPU and TPU code keeps work on the factory floor and stops walking back to the warehouse.",
+      "p": "<strong>FlashAttention</strong> is the proof. Standard attention writes a large table of scores to HBM, one for every pair of tokens, only to read it back and throw it away. FlashAttention works tile by tile and never stores the table. On GPT-2 medium it does 13% <em>more</em> arithmetic, moves 9× fewer bytes, and runs 5.7× faster. The answer is the same."
+    },
+    {
+      "p": "None of this is free. Tiles make speed depend on shape: in a simple model of an A100, a matmul of side 1,793 needs two rounds of work where 1,792 needs one. Very low precision needs a scale factor for every small group of values, which makes something as simple as a transpose awkward. And a kernel like FlashAttention had to be invented by people who knew both the math and the chip. It didn't remove the quadratic cost of attention either: twice the context is still four times the traffic."
+    },
+    {
+      "callout": "When a kernel is slow, count the bytes before the FLOPs. If it does far fewer than a few hundred operations per byte, a faster chip won't help. Moving less will.",
       "kind": "key"
     }
   ]

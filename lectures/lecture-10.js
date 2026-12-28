@@ -9,7 +9,7 @@ registerLecture({
     "quantization",
     "speculative sampling"
   ],
-  "overview": "Training compute is paid once; inference compute is paid on every served token, evaluation, agent trace, and RL rollout. This lecture derives <strong>why autoregressive decode is HBM-bandwidth-bound</strong> from arithmetic intensity (against the H100's ~295 FLOP/byte ridge point), models latency and throughput on Llama 2 13B, and then walks through the optimization stack: lossy shortcuts (GQA, MLA, CLA, local and DeepSeek-V4 sparse attention, quantization, pruning + distillation), lossless <strong>speculative sampling</strong>, and dynamic serving systems (continuous and selective batching, PagedAttention).",
+  "overview": "A model is trained once, but it runs for every token it serves. This lecture explains why generating text leaves a GPU mostly idle: each new token needs little arithmetic but a full read of the weights from memory. It works out the memory, latency and throughput of Llama 2 13B on one H100, then covers the four ways to do better: <strong>shrink the KV cache</strong>, <strong>shrink the weights</strong>, <strong>get several tokens from one read</strong> (speculative sampling), and <strong>keep the batch full</strong> (continuous batching, paged memory, and separate GPUs for prefill and decode).",
   "sections": [
     {
       "id": "why-inference",
@@ -26,14 +26,14 @@ registerLecture({
           ]
         },
         {
-          "callout": "For a heavily used model, <strong>cumulative inference compute quickly overtakes training compute</strong>. OpenAI serves ~8.6T tokens/day, while DeepSeek-V4 was trained on 32T tokens. That is ~3.7 days of raw token volume, or ~11 days of compute once training's ~3&times; FLOPs/token from the backward pass (\\(6N\\) vs \\(2N\\)) is counted. In chatbots, human reading speed caps output length; in <strong>agents</strong> (query &rarr; internal trace &rarr; final answer), generated tokens can grow unbounded, and tokens generated equals compute spent.",
+          "callout": "For a heavily used model, <strong>inference compute soon passes training compute</strong>. For a sense of scale, OpenAI's API processed about 8.6T tokens per day in late 2025, and DeepSeek-V4 Flash was trained on 32T tokens. A training token costs about 3&times; a served one, because of the backward pass (\\(6N\\) FLOPs against \\(2N\\)). At that volume, serving would pass such a training run in \\(3 \\times 32 / 8.6 \\approx 11\\) days. <strong>Agents</strong> push the total higher: a chat reply is limited by how much a person will read, and an agent's internal steps are not.",
           "kind": "key"
         },
         {
-          "h": "Serving stack and metrics"
+          "h": "Engines and metrics"
         },
         {
-          "p": "Closed-model providers (OpenAI, Anthropic, Google) and open-weight providers (Together, Fireworks, Baseten, DeepInfra, Groq, Cerebras) all compete on serving cost and speed. Four open-source engines anchor the ecosystem: <strong>vLLM</strong> (Berkeley, pioneered PagedAttention, common default), <strong>SGLang</strong> (Berkeley, pioneered RadixAttention, strong on agentic prefix reuse), <strong>TensorRT-LLM</strong> (NVIDIA, heavily GPU-tuned), and <strong>llama.cpp</strong> (C++ only, supports local CPU inference)."
+          "p": "Few teams write this software from scratch. <strong>vLLM</strong> (from Berkeley) is a common default and introduced paged KV memory. <strong>SGLang</strong> (from Stanford and Berkeley) was built for programs that call a model many times with the same prefix. <strong>TensorRT-LLM</strong> is NVIDIA's engine for its own GPUs, and <strong>llama.cpp</strong> runs models on laptops and other local machines. They are compared on three numbers:"
         },
         {
           "table": {
@@ -62,10 +62,10 @@ registerLecture({
           }
         },
         {
-          "p": "The core asymmetry against training: supervised training sees all target tokens up front and parallelizes across the sequence in large matrix multiplications. Autoregressive generation must produce token \\(t\\) before token \\(t{+}1\\), blocking sequence parallelism and making it hard to keep arithmetic units busy."
+          "p": "Training sees all target tokens up front, so it processes a whole sequence in large matrix multiplications. Generation must finish token \\(t\\) before it can start token \\(t{+}1\\). It cannot parallelize across the sequence, which makes it hard to keep the arithmetic units busy."
         },
         {
-          "callout": "Everything in this lecture follows from one roofline fact: batch-1 decode reads the entire weight matrix from HBM for roughly one FLOP per byte moved. Compute units sit idle waiting on memory, so every optimization either moves fewer bytes or gets more tokens out of each read.",
+          "callout": "One fact drives this lecture: decoding one sequence reads every weight from HBM and does about one FLOP per byte read. The compute units wait on memory, so every optimization either moves fewer bytes or gets more tokens out of each read.",
           "kind": "insight"
         }
       ]
@@ -101,22 +101,25 @@ registerLecture({
       "title": "Two phases: prefill vs decode",
       "blocks": [
         {
-          "p": "Naive generation re-feeds the entire history at every step. Because one forward pass over \\(t\\) tokens costs \\(O(t^2)\\) attention FLOPs, generating \\(T\\) tokens costs \\(O(T^3)\\) FLOPs. Causal masking lets us cache past keys and values in HBM — the <strong>KV cache</strong> (for every sequence \\(B\\), token \\(S\\), layer \\(L\\), and KV head \\(K\\), store two \\(H\\)-dimensional vectors). Caching removes redundant recompute and splits inference into two phases."
+          "p": "Naive generation feeds the entire history back in at every step. One forward pass over \\(t\\) tokens costs \\(O(t^2)\\) attention FLOPs, so generating \\(T\\) tokens costs \\(O(T^3)\\). With causal masking, a past token's keys and values never change, so we can store them in HBM. This is the <strong>KV cache</strong>: two \\(H\\)-dimensional vectors for every sequence, token, layer, and KV head. It splits inference into two phases."
         },
         {
           "anim": "prefilldecode"
         },
         {
-          "p": "<strong>Prefill</strong> encodes the whole \\(S\\)-token prompt in one parallel pass (\\(T{=}S\\)), just like training; it is compute-bound and sets TTFT. <strong>Decode</strong> (generation) emits one token at a time (\\(T{=}1\\)), strictly sequential and memory-bound. Separate accounting for MLP and attention layers makes the asymmetry exact."
+          "p": "<strong>Prefill</strong> encodes the whole \\(S\\)-token prompt in one parallel pass (\\(T{=}S\\)), just like training. It is compute-bound and sets TTFT. <strong>Decode</strong> (generation) emits one token at a time (\\(T{=}1\\)). It is sequential and memory-bound. Counting FLOPs and bytes for each layer type shows why."
         },
         {
-          "p": "For a gated MLP (\\(W_{\\text{up}}, W_{\\text{gate}}, W_{\\text{down}}\\)), \\(\\text{FLOPs} = 6BTDF\\) and \\(\\text{bytes} = 4BTD + 4BTF + 6DF\\), so \\(I_{\\text{MLP}} \\to BT\\) when \\(BT \\ll D, F\\). Prefill gets \\(B\\cdot S\\) (high); decode (\\(T{=}1\\)) gets \\(B\\), which requires high concurrency. For FlashAttention (MHA, \\(K{=}N\\)), \\(\\text{FLOPs} = 4BSTD\\) and \\(\\text{bytes} = 4BSD + 4BTD\\), giving \\(I_{\\text{attn}} = ST/(S{+}T)\\). Prefill (\\(T{=}S\\)) yields \\(S/2\\), which clears 295 once prompts pass ~590 tokens (causal masking halves prefill FLOPs to \\(S/4\\)). Decode (\\(T{=}1\\)) yields \\(S/(S{+}1) < 1\\), which never clears 295. Under GQA with group size \\(G = N/K\\), KV bytes drop by \\(G\\) and decode attention intensity rises to \\(S/(1{+}S/G) < G\\), still far below 295."
+          "p": "<strong>MLP.</strong> A gated MLP has three matrices. It does \\(6BTDF\\) FLOPs and moves \\(4BTD + 4BTF + 6DF\\) bytes, so while \\(BT\\) is small its intensity is about \\(BT\\). On Llama 2 13B, prefilling one 1,024-token prompt gives about 870, well above 295. Decoding one sequence gives 1, and it takes about 300 concurrent sequences to reach the ridge point."
+        },
+        {
+          "p": "<strong>Attention.</strong> With MHA, FlashAttention does \\(4BSTD\\) FLOPs and moves \\(4BSD + 4BTD\\) bytes. The batch size \\(B\\) cancels. Prefill gives \\(S/2\\), which passes 295 at about 590 tokens (about 1,180 if causal masking skips half the FLOPs). Decode stays just under 1 at any batch size. GQA with \\(G\\) query heads per KV head reads fewer bytes, but that lifts decode attention only to at most \\(G\\), such as 5."
         },
         {
           "math": "I_{\\text{attn}} = \\frac{ST}{S+T} \\;\\Longrightarrow\\; \\underbrace{\\tfrac{S}{2}}_{\\text{prefill: } T=S} \\;\\gg\\; \\underbrace{\\tfrac{S}{S+1} < 1}_{\\text{decode: } T=1}"
         },
         {
-          "callout": "Batching raises decode MLP intensity to \\(B\\) but leaves MHA decode attention pinned below \\(1\\), with zero \\(B\\) dependence. Every sequence in the batch shares the same MLP weights (reused \\(B\\) times), while every sequence owns a separate KV cache so \\(Q, K, V\\) all grow with \\(B\\). Nothing is amortized across requests.",
+          "callout": "<strong>Batching fixes only half of decode.</strong> All sequences share one copy of the MLP weights, so one read serves \\(B\\) tokens. Every sequence owns its KV cache, so attention reads \\(B\\) times as much for \\(B\\) times the work. The two phases also interfere: on a shared GPU, one long prefill stalls the token stream of every other user. The last section returns to that problem.",
           "kind": "insight"
         },
         {
@@ -172,14 +175,14 @@ registerLecture({
       "title": "Latency, throughput, and the batching tradeoff",
       "blocks": [
         {
-          "p": "Because decode is memory-bandwidth-bound, we can build an upper-bound model (assuming perfect compute/communication overlap and zero launch overhead) by dividing total bytes read per step by HBM bandwidth. For a Transformer with \\(P = 2VD + 3DFL + (2DNH + 2DKH)L\\) parameters and per-sequence BF16 KV cache \\(M_{\\text{KV,seq}} = 4 \\cdot S \\cdot K \\cdot H \\cdot L\\) bytes:"
+          "p": "Decode is limited by memory bandwidth, so an optimistic latency estimate is simple: total bytes read per step divided by HBM bandwidth. (It assumes that compute overlaps perfectly with memory traffic and that launching kernels is free.) A Transformer has \\(P = 2VD + 3DFL + (2DNH + 2DKH)L\\) parameters, and one sequence's BF16 KV cache takes \\(4 \\cdot S \\cdot K \\cdot H \\cdot L\\) bytes:"
         },
         {
           "code": "# Idealized bandwidth-bound decode model (BF16 = 2 bytes/element)\nkv_cache_per_seq = S * (K * H) * L * 2 * 2   # 2 for K and V, 2 for bf16\nmemory           = 2 * num_params + B * kv_cache_per_seq\nlatency          = memory / memory_bandwidth # read all weights + KV every step\nthroughput       = B / latency               # B tokens generated in parallel",
           "lang": "python"
         },
         {
-          "math": "\\text{latency} = \\frac{\\text{params} + B \\cdot \\text{KV}}{\\text{mem bandwidth}}, \\qquad \\text{throughput} = \\frac{B}{\\text{latency}}"
+          "math": "\\text{latency} = \\frac{\\text{weight bytes} + B \\cdot \\text{KV bytes}}{\\text{memory bandwidth}}, \\qquad \\text{throughput} = \\frac{B}{\\text{latency}}"
         },
         {
           "p": "Instantiate this on <strong>Llama 2 13B</strong> (\\(S{=}1024, D{=}5120, F{=}13824, N{=}K{=}40, H{=}128, L{=}40, V{=}32000\\)) on one H100 (80 GB HBM, 3.35 TB/s). Parameters are 13.015B (26.03 GB in BF16), and each 1,024-token sequence adds 0.84 GB of KV cache (819,200 bytes per token):"
@@ -222,11 +225,11 @@ registerLecture({
           "chart": "serving"
         },
         {
-          "callout": "At \\(B{=}64\\), the KV cache alone is <strong>53.69 GB</strong> decimal (50.00 GiB binary), more than double the 26.03 GB of weights, filling an 80 GB H100 with zero headroom. Raising \\(B\\) from 1 to 64 increases latency 3.0&times; while multiplying throughput 21.6&times;. At \\(B{=}256\\), the batch overflows memory and throughput gains already taper off because KV traffic dwarfs weights.",
+          "callout": "At \\(B{=}64\\), the KV cache takes <strong>53.69 GB</strong>, more than double the 26.03 GB of weights, and together they fill an 80 GB H100. Going from 1 to 64 multiplies latency by 3.0 and throughput by 21.6. Going on to 256 would not fit, and it would add only another 1.3&times; of throughput, because by then most of the bytes read are KV cache, which batching does not share.",
           "kind": "key"
         },
         {
-          "callout": "<strong>Easy parallelism</strong> launches \\(M\\) model replicas: same latency, \\(M\\times\\) throughput. <strong>Hard parallelism</strong> shards the model and KV cache across GPUs (tensor or pipeline parallelism, Lectures 7 and 8). Because TTFT is set by prefill, interactive servers use small batches in prefill and large batches in decode, sometimes on separate disaggregated pools.",
+          "callout": "<strong>Easy parallelism</strong> launches \\(M\\) model replicas: same latency, \\(M\\times\\) throughput. <strong>Hard parallelism</strong> shards the model and KV cache across GPUs (tensor or pipeline parallelism, Lectures 7 and 8). Because prefill sets TTFT, interactive servers use small batches in prefill and large batches in decode.",
           "kind": "insight"
         }
       ]
@@ -245,10 +248,47 @@ registerLecture({
           "h": "GQA, MQA, and MLA"
         },
         {
-          "p": "<strong>Grouped-query attention (GQA)</strong> keeps \\(N\\) query heads but only \\(K\\) key/value heads (\\(1 < K < N\\)), cutting the KV cache by \\(N/K\\). Multi-head attention (MHA) sets \\(K{=}N\\) and multi-query attention (MQA) sets \\(K{=}1\\). On Llama 2 13B at \\(B{=}64\\), switching from MHA (\\(K{=}40\\)) to 1:5 GQA (\\(K{=}8\\)) drops parameters to 11.338B (22.68 GB) and KV cache from 53.69 GB to 10.74 GB (33.41 GB total), cutting latency from <strong>23.80 ms to 9.97 ms</strong> and lifting throughput from <strong>2,689 to 6,417 tok/s</strong>. Better yet, \\(B{=}256\\) now fits in 65.63 GB at 19.59 ms and <strong>13,068 tok/s</strong>. Note that while Ainslie et al. show GQA-8 nearly matching MHA on their benchmarks, DeepSeek-V2 (Table 8) shows a visible gap on harder tasks, so accuracy still has to be verified."
+          "p": "Multi-head attention (MHA) gives every query head its own keys and values. <strong>Multi-query attention (MQA)</strong> went to the other extreme, one KV head for all \\(N\\) query heads, which shrinks the cache by \\(N\\) but can cost quality. <strong>Grouped-query attention (GQA)</strong> sits between them: \\(K\\) KV heads, each shared by \\(N/K\\) query heads. For Llama 2 13B, going from 40 KV heads to 8 looks like this:"
         },
         {
-          "p": "<strong>Multi-head latent attention (MLA)</strong> (DeepSeek-V2) projects hidden state \\(h\\) into a compact low-rank latent \\(c = W_c h\\) and caches \\(c\\) instead of full \\(K, V\\). DeepSeek-V2 compresses \\(NH{=}16{,}384\\) down to \\(C{=}512\\). Because RoPE acts directly on keys and queries and cannot fold through the projection, MLA caches 64 extra decoupled RoPE dimensions (576 values per token per layer vs \\(2 \\times 16{,}384 = 32{,}768\\), roughly <strong>57&times; smaller</strong>). At decode time, the up-projections \\(W^{UK}, W^{UV}\\) fold into \\(W^{UQ}\\) and \\(W^O\\), avoiding full \\(K, V\\) materialization. DeepSeek-V2 (Table 9) reports MLA matching or slightly beating MHA while slashing cache size."
+          "table": {
+            "head": [
+              "KV heads",
+              "Batch B",
+              "Total memory",
+              "Latency (ms/tok)",
+              "Throughput (tok/s)"
+            ],
+            "rows": [
+              [
+                "40 (MHA)",
+                "64",
+                "79.72 GB",
+                "23.80",
+                "2,689"
+              ],
+              [
+                "8 (GQA)",
+                "64",
+                "33.41 GB",
+                "9.97",
+                "6,417"
+              ],
+              [
+                "8 (GQA)",
+                "256",
+                "65.63 GB",
+                "19.59",
+                "13,068"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "The smaller cache helps twice: each step reads less, and a batch of 256 now fits. (Fewer KV heads also trim the weights, from 26.0 to 22.7 GB.) Accuracy still has to be checked. The GQA paper found GQA close to MHA on its benchmarks, while DeepSeek-V2 (Table 8) measured a clear gap on MMLU: 41.2 against 45.2 for a 7B model."
+        },
+        {
+          "p": "<strong>Multi-head latent attention (MLA)</strong>, from DeepSeek-V2, was designed to close that gap. It keeps all the heads and caches a compressed version of what they need: one 512-number latent \\(c = W_c h\\) per token, from which every head's keys and values can be computed. RoPE's rotation does not pass through that projection, so MLA caches 64 more numbers for position. That makes 576 values per token and layer, against \\(2 \\times 16{,}384 = 32{,}768\\) for MHA, or about <strong>57&times; fewer</strong>. At decode time the up-projections are merged into neighboring matrices, so the full keys and values are never written out. DeepSeek-V2 (Table 9) reports MLA matching or slightly beating MHA."
         },
         {
           "table": {
@@ -256,32 +296,32 @@ registerLecture({
               "Variant",
               "What is cached",
               "KV cache vs MHA",
-              "Tradeoff"
+              "Pros &amp; cons today"
             ],
             "rows": [
               [
                 "MHA",
                 "K = N heads (K and V)",
                 "1&times; (baseline)",
-                "strongest baseline, largest cache"
+                "Pro: the quality baseline. Con: the cache outgrows the weights at serving batch sizes."
               ],
               [
                 "MQA",
                 "K = 1 head",
                 "&divide; N",
-                "smallest standard cache, can hurt quality"
+                "Pro: smallest cache of the three head-sharing options. Con: can lose quality and make training unstable (GQA paper)."
               ],
               [
                 "GQA",
                 "1 &lt; K &lt; N heads",
                 "&divide; (N/K)",
-                "good default; check accuracy on hard tasks"
+                "Pro: simple, and an MHA model can be converted with about 5% of its original training compute. Con: can trail MHA on harder tasks."
               ],
               [
                 "MLA",
                 "512-d latent + 64-d RoPE",
                 "&asymp; &divide; 57 (at DeepSeek-V2 dims)",
-                "absorbs up-projections at decode; matches/beats MHA"
+                "Pro: matches MHA with a far smaller cache. Con: more complex, needs its own attention kernels, and is normally chosen before training."
               ]
             ]
           }
@@ -293,13 +333,13 @@ registerLecture({
           "h": "Sharing across layers, local windows, and DeepSeek-V4"
         },
         {
-          "p": "Three further axes reduce how many vectors are stored or retrieved:"
+          "p": "Even a compressed cache grows with sequence length \\(S\\). Three more ideas go after that growth:"
         },
         {
           "list": [
-            "<strong>Cross-layer attention (CLA)</strong>: shares KV caches across <em>layers</em> just as GQA shares them across heads, improving the validation-perplexity vs KV-size Pareto frontier.",
-            "<strong>Local (sliding-window) and hybrid attention</strong> (Longformer, Sparse Transformer, Mistral 7B): each query attends only to the last \\(w\\) tokens, making the KV cache independent of sequence length \\(S\\) while effective context grows linearly with depth. Interleaving global layers among local layers prevents long-range retrieval failures.",
-            "<strong>DeepSeek-V4 attention (1M context)</strong>: scales to million-token contexts with three complementary mechanisms: <strong>Compressed Sparse Attention (CSA)</strong> compresses every \\(m\\) tokens into 1, <strong>DeepSeek Sparse Attention (DSA)</strong> selects the top \\(k\\) entries via a lightweight indexer, and <strong>Heavily Compressed Attention (HCA)</strong> compresses distant history even further."
+            "<strong>Cross-layer attention (CLA)</strong> shares keys and values between adjacent layers, as GQA shares them between heads. <em>Pro:</em> another 2&times; smaller on top of MQA, with nearly the same accuracy. <em>Con:</em> the cache still grows with \\(S\\).",
+            "<strong>Local (sliding-window) attention</strong> (Longformer, Mistral 7B) lets each query see only the last \\(w\\) tokens. <em>Pro:</em> the cache stops growing. <em>Con:</em> the model can no longer look up a distant detail directly, so many models mix in some layers with global attention.",
+            "<strong>DeepSeek-V4</strong> targets 1M-token contexts by alternating two layer types. <strong>Compressed Sparse Attention (CSA)</strong> merges the KV of every 4 tokens into one entry, then uses a small indexer to pick the top 512 or 1,024 entries for each query; that selection step is DeepSeek Sparse Attention (DSA), from V3.2. <strong>Heavily Compressed Attention (HCA)</strong> merges every 128 tokens and attends to all the results. Both keep the last 128 tokens uncompressed. <em>Pro:</em> at 1M tokens, V4-Pro needs 10% of V3.2's KV cache. <em>Con:</em> more machinery, and the selection can miss a token that mattered."
           ]
         },
         {
@@ -313,7 +353,7 @@ registerLecture({
       "title": "Lossy shortcuts II: quantization, pruning, and distillation",
       "blocks": [
         {
-          "p": "The second family of lossy shortcuts shrinks parameter precision or removes model structure altogether, then repairs accuracy when needed."
+          "p": "The second family makes the model itself smaller, by storing each weight in fewer bits or by removing parts of the network."
         },
         {
           "h": "Quantization"
@@ -346,33 +386,41 @@ registerLecture({
               [
                 "fp8 (e4m3)",
                 "1",
-                "max &plusmn;448 on H100 (lecture notes &plusmn;240 IEEE-style variant); can train carefully"
+                "max &plusmn;448; native on H100 and later GPUs"
               ],
               [
                 "int8",
                 "1",
-                "[-128, 127]; cheaper than fp8, inference only"
+                "[-128, 127]; cheaper hardware than fp8, inference only"
               ],
               [
                 "int4",
                 "0.5",
-                "[-8, 7]; cheapest, least accurate"
+                "[-8, 7]; largest bandwidth cut for memory-bound decode, highest accuracy risk"
               ]
             ]
           }
         },
         {
-          "p": "<strong>Quantization-aware training (QAT)</strong> inserts quantize-and-dequantize steps into the forward pass during training so weights adapt to rounding noise, at the cost of expensive large-scale training. <strong>Post-training quantization (PTQ)</strong> calibrates scales and zero points after training on a small sample set: <strong>GPTQ</strong> uses second-order Hessian information to adjust remaining unquantized weights and compensate quantization error."
+          "p": "<strong>What went wrong first.</strong> Converting weights and activations directly to INT8 works for small models and starts to fail at about 6.7B parameters. In larger models a few activation features (about 0.1%) take very large values. The scale must stretch to cover them, so all the ordinary values are squeezed into a few integer levels. <strong><code>LLM.int8()</code></strong> (2022) found this and fixed it by computing the outlier features in FP16 and the rest in INT8. Accuracy recovered, but the split added overhead: models up to 6.7B ran slower than in FP16, and the main gain was memory. Later methods keep the lesson about outliers and avoid the split:"
         },
         {
-          "callout": "<strong>Activation-aware Weight Quantization (AWQ)</strong> starts from the observation that a small fraction of activation channels have large magnitude, so the ~0.1–1% of weights hitting them dominate output error. While the lecture describes keeping those salient weights in high precision and quotes <code>fp16 &rarr; int3</code> with 4&times; lower memory and 3.2&times; speedup, in Lin et al. (2023) fp16 protection is only the motivating ablation: the deployed algorithm multiplies salient weight channels by a scale \\(s > 1\\) and divides the corresponding input activations by \\(s\\) (\\((W{\\cdot}s)(s^{-1}X) = WX\\)), cutting relative rounding error while keeping every weight uniform low-bit (avoiding slow mixed-precision kernels), and the ~4&times; memory reduction and ~3.2&times; speedup are for <strong>int4</strong> vs fp16.",
+          "list": [
+            "<strong>FP8 (E4M3)</strong>: a floating-point format covers small and large values better than evenly spaced integers, so it needs less calibration than INT8. <em>Pro:</em> half the bytes of BF16, with native support on H100 and later GPUs. <em>Con:</em> it stops at half, while INT4 reaches a quarter.",
+            "<strong>QAT (quantization-aware training)</strong>: simulates the rounding during training so the weights adapt to it. DeepSeek-V4 trains its expert weights this way for FP4. <em>Pro:</em> best accuracy at very low precision. <em>Con:</em> needs a training run.",
+            "<strong>PTQ (post-training quantization)</strong>: sets the scales afterwards, using a small calibration set. <strong>GPTQ</strong> quantizes weights a few at a time and adjusts the remaining ones to cancel the error so far. <em>Pro:</em> cheap, and works on any finished model. <em>Con:</em> the result depends on the calibration data; AWQ's authors argue that GPTQ can overfit it.",
+            "<strong>AWQ (activation-aware weight quantization)</strong>: a PTQ method that protects the weights that meet large activations, while storing every weight in INT4. <em>Pro:</em> 4&times; less weight memory than FP16. <em>Con:</em> only the weights shrink, so decode gains far more than compute-bound prefill."
+          ]
+        },
+        {
+          "callout": "<strong>How AWQ protects weights without mixing formats:</strong> only about 0.1&ndash;1% of the weights matter most, namely those multiplied by large activations. AWQ scales their channels up by \\(s\\) before rounding and divides the matching activations by \\(s\\). The product is unchanged, since \\((W{\\cdot}s)(s^{-1}X) = WX\\), but the rounding error on those weights is relatively smaller. The paper reports a 3.2&times; average speedup over FP16. Part of that comes from the authors' faster inference engine, since the FP16 baseline ran on Hugging Face code.",
           "kind": "pitfall"
         },
         {
           "h": "Structured pruning and distillation"
         },
         {
-          "p": "Structured pruning rips out whole layers, attention heads, or hidden dimensions, then repairs the smaller model via distillation (NVIDIA Minitron, 2024):"
+          "p": "Structured pruning removes whole layers, attention heads, or hidden dimensions, then repairs the smaller model by distillation, as in NVIDIA's Minitron (2024). <strong>Pro:</strong> it cuts prefill FLOPs as well as decode memory, and the result is an ordinary dense model. <strong>Con:</strong> it removes capacity for good and needs a distillation run. The steps:"
         },
         {
           "list": [
@@ -418,10 +466,10 @@ registerLecture({
           "chart": "speculation"
         },
         {
-          "p": "Typical pairs are a 70B target with an 8B draft, or an 8B target with a 1B draft, often distilling the draft toward the target to raise acceptance. When the server is already compute-bound at large batch sizes, verification stops being free and the speedup shrinks."
+          "p": "Typical pairs are a 70B target with an 8B draft, or an 8B target with a 1B draft. Distilling the draft toward the target raises \\(\\alpha\\). <strong>Pro:</strong> the output distribution is unchanged, and Leviathan et al. measured 2&ndash;3&times; faster decoding on T5-XXL at batch size 1. <strong>Con:</strong> the gain comes from idle compute, so it fades as larger batches use that compute up. A separate draft also takes memory, and a low \\(\\alpha\\) with a large \\(k\\) runs slower than plain decoding."
         },
         {
-          "callout": "<strong>Better draft models</strong> skip maintaining an independent network: <strong>Medusa</strong> adds extra parallel decoding heads to the target, while <strong>EAGLE</strong> runs a small draft module on the target's own high-level hidden features. Exactness depends on the acceptance rule: EAGLE keeps modified rejection sampling (exact), whereas Medusa's optional \"typical acceptance\" accepts more tokens at the cost of no longer sampling strictly from \\(q\\).",
+          "callout": "<strong>Drafting without a second model:</strong> <strong>Medusa</strong> adds extra heads to the target that guess several future tokens at once. <strong>EAGLE</strong> feeds the target's own hidden features into a small draft layer. EAGLE keeps the exact accept rule. Medusa also offers \"typical acceptance\", which accepts more tokens per round but no longer samples strictly from \\(q\\).",
           "kind": "connection"
         }
       ]
@@ -431,19 +479,19 @@ registerLecture({
       "title": "Handling dynamic workloads: continuous batching and PagedAttention",
       "blocks": [
         {
-          "p": "Training feeds dense rectangular batches of shape \\((B, S)\\). Live inference traffic is ragged in three ways: (1) requests arrive and finish at different times, so waiting to fill a static batch hurts early arrivals; (2) sequences often share prefixes (system prompts, multiple samples per prompt); and (3) prompts and outputs have varying lengths, so padding wastes compute and memory."
+          "p": "Training feeds neat rectangular batches of shape \\((B, S)\\). Live traffic is ragged in three ways: (1) requests arrive and finish at different times, (2) many share a prefix, such as a system prompt, and (3) prompts and outputs have different lengths, so padding wastes compute and memory."
         },
         {
           "h": "Continuous and selective batching (Orca)"
         },
         {
-          "p": "Static batching freezes a group of requests until the longest one finishes, leaving finished slots idle. <strong>Continuous batching</strong> (Orca, OSDI 2022) uses <strong>iteration-level scheduling</strong>: after every single decode step, finished sequences leave and waiting requests enter immediately."
+          "p": "Static batching holds a group of requests together until the longest one finishes, so finished slots sit idle and new arrivals wait. <strong>Continuous batching</strong> (Orca, OSDI 2022) schedules one decode step at a time: after every step, finished sequences leave and waiting requests enter."
         },
         {
           "anim": "contbatch"
         },
         {
-          "p": "Because active requests sit at different sequence lengths (for example, lengths 3, 9, and 5), Orca pairs continuous batching with <strong>selective batching</strong>:"
+          "p": "The requests in the batch now have different lengths, for example 3, 9, and 5, which no longer form a rectangle. Orca handles this with <strong>selective batching</strong>:"
         },
         {
           "list": [
@@ -455,30 +503,35 @@ registerLecture({
           "h": "PagedAttention and KV-cache memory management (vLLM)"
         },
         {
-          "p": "Pre-allocating a contiguous KV buffer up to maximum sequence length for each incoming request causes heavy waste: <strong>internal fragmentation</strong> (reserved slots the sequence never fills) and <strong>external fragmentation</strong> (unusable gaps between variable-sized allocations)."
+          "p": "Before vLLM, engines reserved one contiguous KV buffer per request, sized for the longest output it might produce. Most of it went unused: the vLLM authors measured that only 20&ndash;38% of KV memory held actual tokens. Some was reserved but never filled (<strong>internal fragmentation</strong>), and some was lost in gaps between buffers of different sizes (<strong>external fragmentation</strong>). Wasted memory means smaller batches, so lower throughput."
         },
         {
-          "p": "<strong>PagedAttention</strong> (vLLM, Kwon et al. 2023) borrows operating-system virtual memory. Each sequence's logical KV cache is split into fixed-size <strong>blocks</strong> mapped through a block table to non-contiguous physical HBM blocks allocated on demand. External fragmentation disappears, and internal fragmentation shrinks to at most the partially filled last block of each sequence."
+          "p": "<strong>PagedAttention</strong> (vLLM, 2023) borrows virtual memory from operating systems. It cuts each sequence's cache into small fixed-size <strong>blocks</strong>, allocates them on demand, and uses a table to record where each one lives. <strong>Pro:</strong> the only waste left is the unfilled part of each last block, and sequences with the same prefix can point at the same blocks, copying one only when they diverge (<strong>copy-on-write</strong>). The paper reports 2&ndash;4&times; higher throughput at the same latency. <strong>Con:</strong> looking up scattered blocks makes the attention kernel itself 20&ndash;26% slower."
         },
         {
-          "callout": "Block indirection unlocks <strong>prefix sharing with copy-on-write</strong>: requests sharing a system prompt or sampling multiple completions for one prompt point to the same physical KV blocks, duplicating a block only when two continuations diverge. vLLM pairs paging with fused block-read and attention kernels, FlashAttention/FlashDecoding, and CUDA graphs to cut kernel-launch overhead. For multi-turn agent workloads with deep shared trees, <strong>SGLang's RadixAttention</strong> extends prefix reuse across requests via a radix tree.",
-          "kind": "connection"
+          "h": "RadixAttention and prefill/decode disaggregation"
         },
         {
-          "callout": "Two philosophies attack the same HBM bottleneck: <strong>lossy</strong> shortcuts (KV compression, quantization, pruning/distillation) shrink what the model reads and must be accuracy-validated; <strong>lossless</strong> systems techniques (speculative sampling, continuous/selective batching, paging) recover wasted hardware without altering the target distribution.",
+          "list": [
+            "<strong>RadixAttention (SGLang).</strong> <em>Problem:</em> an agent sends the same long prefix on every call, yet a normal engine drops the cache when a request ends and recomputes it next time. <em>Idea:</em> keep finished caches in a tree of shared prefixes and evict the least recently used. The next call skips prefill for the part it shares. <em>Price:</em> the request must reach the machine that holds its prefix, so the cluster router has to track where caches live.",
+            "<strong>Prefill/decode disaggregation</strong> (Splitwise, DistServe). <em>Problem:</em> continuous batching puts prefill and decode in the same steps, so one long prompt makes everyone else's next token late. Cutting prefills into chunks softens this but does not remove it. <em>Idea:</em> run each phase on its own GPUs, sized and batched for that phase. In DistServe's 13B example, two prefill GPUs plus one decode GPU serve 2.1&times; more requests per GPU than running both phases together. <em>Price:</em> each request's KV cache must be sent between GPUs, which needs a fast link."
+          ]
+        },
+        {
+          "callout": "Two kinds of fix for the same memory bottleneck. <strong>Lossy</strong> ones (smaller KV cache, quantization, pruning) shrink what each step reads, so accuracy must be checked. <strong>Lossless</strong> ones (speculative sampling, continuous batching, paging, prefix reuse, disaggregation) recover wasted hardware and leave the output distribution alone.",
           "kind": "key"
         }
       ]
     }
   ],
   "takeaways": [
-    "<strong>Lifecycle bill:</strong> training is paid once (\\(6N\\) FLOPs/token), while inference repeats on every served token (\\(2N\\) FLOPs/token), evaluation, agent trace, and RL rollout. At ~8.6T served tokens/day against 32T training tokens, inference compute passes training compute in ~11 days.",
-    "<strong>Prefill vs decode roofline:</strong> against the H100's ~295 FLOP/byte ridge point, prefill is compute-bound (sets TTFT), while decode is HBM-bandwidth-bound: MLP intensity scales as \\(B\\), whereas MHA decode attention stays at \\(S/(S{+}1) < 1\\) regardless of \\(B\\) (\\(< G\\) under GQA) because each sequence owns its KV cache.",
-    "<strong>Latency-throughput tradeoff:</strong> on Llama 2 13B (\\(S{=}1024\\), BF16, 1&times; H100), \\(B{=}64\\) needs 53.69 GB (50.00 GiB) of KV cache vs 26.03 GB of weights (79.72 GB total), trading 3.0&times; higher latency for 21.6&times; higher throughput; \\(B{=}256\\) OOMs at 240.78 GB.",
-    "<strong>KV-cache reduction (lossy):</strong> GQA (1:5 cuts Llama 2 13B latency from 23.80 to 9.97 ms at \\(B{=}64\\) and fits \\(B{=}256\\) in 65.63 GB), MLA (~57&times; smaller at DeepSeek-V2 dims via 512-d latent + 64-d RoPE), CLA, hybrid local/global windows, and DeepSeek-V4's 1M-context CSA/DSA/HCA all trade memory directly for speed.",
-    "<strong>Quantization and pruning (lossy):</strong> affine quantization, PTQ/GPTQ, AWQ (protecting the ~0.1–1% activation-salient weight channels via channel scaling for uniform int4), and Minitron-style structured pruning + distillation cut HBM traffic but require accuracy validation.",
-    "<strong>Speculative sampling (lossless):</strong> draft \\(p\\) proposes \\(k\\) tokens verified by target \\(q\\) in one parallel pass; accepting with \\(\\min(1, q/p)\\) and resampling from \\(\\text{norm}(\\max(q{-}p, 0))\\) guarantees exact samples from \\(q\\). EAGLE keeps exactness; Medusa's typical acceptance trades it for higher acceptance.",
-    "<strong>Dynamic serving systems (lossless):</strong> Orca's continuous and selective batching eliminate static-batch idle slots and padding; vLLM's PagedAttention eliminates external fragmentation and enables copy-on-write prefix sharing (extended to agent trees by SGLang's RadixAttention)."
+    "<strong>Inference is the recurring cost.</strong> Training is paid once; inference is paid on every served token, evaluation, and RL rollout. A training token costs about 3&times; a served one, so at 8.6T tokens per day, serving passes a 32T-token training run in about 11 days.",
+    "<strong>Prefill is compute-bound; decode is memory-bound.</strong> An H100 needs about 295 FLOPs per byte to stay busy. In decode, the MLP reaches about \\(B\\), because sequences share the weights. MHA attention stays below 1, because each sequence owns its KV cache.",
+    "<strong>Batching trades latency for throughput until memory runs out.</strong> For Llama 2 13B with 1,024-token sequences on one H100, going from \\(B{=}1\\) to 64 costs 3.0&times; the latency for 21.6&times; the throughput. The cache is then 53.7 GB against 26.0 GB of weights, and 80 GB is full.",
+    "<strong>Smaller KV caches (lossy).</strong> GQA shares KV heads and is simple. MLA caches a small latent (about 57&times; smaller) and keeps MHA's quality, with more complexity. For very long contexts, models add local windows or, in DeepSeek-V4, compressed and sparse attention.",
+    "<strong>Smaller weights (lossy).</strong> Direct INT8 broke on activation outliers. <code>LLM.int8()</code> found the cause but ran slowly; FP8, GPTQ, and AWQ avoid its mixed formats. Pruning with distillation also cuts prefill FLOPs.",
+    "<strong>Speculative sampling (lossless).</strong> A draft \\(p\\) proposes \\(k\\) tokens and the target \\(q\\) checks them in one pass, so one read of the weights covers several tokens. Accepting with probability \\(\\min(1, q/p)\\) and resampling the first rejection from \\(\\max(q{-}p, 0)\\), normalized, gives exact samples from \\(q\\). The gain fades at large batch sizes.",
+    "<strong>Keeping the hardware full (lossless).</strong> Continuous batching refills finished slots at every step, PagedAttention stops wasting KV memory, RadixAttention reuses prefixes across calls, and prefill/decode disaggregation keeps long prompts from stalling live streams."
   ],
   "references": [
     {
@@ -498,8 +551,20 @@ registerLecture({
       "url": "https://arxiv.org/abs/2405.04434"
     },
     {
-      "label": "DeepSeek-AI 2026 — DeepSeek-V4 (1M context: CSA, DSA, HCA)",
-      "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro/blob/main/DeepSeek_V4.pdf"
+      "label": "Brandon et al. 2024 — Cross-layer attention (CLA)",
+      "url": "https://arxiv.org/abs/2405.12981"
+    },
+    {
+      "label": "DeepSeek-AI 2026 — DeepSeek-V4 (CSA and HCA)",
+      "url": "https://arxiv.org/abs/2606.19348"
+    },
+    {
+      "label": "Micikevicius et al. 2022 — FP8 formats",
+      "url": "https://arxiv.org/abs/2209.05433"
+    },
+    {
+      "label": "Dettmers et al. 2022 — LLM.int8()",
+      "url": "https://arxiv.org/abs/2208.07339"
     },
     {
       "label": "Frantar et al. 2022 — GPTQ",
@@ -536,6 +601,18 @@ registerLecture({
     {
       "label": "Kwon et al. 2023 — vLLM / PagedAttention",
       "url": "https://arxiv.org/abs/2309.06180"
+    },
+    {
+      "label": "Zheng et al. 2024 — SGLang / RadixAttention",
+      "url": "https://arxiv.org/abs/2312.07104"
+    },
+    {
+      "label": "Patel et al. 2024 — Splitwise (splitting prefill and decode)",
+      "url": "https://arxiv.org/abs/2311.18677"
+    },
+    {
+      "label": "Zhong et al. 2024 — DistServe (prefill/decode disaggregation)",
+      "url": "https://arxiv.org/abs/2401.09670"
     }
   ],
   "quiz": [
@@ -568,7 +645,7 @@ registerLecture({
     {
       "id": 3,
       "section": "Phases",
-      "q": "Raising the decode batch from 1 to 64 raises MLP intensity about 64-fold but leaves attention intensity just under 1. Why?",
+      "q": "Raising the decode batch from 1 to 64 raises MLP intensity about 64-fold but leaves multi-head attention intensity just under 1. Why?",
       "options": [
         "Each sequence reads its own keys and values, so bytes grow with FLOPs",
         "Attention projections outweigh the MLP matrices, so they dominate the reads",
@@ -576,7 +653,7 @@ registerLecture({
         "Shorter sequences are padded, so most of the added FLOPs are wasted"
       ],
       "answer": 0,
-      "explain": "MLP weights are shared, so one read serves all 64 sequences. KV caches are private to each sequence: 64 times the FLOPs needs 64 times the bytes, and the ratio stays at \\(S/(S+1)\\)."
+      "explain": "MLP weights are shared, so one read serves all 64 sequences. KV caches are private to each sequence: 64 times the FLOPs needs 64 times the bytes, so MHA stays at \\(S/(S+1) < 1\\) (and even GQA caps out at group size \\(G\\), independent of batch size)."
     },
     {
       "id": 4,
@@ -661,7 +738,7 @@ registerLecture({
       "section": "Serving",
       "q": "vLLM's PagedAttention gives each sequence fixed-size KV blocks on demand, and the blocks need not be contiguous. What waste remains?",
       "options": [
-        "Free slots in each final block",
+        "Unused slots in each sequence's final block",
         "Unusable gaps between the allocated blocks",
         "Slots reserved up to the maximum length",
         "A separate copy of each shared prompt prefix"
@@ -719,7 +796,7 @@ registerLecture({
         "By finding the heads with the widest attention entropy"
       ],
       "answer": 0,
-      "explain": "AWQ observes that ~0.1–1% of weight channels interact with unusually large activation channels, so rounding errors there cause disproportionate output error. Rather than slow mixed precision, AWQ scales those salient weight channels up and divides input activations by the same factor before uniform int4 quantization."
+      "explain": "About 0.1–1% of the weights matter most: those multiplied by large activations, where a small rounding error becomes a large output error. AWQ scales their channels up before rounding and divides the activations to match. A large weight is the tempting choice, but if its input is close to zero its error barely reaches the output."
     },
     {
       "id": 15,
@@ -732,7 +809,7 @@ registerLecture({
         "8× lower"
       ],
       "answer": 2,
-      "explain": "Latency is bytes read over bandwidth, and INT4 uses 0.5 bytes per weight against 2 for BF16. Real gains are smaller because of dequantization and other overhead: AWQ reports about 3.2×."
+      "explain": "Latency is bytes read over bandwidth, and INT4 uses 0.5 bytes per weight against 2 for BF16. The 2× answer would fit INT8 or FP8. Measured gains are usually smaller because of dequantization and other overhead."
     },
     {
       "id": 16,

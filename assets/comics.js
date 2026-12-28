@@ -25,8 +25,8 @@
       return `<div class="unit ${C.UNIT_CLASS[u]}"><span class="unit-dot"></span><h2>${C.esc(u)}</h2></div>
         <div class="cb-shelf">${books.map(b => card(b, i++)).join("")}</div>`;
     }).join("");
-    // A first page without a section is the strip that tells the whole lecture.
-    const strips = BOOKS.every(b => !b.pages[0].section);
+    // A first page named *-gist (or without a section) is the strip that tells the whole lecture.
+    const strips = BOOKS.every(b => !b.pages[0].section || /-gist$/.test(b.pages[0].name));
     root.innerHTML = `
       <div class="hero">
         <h1>Cartoon Books</h1>

@@ -11,7 +11,7 @@
 | **Date** | 2025-05-27 (Spring 2025) |
 | **Type** | Executable Python (`lecture_17.py`) |
 | **Video** | [YouTube (`JdGFdViaOJk`)](https://www.youtube.com/watch?v=JdGFdViaOJk) |
-| **Assignment** | [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`) |
+| **Assignment** | [Assignment 5: Alignment and Reasoning RL](../assignments.md) (`assignment5-alignment`; Spring 2026 required: prompting + GRPO for OLMo-2-1B on GSM8K; SFT and DPO in optional supplement) |
 
 ---
 
@@ -52,7 +52,7 @@ Following [Lecture 16](16-alignment-rlvr.md)'s overview of RLVR, this extra lect
   - Raw rewards push harder on $s_1 \to a_2$ (`9`) than $s_2 \to a_2$ (`2`), even though $a_2$ is **worse** in $s_1$ and **better** in $s_2$!
   - Setting $b(s_1) = 10, b(s_2) = 1$ flips the weights to `[+1, -1, -1, +1]`.
 - **Advantage function:** $A(s, a) = Q(s, a) - V(s)$. With outcome rewards ($Q = R$) and $b(s) = V(s) = \mathbb{E}[R \mid s]$, the baselined reward equals the advantage.
-- **Group mean as baseline:** GRPO's mean includes the response's own reward, so it is not strictly action-independent, but $R_i - \bar{R} = \frac{G-1}{G}(R_i - \text{mean of the others})$, so the expected gradient is only rescaled.
+- **Group mean as baseline:** GRPO's mean includes the response's own reward, so it is not strictly action-independent. Without dividing by the group std, $R_i - \bar{R} = \frac{G-1}{G}(R_i - \bar{R}_{-i})$, which only rescales the unbiased leave-one-out (**RLOO**) advantage by $(G-1)/G$; dividing by the group std breaks this equivalence and adds a prompt-difficulty bias.
 - General update weight $\delta$: `rewards`, `centered_rewards`, `normalized_rewards`, or `max_rewards`.
 
 ### 3.4 Toy Sorting Walkthrough & Experiments (`lecture_17.py:144–559`)
@@ -117,7 +117,7 @@ For estimating $D_{\mathrm{KL}}(\pi_\theta \| \pi_{\mathrm{ref}}) = \mathbb{E}_{
 |---|---|---|---|---|
 | **$k_1$** (naive) | $-\log r = \log(\pi_\theta/\pi_{\mathrm{ref}})$ | Yes | No (negative if $r > 1$) | High variance |
 | **$k_2$** | $\frac{1}{2}(\log r)^2$ | No | Yes | Low variance; matches $D_{\mathrm{KL}}$ to 2nd order near $r=1$ |
-| **$k_3$** (GRPO) | $(r - 1) - \log r$ | Yes ($\mathbb{E}_{\pi_\theta}[r-1]=0$) | Yes ($e^u \ge 1+u \Rightarrow r - 1 - \log r \ge 0$) | Low variance (control variate $r-1$ cancels 1st-order term) |
+| **$k_3$** (GRPO) | $(r - 1) - \log r$ | Yes ($\mathbb{E}_{\pi_\theta}[r-1]=0$) | Yes ($e^u \ge 1+u \Rightarrow r - 1 - \log r \ge 0$) | Low variance while $\pi_\theta$ stays close to $\pi_{\mathrm{ref}}$ (control variate $r-1$ cancels 1st-order term; for $r \gg 1$, $k_3$ grows linearly with $r$) |
 
 Evaluating $k_3$ **per token** and summing over response positions (`sum(dim=-1)` in `compute_kl_penalty`) is unbiased for sequence KL by the chain rule and avoids exponential variance in sequence length. Differentiating $k_3$ directly w.r.t. $\theta$ (treating samples $y\sim\pi_\theta$ as fixed) satisfies $\mathbb{E}_{\pi_\theta}[\nabla_\theta k_3] = \nabla_\theta D_{\mathrm{KL}}(\pi_{\mathrm{ref}} \| \pi_\theta)$, pulling $\pi_\theta$ cleanly toward $\pi_{\mathrm{ref}}$.
 
@@ -131,12 +131,14 @@ Evaluating $k_3$ **per token** and summing over response positions (`sum(dim=-1)
 2. **Toy reward functions (`lecture_17.py:155–162`):**
    - `prompt = [3, 1, 0, 2]` (`ground_truth = [0, 1, 2, 3]`):
      - `response = [0, 1, 2, 3]`: `sort_distance_reward = 4`, `sort_inclusion_ordering_reward = 4 + 3 = 7`
-     - `response = [7, 2, 2, 5]`: `sort_distance_reward = 0`, `sort_inclusion_ordering_reward = 1 + 2 = 3`
+     - `response = [7, 2, 2, 5]`: `sort_distance_reward = 1` (position 2 matches `2`), `sort_inclusion_ordering_reward = 1 + 2 = 3`
      - `response = [0, 3, 1, 2]`: `sort_distance_reward = 1`, `sort_inclusion_ordering_reward = 4 + 2 = 6`
-3. **k3 KL estimator (`lecture_17.py:206–209, 414–416`):**
+3. **GRPO group normalization (4 samples `[1, 1, 0, 0]`):**
+   - Group mean `0.5`, sample std (`torch.std`) `0.577` (`≈ 0.58`), normalized advantages `+0.87` for correct responses and `−0.87` for wrong ones.
+4. **k3 KL estimator (`lecture_17.py:206–209, 414–416`):**
    - $D_{\mathrm{KL}}(p \| q) = \mathbb{E}_{x\sim p}\!\left[\frac{q(x)}{p(x)} - \log\frac{q(x)}{p(x)} - 1\right]$
-   - At $q/p = 0.5$: $0.5 - \ln(0.5) - 1 = 0.193147 \ge 0$
-   - At $q/p = 2.0$: $2.0 - \ln(2.0) - 1 = 0.306853 \ge 0$
+   - At $q/p = 0.5$: $k_1 = -\ln(0.5) = 0.693147$, $k_3 = 0.5 - \ln(0.5) - 1 = 0.193147 \ge 0$
+   - At $q/p = 2.0$: $k_1 = -\ln(2.0) = -0.693147$, $k_3 = 2.0 - \ln(2.0) - 1 = 0.306853 \ge 0$
 
 ---
 
@@ -231,7 +233,7 @@ def compute_kl_penalty(log_probs: torch.Tensor, ref_log_probs: torch.Tensor) -> 
 
 ## 6. What Changed from 2025
 
-In Spring 2026, the Lecture 17 slot moved to [Lecture 17: Multimodal Models](17-multimodal.md) (CLIP, SigLIP, LLaVA, Qwen2/3-VL, Chameleon), while policy-gradient fundamentals remain essential for [Lecture 16](16-alignment-rlvr.md) and Assignment 5. This note preserves the Spring 2025 policy-gradients walkthrough (`lecture_17.py`) as an unnumbered extra lecture.
+In Spring 2026, the Lecture 17 slot moved to [Lecture 17: Multimodal Models](17-multimodal.md) (CLIP, SigLIP, LLaVA, Qwen2/3-VL, Chameleon), while policy-gradient fundamentals remain essential for [Lecture 16](16-alignment-rlvr.md) and Assignment 5 (whose required 2026 part is prompting and GRPO for OLMo-2-1B on GSM8K, with SFT and DPO in the optional supplement). This note preserves the Spring 2025 policy-gradients walkthrough (`lecture_17.py`) as an unnumbered extra lecture; the companion guide (`lecture.html?id=20`) also pairs it with a DPO derivation and DPO vs. PPO/GRPO comparison linking to [Lecture 15](15-alignment-sft-rlhf.md).
 
 ---
 
@@ -272,5 +274,5 @@ In Spring 2026, the Lecture 17 slot moved to [Lecture 17: Multimodal Models](17-
 - **Official script (Spring 2025):** [`lecture_17.py`](https://github.com/stanford-cs336/spring2025-lectures/blob/b98b08a98d9d47a69bbdcb4e96a58aa48ee4d13b/lecture_17.py) · [Video (`JdGFdViaOJk`)](https://www.youtube.com/watch?v=JdGFdViaOJk)
 - **Community notes:** [Qihong Ruan, Spring 2025](https://github.com/QihongRuan/stanford-cs336-notes/blob/main/notes/lec17.md)
 - **Companion lesson and quiz:** [Extra lecture: Policy Gradients](https://tongbaojia.github.io/cs336-quiz/lecture.html?id=20)
-- **CS224R Reference linked in script:** [Policy Gradients Slides](https://cs224r.stanford.edu/slides/03_cs224r_policy_gradients_2025.pdf)
+- **CS224R Reference linked in script:** [Policy Gradients Slides](https://cs224r.stanford.edu/spring_2025/slides/03_cs224r_policy_gradients_2025.pdf)
 - **Key Papers Cited:** PPO ([arXiv:1707.06347](https://arxiv.org/abs/1707.06347)), GRPO / DeepSeekMath ([arXiv:2402.03300](https://arxiv.org/abs/2402.03300)), Dr. GRPO ([arXiv:2503.20783](https://arxiv.org/abs/2503.20783))

@@ -52,7 +52,7 @@ Every GPU runs one process executing the *same* program, distinguished only by i
 | **Ethernet** | Classic inter-node / multi-pod | ~200 MB/s cited for standard Ethernet | CPU copies into kernel socket buffers and builds TCP packets |
 
 - **RDMA (Remote Direct Memory Access):** Lets the NIC read/write remote GPU memory directly without CPU copies. Supported natively by InfiniBand and by **RoCE** (RDMA over Converged Ethernet, cheaper than InfiniBand; used by Meta to train Llama 3 405B on 400 Gb/s RoCE).
-- **GB200/GB300 NVL72:** Expands the fast NVLink domain from 8 GPUs to **72 GPUs**, pushing back the 18× inter-node cliff.
+- **GB200/GB300 NVL72:** Expands the fast NVLink domain from 8 GPUs to **72 GPUs**, pushing back the 18× inter-node cliff. Traffic that blocks every layer (TP, and MoE `all_to_all` where possible) stays inside; pipeline handoffs and overlapped gradients can cross.
 - **NCCL:** Detects hardware topology (nodes, switches, NVLink/PCIe), selects optimal routes (ring/tree), and launches GPU kernels that move and reduce packets. Inspect local topology with `nvidia-smi topo -m`.
 
 ### 3. `torch.distributed` & Two Asynchronous Layers
@@ -92,8 +92,8 @@ $$\text{Reduce-scatter sent/rank} = \frac{p-1}{p}D, \qquad B_{\text{eff}}^{\text
 ### 4-GPU Benchmark Results (`lecture_07_stdout.txt`, Modal, CUDA 13.2.0)
 | Operation | Input / Rank | Sent / Rank | Time (4 ranks) | Script Bandwidth (`÷ 1024³`) | Decimal GB/s |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `all_reduce` | 400 MiB (`100×1024²` fp32) | 600 MiB | 1.38–1.60 ms | **366–426 GB/s** | 393–457 GB/s |
-| `reduce_scatter` | 1,600 MiB (`4×100×1024²` fp32) | 1,200 MiB | 2.39–2.61 ms | **450–490 GB/s** | 483–526 GB/s |
+| `all_reduce` | 400 MiB (`100×1024²` fp32) | 600 MiB | 1.38–1.60 ms | **366–426 GiB/s** | 393–457 GB/s |
+| `reduce_scatter` | 1,600 MiB (`4×100×1024²` fp32) | 1,200 MiB | 2.39–2.61 ms | **450–490 GiB/s** | 483–526 GB/s |
 
 - `reduce_scatter` takes ~1.7× longer than `all_reduce` because its input is 4× larger (sending 1,200 vs. 600 MiB/rank), while achieving comparable or higher bandwidth.
 - All four ranks exceed H100's 450 GB/s unidirectional NVLink 4.0 ceiling on `reduce_scatter`; on a B200 (900 GB/s each way), this achieves roughly half of link peak.
@@ -187,7 +187,7 @@ for x in micro_batches:
 - **Related:** [Lecture 4 — Attention Alternatives & MoE](04-attention-alternatives-moe.md) (`all_to_all` token routing for experts), [Lecture 10 — Inference](10-inference.md) (TP/EP collective ceilings during serving), and [Lecture 18 — Guest: Dan Fu](18-guest-dan-fu-inference-2026.md) (multi-GPU routing).
 - **Unit Overview:** [Unit 2 — Systems](../units/02-systems.md).
 - **Holistic Maps & References:** [Big Picture](../big-picture.md) · [Dependency Graph](../dependency-graph.md) · [Concepts](../concepts.md) · [Formulas](../formulas.md) · [Editions 2025 vs 2026](../editions-2025-vs-2026.md).
-- **Assignment:** [Assignment 2: Systems](../assignments.md) (benchmarking collectives, naive DDP, gradient bucketing, optimizer state sharding).
+- **Assignment:** [Assignment 2: Systems](../assignments.md) (profiling, activation checkpointing, FlashAttention-2, DDP, optimizer state sharding, FSDP).
 
 ---
 
@@ -202,4 +202,4 @@ for x in micro_batches:
 
 ## What Changed from 2025
 
-In Spring 2025, this executable `torch.distributed` walkthrough was **Lecture 8** (`lecture_08.py`, run via SSH on an H100 cluster), while the slides/theory lecture was Lecture 7; Spring 2026 swapped their order so code comes first in Lecture 7. Spring 2026 also added `all-to-all` (for MoEs), explicit **RDMA / RoCE** and **GB200/GB300 NVL72** hardware coverage (updating node figures from H100 NVLink 4.0 to B200 NVLink 5.0), a CPU `torch.cuda.synchronize` fallback, and new Modal / CUDA 13.2.0 benchmarks (**366–426 GB/s** `all_reduce`, **450–490 GB/s** `reduce_scatter`), fixing Spring 2025's 4× `reduce_scatter` bandwidth undercount in captured stdout.
+In Spring 2025, this executable `torch.distributed` walkthrough was **Lecture 8** (`lecture_08.py`, run via SSH on an H100 cluster), while the slides/theory lecture was Lecture 7; Spring 2026 swapped their order so code comes first in Lecture 7. Spring 2026 also added `all-to-all` (for MoEs), explicit **RDMA / RoCE** and **GB200/GB300 NVL72** hardware coverage (updating node figures from H100 NVLink 4.0 to B200 NVLink 5.0), a CPU `torch.cuda.synchronize` fallback, and new Modal / CUDA 13.2.0 benchmarks (**366–426 GiB/s** `all_reduce`, **450–490 GiB/s** `reduce_scatter`), fixing Spring 2025's 4× `reduce_scatter` bandwidth undercount in captured stdout.

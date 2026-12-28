@@ -33,7 +33,7 @@ Combined with [Lecture 5](05-gpus.md)'s online softmax, fusion and tiling yield 
 ## Key Concepts & Mechanics
 
 ### 1. Hardware Specs & Programming Model
-Representative specs from `lecture_06.py:39–54` (L1/L2 bandwidths are rough whole-chip estimates; sources differ):
+Representative specs from `lecture_06.py:39–57` (on-chip bandwidths are rough whole-chip estimates; the 192 GB is the lecture's, while NVIDIA's specs give 180 GB per GPU for the DGX B200 and 186 GB for the GB200 NVL72):
 
 | Resource | A100 | H100 | B200 |
 | --- | ---: | ---: | ---: |
@@ -43,15 +43,15 @@ Representative specs from `lecture_06.py:39–54` (L1/L2 bandwidths are rough wh
 | L2 Cache | 40 MB (~5–8 TB/s) | 50 MB (~12 TB/s) | 96–126 MB (~17 TB/s) |
 | HBM | 80 GB (2 TB/s) | 80 GB (3.35 TB/s) | 192 GB (8 TB/s) |
 
-- **Additional Blackwell/Hopper hardware:** B200 adds tensor memory (**TMEM**) between registers and shared memory for tensor cores (not directly programmed in basic kernels); H100 and B200 add **thread block clusters** with distributed shared memory (`lecture_06.py:54, 62`).
-- **Programming hierarchy (`lecture_06.py:56–73`):**
+- **Additional Blackwell/Hopper hardware:** B200 adds tensor memory (**TMEM**) between registers and shared memory for tensor cores, which Triton doesn't show to the programmer; H100 and B200 add **thread block clusters** with distributed shared memory (`lecture_06.py:57, 65`).
+- **Programming hierarchy (`lecture_06.py:59–74`):**
   - **Thread:** executes code on a small piece of data using its private **registers**.
   - **Thread block / CTA:** group of threads sharing one SM's **shared memory**; always scheduled on a single SM. Exists because non-elementwise ops (softmax, matmul) need threads to cooperate without round-tripping through HBM.
   - **Grid:** all thread blocks in a launch; blocks communicate only through **HBM**.
 - **Why bytes dominate:** On a B200 (~75 TFLOP/s fp32, 8 TB/s HBM), compute saturation needs ~9.4 FLOP/byte. GeLU does ~9 ops per element on 8 bytes (4 in, 4 out) = 1.1 FLOP/byte (~12% of fp32 peak) — solidly **memory-bound**. In a BERT-large training profile (Ivanov et al. 2020), non-matmul ops are 0.2% of FLOPs but 39% of runtime.
 
 ### 2. Hardware Effects Behind Slow Kernels
-None of these change a kernel's output; all of them change runtime (`lecture_06.py:75–145`).
+None of these change a kernel's output; all of them change runtime (`lecture_06.py:76–139`).
 
 - **Warps & control divergence:** Threads execute in groups of **32** (warps) in lockstep. If a branch splits a warp (e.g., 9 threads take `if`, 23 take `else`), the SM runs both paths sequentially with inactive lanes masked off. To hide HBM latency, an SM keeps up to **64 warps** resident and switches between them with zero cost.
 - **Register pressure & warp occupancy:** Each thread can use 0–255 32-bit registers out of an SM's **65,536 registers** (256 KB). More registers/thread reduces resident blocks and warps (**occupancy**). Low occupancy is not automatically bad: **thread coarsening** gives each thread multiple elements (more registers, fewer warps, more useful work per instruction).
@@ -61,7 +61,7 @@ None of these change a kernel's output; all of them change runtime (`lecture_06.
 - **Block occupancy & wave quantization:** Blocks are indivisible units scheduled onto SMs in waves. Launching 160 blocks on a 148-SM B200 runs 148 in wave 1 and 12 in wave 2, leaving 136 SMs idle. Aim for a **multiple** of the SM count (or enough blocks that one uneven tail wave is negligible).
 
 ### 3. Benchmarking & Profiling
-- **Benchmarking** measures end-to-end wall-clock time and scaling (`lecture_06.py:160–208`):
+- **Benchmarking** measures end-to-end wall-clock time and scaling (`lecture_06.py:157–204`):
   1. **Warm up** past JIT compilation and cold caches.
   2. **Use CUDA Events** (`torch.cuda.Event(enable_timing=True)`) to record GPU-side timestamps and exclude Python/CPU overhead.
   3. **Synchronize** (`torch.cuda.synchronize()`) because CUDA launches are asynchronous; without it, CPU timers measure launch queueing (~microseconds).
@@ -73,13 +73,13 @@ None of these change a kernel's output; all of them change runtime (`lecture_06.
 | Mean time | 0.62 ms | 0.59 ms | 0.59 ms | 0.70 ms | 2.56 ms | 17.6 ms |
 
   From 256 to 1024, work grows 64× while time stays flat on a fixed overhead floor. From 4096 to 8192 it grows 6.9× (approaching $2^3 = 8\times$), reaching $2 \cdot 8192^3 / 17.6\,\text{ms} \approx 62$ TFLOP/s.
-- **Profiling (`torch.profiler`, `lecture_06.py:211–261`):** Reveals which CUDA kernels ran and for how long (`matmul(2048)` kernel = 0.33 ms vs. 0.70 ms benchmark; `matmul(128)` kernel = 0.0045 ms). Reading kernel names exposes implementation details:
+- **Profiling (`torch.profiler`, `lecture_06.py:207–260`):** Reveals which CUDA kernels ran and for how long (`matmul(2048)` kernel = 0.33 ms vs. 0.70 ms benchmark; `matmul(128)` kernel = 0.0045 ms). Reading kernel names exposes implementation details:
   - `cutlass3x_sm100_simt_sgemm_f32_f32_f32_f32_f32_64x64x16_1x1x1_3_nnn_align1_...`
   - `cutlass`: NVIDIA linear algebra library · `sm100`: Blackwell (B200) · `simt`: standard fp32 units (vs. `tensorop` for tensor cores) · `f32`: fp32 · `64x64x16`: tile shape (changes to `32x32x16` at $N=128$).
   - Assignment 2 uses **Nsight Systems** to put CPU and GPU timelines side by side.
 
 ### 4. GeLU Case Study & Kernel Fusion
-Comparing three equivalent fp32 GeLU implementations on `16384 × 16384` (268M elements = 1.07 GB; `lecture_06.py:264–306` and trace):
+Comparing three equivalent fp32 GeLU implementations on `16384 × 16384` (268M elements = 1.07 GB; `lecture_06.py:263–303` and trace):
 
 | Implementation | Kernels | Kernel time | Benchmark time | HBM traffic |
 | --- | ---: | ---: | ---: | ---: |
@@ -89,7 +89,7 @@ Comparing three equivalent fp32 GeLU implementations on `16384 × 16384` (268M e
 
 - Five naive kernels read 1 tensor and write 1 (scalar muls, `1 +`, `tanh`); four read 2 and write 1: $5\times 2 + 4\times 3 = 22$ tensors vs. 2 fused tensors (**11× traffic cut**, matching the **11× kernel speedup**).
 - At 8 TB/s, moving 2.15 GB takes **0.27 ms**, so the built-in kernel (0.31 ms) is near the hardware floor. The ~0.4–0.6 ms gap between kernel time and benchmark time is fixed overhead outside the kernels.
-- `torch.compile` generates a fused Triton kernel (`triton_poi_fused_add_mul_tanh_0`). Use built-ins when available, `torch.compile`/XLA for pointwise chains, and custom Triton when a new algorithm/tiling layout (like FlashAttention) is needed.
+- `torch.compile` generates a fused Triton kernel (`triton_poi_fused_add_mul_tanh_0`). Use a built-in when there is one, `torch.compile` for chains of elementwise ops, Triton for a new tiled algorithm, and CUDA only when control over single warps is worth the work: FlashAttention-2 reached 35% of an H100's peak, and [FlashAttention-3](https://arxiv.org/abs/2407.08608) reached up to 75%.
 
 ### 5. CUDA vs. Triton & Reading PTX
 | Task | CUDA (thread-level) | Triton (block-level) |
@@ -99,16 +99,16 @@ Comparing three equivalent fp32 GeLU implementations on `16384 × 16384` (268M e
 | Shared-memory placement & sync | Manual | Compiler |
 | Grid dimensions, tile sizes, masks | Manual | Manual |
 
-- **Reading generated PTX (`lecture_06.py:322–340`):** Inspecting `kernel.asm["ptx"]` for `triton_gelu` (`BLOCK_SIZE = 1024`) targeting `sm_100a` shows:
+- **Reading generated PTX (`lecture_06.py:318–335`):** Inspecting `kernel.asm["ptx"]` for `triton_gelu` (`BLOCK_SIZE = 1024`) targeting `sm_100a` shows:
   - `.reqntid 128`: the compiler uses 128 physical threads per block (`BLOCK_SIZE` counts *elements*, not threads).
   - Two `ld.global.v4.b32` vector loads per thread: $128 \times 8 = 1{,}024$ elements (**thread coarsening**).
   - `%ctaid.x` (block ID), `%tid.x` (thread ID), `%f*`/`%r*` (virtual FP/int registers), predicated `ld.global.*`/`st.global.*` for masks, and no shared memory (elements are independent).
 
 ### 6. Four Triton Kernels + FlashAttention
-1. **GeLU (elementwise, `lecture_06.py:343–394`):** 1D grid `triton.cdiv(num_elements, BLOCK_SIZE)` with `BLOCK_SIZE = 1024` (8,192 elements → 8 blocks). Uses mask `offsets < num_elements` and $\tanh(a) = (e^{2a}-1)/(e^{2a}+1)$ since `tl.tanh` is absent.
-2. **Fused Row-wise Softmax (`lecture_06.py:397–489`):** 1 block per row (`grid = (M,)`), `BLOCK_SIZE = triton.next_power_of_2(N)`. Pad masked positions with `other=float("-inf")` so they affect neither `tl.max` nor `tl.sum` ($e^{-\infty} = 0$). Cuts HBM transfers from $\approx 8MN$ to $2MN$ (**4×**).
-3. **Tiled Row Sum ("baby tiling", `lecture_06.py:492–534`):** When a row exceeds `BLOCK_SIZE` (e.g., 4,096 cols, `BLOCK_SIZE = 1024`), keep 1 block per row, loop over column tiles into a per-lane accumulator (`other=0.0`), and call `tl.sum(acc, axis=0)` once at the end. Worked trace: `[3, 1, 4, 1, 5, 9, 2, 6, 5, 3]` with tile size 4 accumulates `[3,1,4,1] → [8,10,6,7] → [13,13,6,7] → 39`.
-4. **Tiled Matmul + Fused ReLU (`lecture_06.py:537–679`):** 2D grid `(cdiv(M, BLOCK_M), cdiv(N, BLOCK_N))` with `BLOCK_M = 64, BLOCK_N = 64, BLOCK_K = 32`. Loops over $K$ in chunks of `BLOCK_K`, loads $A$ and $B$ tiles via **stride arithmetic** (`offset = r * stride_r + c * stride_c`), accumulates `tl.dot(a, b)` in fp32, applies fused `tl.maximum(acc, 0.0)` on chip, and stores $C$ once.
+1. **GeLU (elementwise, `lecture_06.py:338–390`):** 1D grid `triton.cdiv(num_elements, BLOCK_SIZE)` with `BLOCK_SIZE = 1024` (8,192 elements → 8 blocks). Uses mask `offsets < num_elements` and $\tanh(a) = (e^{2a}-1)/(e^{2a}+1)$ since `tl.tanh` is absent.
+2. **Fused Row-wise Softmax (`lecture_06.py:393–485`):** 1 block per row (`grid = (M,)`), `BLOCK_SIZE = triton.next_power_of_2(N)`. Pad masked positions with `other=float("-inf")` so they affect neither `tl.max` nor `tl.sum` ($e^{-\infty} = 0$). Cuts HBM transfers from $\approx 8MN$ to $2MN$ (**4×**).
+3. **Tiled Row Sum ("baby tiling", `lecture_06.py:488–536`):** When a row exceeds `BLOCK_SIZE` (e.g., 4,096 cols, `BLOCK_SIZE = 1024`), keep 1 block per row, loop over column tiles into a per-lane accumulator (`other=0.0`), and call `tl.sum(acc, axis=0)` once at the end. Worked trace: `[3, 1, 4, 1, 5, 9, 2, 6, 5, 3]` with tile size 4 accumulates `[3,1,4,1] → [8,10,6,7] → [13,13,6,7] → 39`.
+4. **Tiled Matmul + Fused ReLU (`lecture_06.py:539–675`):** 2D grid `(cdiv(M, BLOCK_M), cdiv(N, BLOCK_N))` with `BLOCK_M = 64, BLOCK_N = 64, BLOCK_K = 32`. Loops over $K$ in chunks of `BLOCK_K`, loads $A$ and $B$ tiles via **stride arithmetic** (`offset = r * stride_r + c * stride_c`), accumulates `tl.dot(a, b)` in fp32, applies fused `tl.maximum(acc, 0.0)` on chip, and stores $C$ once.
    - **1024×1024 fp32 reads:** No reuse = $2MKN \approx 2.1\text{B}$ values (8.6 GB, $O(1)$ intensity); 64×64 tiles = $MKN(1/\text{BLOCK\_N} + 1/\text{BLOCK\_M}) \approx 34\text{M}$ values (134 MB, **64× fewer reads**, 32 KB on-chip tiles across 256 blocks); idealized all-on-chip = $MK + KN \approx 2.1\text{M}$ values (8.4 MB).
 5. **FlashAttention (connecting to [Lecture 5](05-gpus.md) & Assignment 2):** One block per query tile, looping over $K, V$ tiles with **online softmax** accumulators $(m, \ell, O)$ rescaled by $e^{m - m'}$ whenever the running max rises, and recomputing score tiles in backward. Keeps extra HBM memory at $O(N)$ instead of $O(N^2)$ with exact output.
 
@@ -116,7 +116,7 @@ Comparing three equivalent fp32 GeLU implementations on `16384 × 16384` (268M e
 
 ## Equations & Back-of-the-Envelope Rules
 
-### Register-Limited Occupancy (`lecture_06.py:103–115`)
+### Register-Limited Occupancy (`lecture_06.py:100–113`)
 With $T = 128$ threads/block, $R = 160$ registers/thread, $R_{\text{SM}} = 65{,}536$ registers/SM, warp size 32, max 64 warps/SM:
 $$R_{\text{block}} = 128 \times 160 = 20{,}480, \qquad B_{\text{resident}} = \left\lfloor \frac{65{,}536}{20{,}480} \right\rfloor = 3\text{ blocks}$$
 $$W_{\text{resident}} = 3 \times \frac{128}{32} = 12\text{ warps} \implies \text{occupancy} = \frac{12}{64} = 18.75\%$$
@@ -150,7 +150,7 @@ $$m' = \max(m, \max S_j), \qquad \ell' = e^{m - m'}\ell + \sum e^{S_j - m'}, \qq
 
 Code excerpts from the Spring 2026 course repo are © 2026 Stanford University, used under the MIT License.
 
-### 1. GPU Benchmarking with CUDA Events (`lecture_06.py:187–208`)
+### 1. GPU Benchmarking with CUDA Events (`lecture_06.py:180–204`)
 ```python
 def benchmark(run: Callable, num_warmups: int = 1, num_trials: int = 3) -> float:
     for _ in range(num_warmups):
@@ -168,7 +168,7 @@ def benchmark(run: Callable, num_warmups: int = 1, num_trials: int = 3) -> float
     return sum(times) / len(times)
 ```
 
-### 2. Triton GeLU (`lecture_06.py:366–394`)
+### 2. Triton GeLU (`lecture_06.py:362–390`)
 ```python
 @triton.jit
 def triton_gelu_kernel(x_ptr, y_ptr, num_elements, BLOCK_SIZE: tl.constexpr):
@@ -183,7 +183,7 @@ def triton_gelu_kernel(x_ptr, y_ptr, num_elements, BLOCK_SIZE: tl.constexpr):
     tl.store(y_ptr + offsets, y, mask=mask)
 ```
 
-### 3. Triton Fused Softmax (`lecture_06.py:471–489`)
+### 3. Triton Fused Softmax (`lecture_06.py:463–485`)
 ```python
 @triton.jit
 def triton_softmax_kernel(x_ptr, y_ptr, x_row_stride, y_row_stride, num_cols, BLOCK_SIZE: tl.constexpr):
@@ -197,7 +197,7 @@ def triton_softmax_kernel(x_ptr, y_ptr, x_row_stride, y_row_stride, num_cols, BL
     tl.store(y_ptr + row_idx * y_row_stride + col_offsets, y_row, mask=col_offsets < num_cols)
 ```
 
-### 4. Triton Tiled Row Sum (`lecture_06.py:519–534`)
+### 4. Triton Tiled Row Sum (`lecture_06.py:518–536`)
 ```python
 @triton.jit
 def row_sum_kernel(x_ptr, out_ptr, N, BLOCK_SIZE: tl.constexpr):
@@ -210,7 +210,7 @@ def row_sum_kernel(x_ptr, out_ptr, N, BLOCK_SIZE: tl.constexpr):
     tl.store(out_ptr + row, tl.sum(acc, axis=0))
 ```
 
-### 5. Triton Tiled Matmul + Fused ReLU (`lecture_06.py:640–679`)
+### 5. Triton Tiled Matmul + Fused ReLU (`lecture_06.py:636–675`)
 ```python
 @triton.jit
 def matmul_relu_kernel(
@@ -250,10 +250,10 @@ def matmul_relu_kernel(
 
 ## Errata in the Official Materials
 
-- [`lecture_06.py:100`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L100): The text says "64 threads", while the executed code on line 103 uses `num_threads_per_block = 128`, producing 20,480 registers/block, 3 blocks, 12 warps, and 18.75% occupancy.
-- [`lecture_06.py:141`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L141): Says "make number of thread blocks divide # SMs"; it is the reverse — the block count should be a **multiple** of `# SMs`.
-- [`lecture_06.py:451–454`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L451-L454): Naive softmax comments count `5MN + M` reads, omitting the `M` reads of `denominator` in the final division (true count: `5MN + 2M` reads, `3MN + 2M` writes).
-- [`lecture_06.py:553`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L553): Naive matmul lists `M K N` reads rather than `2 M K N` (dropping the factor of 2 for reading both $A$ and $B$).
+- [`lecture_06.py:98`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L98): The text says "64 threads", while the executed code on line 101 uses `num_threads_per_block = 128`, producing 20,480 registers/block, 3 blocks, 12 warps, and 18.75% occupancy.
+- [`lecture_06.py:138`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L138): Says "make number of thread blocks divide # SMs"; it is the reverse — the block count should be a **multiple** of `# SMs`.
+- [`lecture_06.py:436–439`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L436-L439): Naive softmax comments count `5MN + M` reads, omitting the `M` reads of `denominator` in the final division (true count: `5MN + 2M` reads, `3MN + 2M` writes).
+- [`lecture_06.py:559`](https://github.com/stanford-cs336/lectures/blob/de53a9f979a6ee35f7d13a5e1aadee5ea1afc58e/lecture_06.py#L559): Naive matmul lists `M K N` reads rather than `2 M K N` (dropping the factor of 2 for reading both $A$ and $B$).
 
 ---
 
@@ -279,6 +279,6 @@ def matmul_relu_kernel(
 
 ## What Changed from 2025
 
-- **Hardware & traces updated to Blackwell B200:** Added B200 specs (148 SMs, 192 GB HBM, 8 TB/s, TMEM, `sm_100a` PTX, CUTLASS `sm100` kernels) alongside A100 and H100.
+- **Hardware & traces updated to Blackwell B200:** Added B200 specs (148 SMs, 192 GB HBM in the lecture — DGX B200 ships 180 GB, GB200 NVL72 186 GB per GPU — 8 TB/s, TMEM, `sm_100a` PTX, CUTLASS `sm100` kernels) alongside A100 and H100.
 - **Expanded low-level mechanics:** Added explicit register-limited occupancy math (128 threads × 160 regs → 18.75%), shared-memory bank conflicts & XOR swizzling, CUDA Events benchmarking (replacing `time.time()`), tiled row sum ("baby tiling"), and a complete tiled matmul with fused ReLU (`64×64×32`).
 - **Dropped from main flow:** Inline CUDA C++ compilation (`gelu.cu` via `load_inline`), the standalone `lecture_06_mlp.py` NVTX script, and the uninvoked 2025 L2-swizzled matmul stub (`triton_matmul_main`).
