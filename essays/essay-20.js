@@ -1,33 +1,42 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(20, {
-  "read": 3,
+  "read": 4,
   "blocks": [
     {
-      "p": "Suppose you can score a model's answer with a unit test or an exact-match checker. How do you train the model to get higher scores? You cannot differentiate through sampling tokens or running a test suite. <strong>REINFORCE</strong> gets around that with the log-derivative identity \\(\\nabla_\\theta \\pi = \\pi\\,\\nabla_\\theta \\log \\pi\\):"
+      "p": "You want to teach by reward. The model writes a program, you run the tests, and it gets 1 or 0. In every other chapter, learning meant asking which way to turn each knob to make the result a little better, and calculus gave the answer. But try it here. Change one weight by a hair and the program comes out the same, and so does the score. Change it a bit more and it's a different program, with the score jumping from 0 to 1. A unit test has no slope. So what do we differentiate?"
     },
     {
-      "math": "\\nabla_\\theta\\,\\mathbb{E}[R(s, a)] = \\mathbb{E}\\big[\\nabla_\\theta \\log \\pi_\\theta(a \\mid s)\\, R(s, a)\\big]"
+      "p": "The way out is to notice that there's something smooth nearby. The score of a given program doesn't change smoothly, but the <em>probability</em> that the model writes that program does. So leave the test alone. Turn the knobs that make good programs more likely. A line of algebra gives"
     },
     {
-      "p": "Sample an answer from the current policy, score it, and raise its log-probability in proportion to that score. It looks like SFT on the model's own answers, weighted by reward."
+      "math": "\\nabla\\,\\mathbb{E}[R] = \\mathbb{E}\\big[\\,R(a)\\,\\nabla\\log\\pi(a)\\,\\big]"
     },
     {
-      "p": "The trouble is noise. With a 0/1 checker, every wrong answer contributes zero gradient, so learning rests on a few lucky hits. Even with continuous scores, raw rewards confuse a good state with a good action. Take a two-state example (rewards 11 and 9 in \\(s_1\\); 0 and 2 in \\(s_2\\)): raw weights push the worse action in \\(s_1\\) by 9 and the better action in \\(s_2\\) by 2. Subtracting any state-only <strong>baseline</strong> \\(b(s)\\) keeps the gradient unbiased, because \\(\\mathbb{E}_a[\\nabla_\\theta \\log \\pi(a \\mid s)] = 0\\). Using the state's expected reward \\(V(s)\\) turns scores into <em>advantages</em> (subtracting 10 and 1 gives <code>[1, -1, -1, 1]</code>), cutting sample standard deviation from 5.323 to 1.155 (variance from 28.333 to 1.333)."
+      "p": "and the thing to see is where the \\(\\nabla\\) is on the right. It's on the probability \\(\\pi(a)\\) of an answer \\(a\\), and never on the reward \\(R\\). You can use anything as a reward, as long as somebody can tell you its value: a test, a judge, a person with a clicker. In words: try something, and make it more likely in proportion to how well it went."
     },
     {
-      "p": "REINFORCE also needs fresh rollouts after every step, wasting expensive generation. <strong>PPO</strong> reuses one batch across several updates by weighting each token with \\(r_t = \\pi_\\theta / \\pi_{\\theta_{\\mathrm{old}}}\\). The denominator must stay frozen under <code>torch.no_grad()</code>; differentiating through both cancels the gradient to zero at \\(r_t = 1\\). Even then, stale samples can pull the policy too far, so PPO adds one-sided <strong>clipping</strong> at \\([1-\\epsilon, 1+\\epsilon]\\): it stops rewarding further movement in the favorable direction while keeping full penalty for moving the wrong way."
+      "p": "That's correct, and if you use it like that you'll be miserable. Let's see why with the smallest example there is. There are two situations and two possible actions in each. In the first, the actions pay 11 and 9. In the second they pay 0 and 2. The model starts by choosing at random, half and half."
     },
     {
-      "p": "Across batches, a KL penalty to a frozen reference model prevents slow drift. It is estimated per token with Schulman's <strong>k3</strong> formula \\(\\pi_{\\mathrm{ref}}/\\pi_\\theta - \\log(\\pi_{\\mathrm{ref}}/\\pi_\\theta) - 1\\), which is unbiased, never negative, and low-variance while the policies stay close."
+      "p": "In the first situation it happens to pick the worse action. It got 9! So we push hard toward the worse action. In the second, it happens to pick the better one. It got 2. We push a little. On average, over a great many tries, it all comes out right, because 11 pushes harder than 9. But any single try may tell you something quite wrong. In the first situation the true push is 0.5, and the single tries say 5.5 or −4.5."
     },
     {
-      "p": "PPO estimates \\(V(s)\\) with a critic network about as big as the policy, which costs memory and trains poorly when reward arrives only at the end. <strong>GRPO</strong> drops the critic: sample \\(G\\) answers per prompt and use their mean reward as the baseline. Mean-centering alone (without dividing by standard deviation) equals \\((G-1)/G\\) times the unbiased leave-one-out (<strong>RLOO</strong>) advantage. Vanilla GRPO also divides by the group standard deviation (difficulty bias, overweighting prompts that are almost always or almost never solved) and averages each answer by \\(1/|y_i|\\) (length bias, diluting penalties on long wrong answers); <strong>Dr. GRPO</strong> drops both. The price of dropping the critic is more generation, and groups where every answer ties teach nothing."
+      "p": "You see the trouble. A reward of 9 sounds good until you hear that the usual reward here is 10. So subtract the usual. The first situation has an average of 10, so the two actions score +1 and −1. The second has an average of 1, so they score −1 and +1. Work out the push again and <em>both</em> actions in the first situation now say exactly 0.5. All the noise is gone. This is called a <strong>baseline</strong>."
     },
     {
-      "p": "When you only have preference pairs, <strong>DPO</strong> asks whether you need RL at all. Inverting the KL-regularized optimum \\(\\pi^* \\propto \\pi_{\\mathrm{ref}}\\exp(r/\\beta)\\) writes reward in terms of the policy; plugging it into Bradley-Terry cancels the unknown normalizer \\(Z(x)\\). What remains is a supervised loss on pairs needing two models and no rollouts. The price is staleness: fixed pairs fall behind the policy's current mistakes, and the margin loss can push chosen and rejected probabilities down together."
+      "p": "Is that cheating? We changed the rewards. But we took the same amount off every action in a situation, and if you ask for <em>everything</em> to be more likely by the same amount, nothing happens, because probabilities have to add up to 1. So the average push is just what it was. The baseline costs nothing and removes the nonsense. Most of what came later is a way of getting a good baseline, or of using each expensive try more than once."
     },
     {
-      "callout": "Every method here builds on one idea: compare an answer against a baseline and update without moving too far. REINFORCE, PPO, GRPO, and Dr. GRPO trade variance, memory, and generation cost against each other; DPO skips generation altogether at the cost of going off-policy.",
+      "p": "The second is where <strong>PPO</strong> comes in. Writing answers is slow, so you'd like to learn from a batch several times. But after the first step the model has changed, and the answers came from the old one. You can correct for it by weighting each answer by how much more likely the new model is to write it. That's sound as long as the two are close. So PPO stops paying once an answer has become 20% more likely than it was. It says, in effect: you've had your credit for this one, now go and get fresh data."
+    },
+    {
+      "p": "And where does the \"usual reward\" come from? The older way is to train a second network, often as big as the first, to predict it. With a language model there's an easier way. Ask the same question several times and take the average! Four answers with rewards 1, 1, 0, 0 have an average of ½, so the first two go up and the last two go down. That's <strong>GRPO</strong>, the method of chapter 16, and the second network has disappeared. You pay by writing more answers. And if all four score the same you learn nothing."
+    },
+    {
+      "p": "There's one more trap, and this one isn't in the mathematics. Suppose the task is to sort 3, 1, 0, 2, and to be encouraging you give a point for each number that appears and a point for each neighboring pair in order. The model answers 0, 3, 1, 2. That's wrong. It gets 6 points out of 7. It will be quite content with that, and so would you be, if you only looked at the average reward."
+    },
+    {
+      "callout": "You can't take the slope of a test, but you can take the slope of the chance of passing it. The rest is asking \"better than what?\", and making sure the points are for the thing you wanted.",
       "kind": "insight"
     }
   ]

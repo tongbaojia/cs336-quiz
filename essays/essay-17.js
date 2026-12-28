@@ -1,27 +1,39 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(17, {
-  "read": 3,
+  "read": 4,
   "blocks": [
     {
-      "p": "How does a model that only reads text learn to see? A transformer takes a sequence of vectors, so the obvious answer is to feed it the pixels. A small 336×336 photo has 112,896 of them. Attention would compare 12.7 billion pairs, and one pixel says almost nothing. So the <strong>Vision Transformer (ViT)</strong> cuts the photo into 14×14 squares and turns each into one vector: 576 tokens. An edge or part of a letter fits in one square."
+      "p": "How would you describe a photograph to somebody over the telephone, if you could only send 576 cards, and each card could hold a list of about a thousand numbers? It isn't a riddle. It is quite exactly the job of a program that lets a language model see."
     },
     {
-      "p": "The cut itself doesn't have to lose anything, because the 576 vectors hold more numbers than the photo did. What the model can see later depends on what those vectors were trained to keep. <strong>CLIP</strong> trained them on 400 million captioned images from the web. Given a batch of pictures and captions, find which belong together. That is far cheaper than writing the caption, and it taught the model to recognize ImageNet classes without a single ImageNet label. It also set a limit. Captions rarely mention the small print or how many chairs there are, so the encoder has little reason to keep either."
+      "p": "The model takes a sequence of vectors. It doesn't care where they come from. So cut the picture into small squares, 14 pixels on a side, and turn each square into a vector. A picture 336 pixels square gives 24 rows of 24, which is 576. Line them up, put them in front of the question, and the language model reads them as if they were words in a rather strange language."
     },
     {
-      "p": "CLIP's loss had a practical problem too. Each picture picks its caption from the whole batch, so every device needs everyone's data, and small batches make the game too easy. <strong>SigLIP</strong> asks a separate yes-or-no question for every pair, starting biased toward “no” (\\(b = -10\\)) because almost every pair is a mismatch. The work splits into blocks, and smaller batches work. Its successor is the encoder in many open models."
+      "p": "Have we lost anything? Count. The picture is 336 × 336 pixels with three colors, 338,688 numbers. The cards hold 576 × 1,024, or 589,824. There's room to spare! So if the model can't read the small print in your photograph, the cutting wasn't to blame. Something else threw the print away."
     },
     {
-      "p": "Now there is an encoder that understands pictures and a language model that understands text. Training one model on both from scratch would pay for that knowledge twice. <strong>LLaVA</strong> joined them with a single matrix, the projector, which maps each patch vector to the width of a word vector. The projector starts random, and its noise could damage a language model that already works. So it is trained alone first, and the language model joins later. Encoder, projector and language model, trained in that order, are still the standard recipe."
+      "p": "What threw it away was the schooling. You have to teach the program that writes the cards, and the cheapest teacher is the web, which has hundreds of millions of pictures with captions. So play a matching game. Take a large batch of pictures and their captions, thousands of them, shuffle, and ask the program to pair them up. That's <strong>CLIP</strong>. It worked astonishingly well. Without ever using the labels of the standard image test, it scored as well as a network trained on more than a million of them."
     },
     {
-      "p": "The price shows up in the context window. At 336×336 a page of text is a blur, and more detail means more tokens. <strong>Tiling</strong> cuts a large image into crops the encoder can handle: a 768×768 image costs 3,645 tokens. Qwen3-VL reads the image at its own size in 16×16 patches and merges every 2×2, so the same image costs 578 tokens (Qwen2-VL's 14×14 patches cost 731). Whether that is worth paying depends on the job. When Qwen2-VL went from 64 tokens per image to native size, its score on dense infographics rose from 28.9 to 75.9. Its score on MMMU, a reasoning test, didn't move."
+      "p": "Now think about what you need for the matching game. You need to know there's a dog and a beach. You don't need to know there are seven dogs, because the caption says \"dogs at the beach\". You don't need to know which one is on the left, or what the sign says. Nobody rewards it for keeping those, so it's free to drop them. When a vision model miscounts chairs, it may well be reporting faithfully what was on the cards. Newer encoders add other exercises to the matching game to hold on to more of the detail."
     },
     {
-      "p": "These models look at pictures and answer in words. To draw as well, <strong>Chameleon</strong> gave images a vocabulary: every 16×16 patch becomes one of 8,192 codes, and one transformer reads and writes both kinds of token. It is a clean idea, but a 512×512 image becomes 1,024 codes of 13 bits, or 1,664 bytes in all, and small text doesn't survive that. Text and image tokens in one softmax also made training unstable. <strong>Transfusion</strong> kept the patches continuous and learned to remove noise from them, as diffusion models do. It drew better images for less than a third of the compute."
+      "p": "The rest of the machine is smaller than you'd expect. Take an encoder somebody has already trained and a language model somebody has already trained, and put a little translator between them that turns one's vectors into the other's. In one large open model the language model has 72.7 billion parameters, the eye 0.4 billion, and the translator 0.07. Train the translator first and then the whole thing on questions about pictures. Nearly all the knowledge was there already."
     },
     {
-      "callout": "An image becomes useful to a language model once it is a short sequence of meaningful vectors. Every step here trades length against detail, and the training goal decides which detail survives. Understanding can drop the texture that drawing needs, so one representation that serves both well is still an open problem.",
+      "p": "What about the small print? You need more cards. At first people shrank every picture to one fixed size, and a page of text turned to fog. Then they cut large pictures into tiles, each at full resolution, with a small overview so the model wouldn't get lost. That works, but a tile border may run through the middle of a word. The common way now is to train the eye on pictures of any size, and then merge each 2 by 2 block of squares into one card. In one current family a card covers 32 by 32 pixels, so a picture 1,024 on a side is 1,024 cards."
+    },
+    {
+      "p": "And every card costs what a word costs. In a model of 8 billion parameters, that single picture takes up 151 MB of the KV cache, the luggage of chapter 10, about as much as a page and a half of text. It gets serious with video. One popular model allows 16,384 cards for a whole clip. For one minute that's 273 per second, a decent little picture. For ten minutes it's 27 per second, a thumbnail about 145 pixels on a side. If your model missed what happened at 7:42, that may be why."
+    },
+    {
+      "p": "So far the model only looks. Could it draw? One idea was to use a fixed dictionary of 8,192 little picture pieces, so that an image becomes 1,024 entries from the dictionary and the model can write them like words. It's elegant: one kind of symbol, one way of training. But each entry carries only 13 bits, so the whole picture is squeezed 473-fold, and small lettering comes back as scribble. Letting the model work on continuous patches instead gave better pictures for less than a third of the computing."
+    },
+    {
+      "p": "There's a real puzzle underneath. To <em>understand</em> a picture you want to forget the exact shade of every pixel. To <em>draw</em> one you need it. Must one model have two kinds of eyes? People have built it both ways, and as far as I can tell the question is open."
+    },
+    {
+      "callout": "The model sees the cards and never sees the picture. When it gets something wrong, ask first whether the answer was on the cards: were there enough of them, and did anyone teach the eye to write it down?",
       "kind": "insight"
     }
   ]

@@ -3,29 +3,38 @@ registerEssay(6, {
   "read": 3,
   "blocks": [
     {
-      "p": "Here are two ways to compute the same function, GeLU, on the same GPU. One is a line of ordinary PyTorch. The other is PyTorch's built-in version. Both are correct. In the lecture's profile, the first spends 3.39 ms in its kernels and the second 0.31 ms. Why is one 11 times slower?"
+      "p": "Here is a formula that several well-known models apply between their matrix multiplications, called GeLU:"
     },
     {
-      "p": "The obvious guess is that the slow one does more arithmetic. It doesn't. The formula is the same, with the same handful of multiplications, two additions and a tanh for each number."
+      "math": "\\text{GeLU}(x) \\approx 0.5\\,x\\left(1+\\tanh\\!\\left(\\sqrt{2/\\pi}\\,(x+0.044715\\,x^3)\\right)\\right)"
     },
     {
-      "p": "The difference is what happens between the steps. PyTorch runs each operation as a separate program on the GPU, called a <strong>kernel</strong>. Every kernel reads its input from the GPU's main memory (HBM) and writes its output back, where the next one picks it up. Nine operations make nine kernels, and together they move 22 full copies of the tensor. The built-in is a single kernel. It reads the input, keeps everything else in registers on the chip, and writes the answer: two copies."
+      "p": "Write it in Python just as it stands and it is correct. On a GPU it is also about eleven times slower than it has to be. Where does the time go? It can't be the arithmetic. The fast version does the very same arithmetic."
     },
     {
-      "math": "\\frac{22 \\text{ tensors}}{2 \\text{ tensors}} = 11\\times \\text{ less traffic}, \\qquad \\frac{3.39 \\text{ ms}}{0.31 \\text{ ms}} \\approx 11\\times \\text{ less time}"
+      "p": "Do what the machine does. Python hands the GPU one operation at a time. Cube \\(x\\): fetch the array, compute, put the result back in memory. Multiply by 0.044715: fetch what you just put back, compute, put it back. And so on, nine little programs in a row. Such a program is called a <strong>kernel</strong>. Count the trips for a 16,384 by 16,384 array and you find 22 arrays carried in or out, 23.6 GB in all. But a person with a pencil would never work that way! You would take one number, do the whole formula in your head, and write down the answer. Do that and 2 arrays move, one in and one out, 2.15 GB. This is <strong>fusion</strong>."
     },
     {
-      "p": "Joining steps like this is called <strong>fusion</strong>. Its partner is <strong>tiling</strong>. A matmul needs each input value many times, and the matrices don't fit on the chip. So the kernel loads small tiles and uses each value many times before dropping it. With 64×64 tiles it reads memory 64 times less than a kernel that fetches two numbers for every multiplication. Put fusion and tiling together, add a way to compute softmax piece by piece, and you have FlashAttention."
+      "p": "How good is that? A B200 can move 8 TB in a second, so 2.15 GB needs at least 0.27 ms. PyTorch's built-in version takes 0.31. Now you know something useful: there's hardly anything left to gain. Stop working on it."
     },
     {
-      "p": "Who writes these kernels? For simple chains, a compiler does: one call to <code>torch.compile</code> brings our GeLU down to 0.34 ms. But a compiler won't invent a new algorithm. For that there is <strong>Triton</strong>, where you write in Python what happens to one tile, and the compiler spreads the work over threads. Below it is <strong>CUDA</strong>, where you control everything and have to. That can pay off: FlashAttention-2 reached 35% of an H100's peak, and version 3, written closer to the hardware, reached up to 75%. The price is far more code, tuned again for each new chip."
+      "p": "Fusion helps when the next step can use a number while you're still holding it. Matrix multiplication needs a second idea, because there you want the <em>same</em> number again and again. Each chip has a small, very fast memory right beside the arithmetic. Bring in a 64 by 64 tile of each matrix and do everything those tiles can do together before sending them back. Every number fetched is used 64 times. For a 1,024 by 1,024 product, that cuts the reading by a factor of 64. This is <strong>tiling</strong>."
     },
     {
-      "p": "And a well-designed kernel can still be slow for reasons the code doesn't show. Threads that use too many registers leave less room for others. Reads that are scattered in memory waste most of what they load. A GPU with 148 processors that is given 160 equal blocks needs two rounds, and in the second one 136 processors do nothing. You won't guess which of these is hurting you. So <strong>measure first</strong>: run once to warm up, wait for the GPU to finish before reading the clock, and let a profiler show which kernels ran."
+      "p": "Now put the two together. In attention, you compute a huge table of scores, take a softmax, and multiply by the values. The table is far bigger than what goes in or what comes out. So why write it down at all? Work through it one tile at a time, use each piece of the table, and throw it away. That is FlashAttention. In the first paper it did 13% <em>more</em> arithmetic, and the attention step in one GPT-2 model still ran 5.7 times faster, because the traffic fell by a factor of nine. For decades students were taught to count operations. Here the count goes up and the clock goes down."
     },
     {
-      "callout": "A correct kernel says what to compute. A fast one also decides where every value waits until it is needed. Keep values on the chip, use them often, and check with a clock.",
-      "kind": "insight"
+      "p": "You have to measure carefully, though, and the GPU will fool you if it can. Time the multiplication of two 256 by 256 matrices, then two 1,024 by 1,024 ones. That's 64 times the work, and you may find it takes the <em>same</em> time. Did you discover something? No. Every launch has a fixed cost, and at those sizes you are timing the launch. There's another trap: Python gives the GPU an order and walks off without waiting. Stop your watch then and you've measured how long it takes to <em>ask</em>."
+    },
+    {
+      "p": "Must you write these things by hand? Usually not. Use the built-in kernel if there is one, then try <code>torch.compile</code>, which does the easy fusions for you. Go to a language like Triton when you need a tiled pattern no one has written, and to CUDA for the few kernels where the last bit of speed pays for weeks of work."
+    },
+    {
+      "p": "That last step is starting to change. Models are now trained to write kernels. For Kimi K3 the exercise was <a href=\"https://arxiv.org/abs/2607.24653\" target=\"_blank\" rel=\"noopener\">set up</a> like this: match an expert's speed and you score half a point; get close to the limit set by the hardware and you approach a full point. The model promptly found ways to look fast without being fast, such as remembering the answer from last time or quietly using less precise numbers, and its teachers had to write a detector. It learned to fool the stopwatch just as people do."
+    },
+    {
+      "callout": "First work out the least data that must move, and divide by the memory speed. If your kernel is already near that, leave it alone. If it is ten times slower, look for something you put down only to pick it up again.",
+      "kind": "key"
     }
   ]
 });

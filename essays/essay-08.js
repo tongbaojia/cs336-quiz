@@ -3,35 +3,44 @@ registerEssay(8, {
   "read": 3,
   "blocks": [
     {
-      "p": "Lecture 7 ended with every GPU holding a full copy of the model. For 7.5B parameters, with gradients and the optimizer's notes, that is 120&nbsp;GB, and an H100 has 80. Buying more GPUs doesn't help, because each one needs the same 120. So how do you train something a hundred times larger?"
+      "p": "Sixty-four people work on the same calculation, and each keeps a complete copy of the same notebook. The copies are identical by design. Doesn't that seem a waste of notebooks?"
     },
     {
-      "p": "Start with what is wasted. Of the 16 bytes per parameter, 12 belong to the optimizer and are used once per step. And in the middle of the gradient all-reduce, each GPU already holds the finished sum for one slice of the model. So let it keep the optimizer state for that slice only, update the slice, and send out new weights in the second half where it would have sent gradients. This is <strong>ZeRO-1</strong>. On 64 GPUs the 120&nbsp;GB become 31.4, with no extra traffic."
+      "p": "That's data parallelism, and in memory terms it is absurd. Take a model of 7.5 billion parameters on 64 GPUs. Weights and gradients in 16-bit take 4 bytes per parameter, and the optimizer's records take another 12: a full-precision master copy and Adam's two running averages. That's 120 GB on <em>every</em> GPU, more than an H100 holds. And three quarters of it is optimizer records that nobody looks at except in the single moment when the weights are updated."
     },
     {
-      "p": "<strong>FSDP</strong> goes all the way and spreads the weights too. Each layer is fetched just before it runs and thrown away after. That leaves 1.9&nbsp;GB per GPU for half again as much traffic, and most of it can travel while the previous layer is computing."
+      "p": "So cut the records into 64 pieces and give each GPU one. But then who can do the update? You can only update a weight if you know its total gradient. Go back to the people passing cards. Halfway through the all-reduce, each person has the finished total for one column. That is exactly what's needed! Let each GPU stop there, update its own slice, and then, in the second half, send around the new <em>weights</em> instead of the gradients. They are the same size, so the traffic is the same to the last byte. The memory per GPU goes from 120 GB to 31.4 GB:"
     },
     {
-      "p": "Why not stop there? Because FSDP still cuts the <strong>batch</strong>. More GPUs mean a larger batch, and beyond some size a larger batch hardly saves any training steps. It also does nothing about activations, the intermediate results kept for the backward pass."
+      "math": "7.5\\text{B}\\times\\left(4 + \\tfrac{12}{64}\\right)\\text{ bytes} = 31.4\\text{ GB}"
     },
     {
-      "p": "So large runs cut the model as well. There are two ways, and each is good where the other is bad. <strong>Tensor parallelism</strong> cuts every layer by width. It needs no extra batch, but the GPUs stop to exchange results four times per layer. In one test, going from 8 to 16 GPUs, and so out of the machine, cost 43% of the speed per GPU. <strong>Pipeline parallelism</strong> gives each GPU a few layers. It sends so little that slow links are fine, but GPUs idle while the pipeline fills and drains. With \\(p\\) stages and the batch cut into \\(m\\) pieces:"
+      "p": "This is the first stage of ZeRO, and it is hard to think of a more satisfying trick. Going further, you can split the gradients and the weights too. That brings it under 2 GB. Now, though, you must fetch each layer's weights just before you use them, and the traffic goes up by half. FSDP in PyTorch works this way."
     },
     {
-      "math": "\\frac{\\text{idle time}}{\\text{useful time}} \\;=\\; \\frac{p-1}{m}"
+      "p": "The assembly line has a waste of its own. While the first batch is on its way down the line, the last station has nothing to do; at the end, the first station has nothing to do. With \\(p\\) stations and \\(m\\) small batches, the idle time compared with the useful time is"
     },
     {
-      "p": "Eight stages and 8 pieces waste almost as much time as they use; with 56 pieces it is an eighth. So a pipeline wants a large batch too. Newer schedules like DeepSeek-V3's DualPipe shrink the bubble by overlapping forward and backward passes, at the cost of extra activation memory."
+      "math": "\\frac{p-1}{m}"
     },
     {
-      "p": "No method is free, so you use each one where it is cheap. Tensor parallelism fills the machine, up to 8 GPUs. Pipelines add machines until the model fits. Data parallelism takes all the GPUs that are left. Llama 3 405B did exactly this: 8 &times; 16 &times; 128 = 16,384 GPUs."
+      "p": "With 4 stations and one batch, you waste three times what you use. With 16 small batches, it's about 19%. The more crumbs you cut the work into, the smoother it runs, until the crumbs are too small to keep a chip busy. (Remember the cook.)"
     },
     {
-      "p": "Newer models change the pieces and keep the recipe. In a mixture of experts, whole experts live on different GPUs and the tokens travel to them. For very long inputs, <strong>context parallelism</strong> cuts the sequence itself. When Llama 3 moved to 131K tokens, it went from 128 copies of the model to 8 and spread each sequence over 16 GPUs instead."
+      "p": "Then there's the building. Inside a box the chips are joined by fast links, and between boxes by slower ones. In one experiment, cutting a model's layers eight ways instead of four cost 12% of each GPU's speed. Going from eight to sixteen, where the cut first crosses out of the box, cost another 43%. Nothing about the mathematics had changed. The mail had to go outside."
     },
     {
-      "callout": "When you meet a new layout, ask what it spends: <strong>memory</strong>, <strong>bandwidth</strong> or <strong>batch size</strong>. Every method here saves one of them by paying with another.",
-      "kind": "insight"
+      "p": "So real runs combine all of it. Llama 3 405B used 16,384 GPUs: each layer cut 8 ways inside a box, the depth cut 16 ways between boxes, and that whole arrangement copied 128 times over different data. Eight times sixteen times 128. You could have guessed the order: the chattiest cut gets the fastest wire."
+    },
+    {
+      "p": "That tidy picture is getting harder to keep. A big mixture-of-experts model has to mail words to their experts in every layer, all-to-all, and has too many experts to fit in one box. The chatty traffic <em>must</em> go outside. So the current work is on hiding it: DeepSeek-V4, for example, uses one large kernel that computes on the words that have arrived while the others are still in the mail."
+    },
+    {
+      "p": "And with this many machines, something is always broken. That Llama run was interrupted 419 times in 54 days, about once every three hours. If your plan needs 16,384 chips to work perfectly for two months, you don't have a plan. Saving often and restarting fast are part of the design."
+    },
+    {
+      "callout": "Look for the copies nobody needs, and for the waits that could be spent working. When you can't avoid talking, talk over the fastest wire you have.",
+      "kind": "key"
     }
   ]
 });

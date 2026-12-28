@@ -103,6 +103,13 @@ window.CS336.COMICS = [
         "section": "activations",
         "alt": "Left: a plain layer with 2 walls of 3 bricks; three lanes each pass a tap that sets itself. Right: a gated layer with 3 walls of 2 bricks; a separate gate wall sets the taps on two lanes. Both use 6 bricks.",
         "caption": "The walls are weight matrices and the lanes are the numbers inside a feed-forward layer. In a <strong>gated unit such as SwiGLU, a second matrix computes a tap setting for every lane</strong>, and the two are multiplied, so a tap can do more than open or shut. Making each wall 2/3 as wide pays for the extra one, so both sides use 6 bricks."
+      },
+      {
+        "name": "03-share",
+        "title": "Share notebooks, carry less",
+        "section": "attention",
+        "alt": "Three panels, each with 4 readers above a cart of notebooks. In MHA each reader has a notebook, 4 in total. In GQA each pair shares one, 2 in total. In MQA all four share a single notebook.",
+        "caption": "The readers are query heads, and a notebook is one key/value head's notes on all earlier words, the KV cache. <strong>For every new word the GPU must read the whole cart from memory</strong>, so fewer notebooks make serving cheaper. Grouped sharing loses almost no quality, and real models have more heads: Llama 2 70B puts 8 readers on each notebook."
       }
     ]
   },
@@ -236,6 +243,27 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "Three panels. Four children numbered 0 to 3 hold identical scripts. Each works on the slice of a long block that has their number. Then all four pass pieces to and from a table where the four slices sit together.",
         "caption": "The kids are four processes, one per GPU, all running the same code, and the number on each is its <strong>rank</strong>, which decides the slice it handles. A communication call combines the pieces, and if one rank skips the call, the others wait and the job hangs. The table stands for the network: GPUs send to each other, with no shared table in the middle."
+      },
+      {
+        "name": "08-average",
+        "title": "Averaging keeps the copies identical",
+        "section": "data-parallel-impl",
+        "alt": "Three children start with equal towers of three gray bricks, and their data asks for 1, 2 and 3 more. Left, each adds its own amount and the towers end at 4, 5 and 6. Right, the requests are averaged to 2 and every tower ends at 5.",
+        "caption": "Each tower is one GPU's copy of the same weight, and +1, +2, +3 are the changes asked for by three slices of the batch. DDP averages the gradients with an all-reduce just before the optimizer step, so every copy makes the same move instead of drifting apart. Real gradients can also push a weight down, and the optimizer decides how far it moves."
+      },
+      {
+        "name": "08-strips",
+        "title": "Multiply your slice, then swap",
+        "section": "tensor-parallel-impl",
+        "alt": "Three children start with the same input sheet and one third of the weights each. Each produces one strip of the output. After an all-gather every child holds all three strips.",
+        "caption": "Each kid owns a third of a layer's weight columns, so it needs the <strong>whole</strong> input but computes only one strip of the output. An all-gather hands everyone copies of all the strips, and the full sheet feeds the next layer. This is the lecture's toy, which swaps after every layer; Megatron pairs up matrices so an MLP block needs only one swap."
+      },
+      {
+        "name": "08-bubble",
+        "title": "Small boxes shrink the waiting",
+        "section": "pipeline-fsdp",
+        "alt": "Two assembly lines of three workers, shown at ticks 1, 3 and 5. With one big box ABC only one worker is ever awake. With boxes A, B and C, all three work at tick 3, and the line finishes at tick 5 instead of 9.",
+        "caption": "The kids are pipeline stages, each holding a third of the layers, and the boxes are one batch, whole or cut into microbatches. The big box keeps one stage busy for three ticks while the others wait; small boxes overlap, so the only idle time is at the start and the end, the <strong>bubble</strong>. Only the forward pass is shown, and passing a box is drawn as free, though the lecture's toy code waits on every transfer."
       }
     ]
   },
@@ -287,11 +315,25 @@ window.CS336.COMICS = [
         "caption": "The robots are language models and the red bricks are their mistakes. The full-size run is too expensive to repeat, so you train a few small models, fit the trend, and read off what the big one should do. Real trends drop more slowly than this one, and they can fail far outside the range you tested."
       },
       {
+        "name": "09-halving",
+        "title": "Every halving multiplies the data",
+        "section": "data-scaling",
+        "alt": "Four identical robots with stacks of 8, 4, 2 and 1 red bricks on a stone floor. Below them the data grows from 1 book to 10, 100 and 1,000 books.",
+        "caption": "Books are training data, and red bricks are the error that more data can still remove. Every halving costs the same <em>multiple</em> of data, never the same amount, and nothing gets below the stone floor. The ×10 matches an early speech model; language models improve more slowly, and ten times the data removes only about 20% of their extra error."
+      },
+      {
         "name": "09-budget",
         "title": "Same budget, one sweet spot",
         "section": "three-methods",
         "alt": "Three robots each cost 8 coins. A tiny robot gets 8 books, a medium robot gets 4, and a giant robot gets only 1. The medium one does best.",
         "caption": "A robot twice as big costs twice as much to teach each book, so every robot here uses the same 8 coins. The tiny one has too little capacity, the giant one barely gets taught, and the lowest error sits in between. The exact balance point is invented here; Chinchilla measured about 20 tokens per parameter."
+      },
+      {
+        "name": "09-grow",
+        "title": "More budget? Grow both together",
+        "section": "compute-optimal",
+        "alt": "Starting from a size 1 robot with 1 book, the budget grows to 16 coins. The old rule builds a size 8 robot with 2 books. The new rule builds a size 4 robot with 4 books.",
+        "caption": "The budget grows 16 times, and both rules spend all of it on size times books. Kaplan's 2020 fit put most of it into a bigger model, about 8 times the size with 2 times the data, which left models too big for their data. Chinchilla found that both should grow together, 4 times each, so tokens per parameter stay roughly constant."
       }
     ]
   },
@@ -327,6 +369,13 @@ window.CS336.COMICS = [
         "section": "speculative-decoding",
         "alt": "A small helper lays down the words the, cat, sat, in. A large expert checks all four together and rejects the last. The final row reads the, cat, sat, on.",
         "caption": "The helper takes four quick steps; the expert <strong>checks all four at once</strong>: it reads the big model's weights once and keeps everything before the first miss, then supplies the next word itself. Where the picture simplifies: the check is a weighted coin flip with probability \\(\\min(1, q/p)\\), not right or wrong, and that is what keeps the output exact."
+      },
+      {
+        "name": "10-outlier",
+        "title": "One giant spoils the ruler",
+        "section": "cheaper-models",
+        "alt": "Left: a ruler with four wide-apart marks fits a giant tower, and three small towers of 1, 2 and 3 bricks all read 0. Right: the giant is measured alone, the four marks sit close together, and the small towers read 1, 2 and 3.",
+        "caption": "Towers are numbers inside the model, and quantizing keeps only the nearest mark on the ruler, so a ruler that must reach one huge value rounds the ordinary ones to 0. LLM.int8() keeps the rare outlier features in 16-bit and gives the rest a ruler that fits. Four marks exaggerate the effect: int8 has 256 levels, and values can be negative too."
       }
     ]
   },
@@ -341,6 +390,13 @@ window.CS336.COMICS = [
         "section": null,
         "alt": "Left: a worried child faces three tall coin stacks for tuning, test runs and serving. Middle: three shortcuts, reusing a dial setting, branching one run, and giving a small robot more books. Right: the three stacks are much shorter.",
         "caption": "The laws say how big to build, but tuning, test runs and serving can still cost a fortune. So reuse the settings found on a small model (μP), branch several test runs off one long run (WSD), and train a smaller model on more data so each answer is cheaper. The stack heights are made up, and that extra training is a cost of its own that only a busy model earns back."
+      },
+      {
+        "name": "11-step",
+        "title": "More pushers, smaller pushes",
+        "section": "mup",
+        "alt": "Two children each add one brick to a tower and reach the dashed line. Eight children each adding one brick overshoot it four times over. Eight children each adding a quarter brick reach the line exactly.",
+        "caption": "Each child is one weight feeding a single activation, and the tower is how much one Adam step changes it, so a model 4 times wider overshoots 4 times. μP divides each hidden weight's step by the width, and the base setting you tuned on the narrow model still works. This covers width, not depth."
       }
     ]
   },

@@ -3,28 +3,35 @@ registerEssay(7, {
   "read": 3,
   "blocks": [
     {
-      "p": "Eight GPUs train one model. Each took an eighth of the batch and computed gradients from it. Before anyone can take a step, the eight sets of gradients have to be averaged, and every GPU needs the result. How should they do that?"
+      "p": "Four people sit around a table, each with a card that has four numbers on it. They want the four column totals, and at the end everyone should have all of them. They can only pass notes. What's the best way?"
     },
     {
-      "p": "The obvious way is a boss: everyone sends to GPU 0, which adds things up and sends the answer back. With 4&nbsp;GB of gradients, 28&nbsp;GB must squeeze into GPU 0 and 28&nbsp;GB must leave it, over one link, while the other links are mostly idle. With 64 GPUs it is 252&nbsp;GB each way. The boss gets slower with every worker you hire."
+      "math": "\\begin{matrix} \\text{rank 0:} & 0 & 1 & 2 & 3\\\\ \\text{rank 1:} & 1 & 2 & 3 & 4\\\\ \\text{rank 2:} & 2 & 3 & 4 & 5\\\\ \\text{rank 3:} & 3 & 4 & 5 & 6 \\end{matrix}"
     },
     {
-      "p": "The better way has no boss. Cut the gradients into eight slices and make each GPU responsible for adding up one of them. That step is called a <strong>reduce-scatter</strong>. Then everyone sends their finished slice to everyone else, an <strong>all-gather</strong>. The two together are an <strong>all-reduce</strong>. All links work all the time, and each GPU sends 7&nbsp;GB. In general, for \\(S\\) bytes on \\(p\\) GPUs:"
+      "p": "Most people say: send all the cards to one person, who adds them up and sends out the answer. That works, and that one person does all the reading and writing while the other three look out the window. With a thousand people at the table it is hopeless."
     },
     {
-      "math": "\\text{sent per GPU} \\;=\\; 2\\,\\frac{p-1}{p}\\,S \\;<\\; 2S"
+      "p": "Here is a better way. Give each person one <em>column</em> to be responsible for. Everybody sends each number to the person who owns its column, and now the first person has 6, the second 10, the third 14, the fourth 18. Then everyone tells everyone their total. Nobody was special, and each person sent out one and a half cards' worth of numbers. Try it with a thousand people and each still sends only about two cards' worth. That little trick, called an <strong>all-reduce</strong>, is what most large-scale training is built on. (The first half, where each has one total, is a <em>reduce-scatter</em>. The second is an <em>all-gather</em>. Remember that there are two halves. The next chapter gets something for nothing by stopping in the middle.)"
     },
     {
-      "p": "So with 4&nbsp;GB of gradients no GPU ever sends more than 8&nbsp;GB, even if there are thousands of them. That is why training on many GPUs works at all. Patterns like this are called <strong>collectives</strong>, and they come ready-made. Every GPU runs the same program and knows only its own number. The price is discipline: if one GPU skips a call, the others wait for it, with no error message, until a timeout ends the job."
+      "p": "Why do we need this at all? A 70-billion-parameter model in training takes 1.12 TB, so it doesn't fit on one chip. And if it did, one H100 at half its promised speed would need about 400 years. We have to cut the job up. There are three ways to cut it, and it pays to do them once on something tiny: a network of four 1,024 by 1,024 matrices, a batch of 128 examples, four GPUs."
     },
     {
-      "p": "Is the batch the right thing to cut, though? You could also cut each layer by <strong>width</strong>, or give each GPU a few layers, a cut by <strong>depth</strong>. The lecture tries all three on a small 4-layer network with 4 GPUs. Cutting the batch sends the most, 24&nbsp;MiB per GPU, but once per step. Cutting the width sends only 1.5&nbsp;MiB in the forward pass, but in four stops where everybody waits. Cutting the depth sends just 0.5&nbsp;MiB, but GPUs sit idle until their turn comes."
+      "list": [
+        "<strong>Cut the data.</strong> Each GPU gets a full copy of the model and 32 of the examples. At the end of the step they all-reduce their gradients, so the copies stay identical. Each GPU sends 24 MiB per step, however big the batch is. It's simple, and saves no memory at all: everybody has everything.",
+        "<strong>Cut the width.</strong> Each GPU gets a quarter of every matrix. Memory falls to a quarter. But each layer needs the <em>whole</em> output of the layer before, so the four must stop and trade pieces after every layer. That's only 1.5 MiB on the way forward here, in four stops where nobody can do anything until everyone is done.",
+        "<strong>Cut the depth.</strong> Each GPU gets one of the four layers and hands its result to the next, as on an assembly line. It sends 512 KiB per handoff. The trouble is that while the first batch is in the first layer, the other three GPUs have nothing to do."
+      ]
     },
     {
-      "p": "Which one wins depends on the wires. A B200 reads its own memory at 8,000&nbsp;GB/s. It reaches the other GPUs in its machine at 900&nbsp;GB/s, and another machine at 50&nbsp;GB/s per network port, 18× slower (9× on an H100). So the cut that stops at every layer has to stay inside the machine. The other two can go between machines: depth because it sends little, and the batch because its gradients can travel while earlier layers are still computing. It is also why NVIDIA sells racks in which 72 GPUs share the fast links."
+      "p": "You see there is no best one. One wastes memory, one is always waiting for the mail, one has idle hands. What decides is how good your mail service is, and it's very uneven. A B200 reads its own memory at 8 TB per second. The GPUs in its own box are reached at 0.9. The next box is reached through a port that does 0.05, eighteen times slower than that. So you do the chatty kind of cutting inside the box and send only quiet traffic outside."
     },
     {
-      "callout": "One problem is still there. Every GPU keeps a full copy of everything, 16 bytes per parameter, and for a 70B model that is 1.12&nbsp;TB. But look at the middle of the all-reduce again: at that moment each GPU is responsible for just one slice. What if it <strong>kept</strong> only that slice? Lecture 8 starts there.",
+      "p": "There is one surprise waiting for you when you write the program. All the GPUs run the same script, and a collective operation needs all of them to show up. Suppose you write \"if I am rank 0, compute the average loss and print it\", and computing the average is an all-reduce. Rank 0 makes the call and waits for the others. They're not coming. They went past that line long ago. Nothing crashes and nothing is printed. The job sits there, using electricity, until some timeout puts it out of its misery."
+    },
+    {
+      "callout": "The three cuts are three answers to the question of what to pay with: memory, waiting, or idle time. Next we see what real training runs do, which is to pay a little of each.",
       "kind": "key"
     }
   ]

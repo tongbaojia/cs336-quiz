@@ -1,28 +1,34 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(16, {
-  "read": 3,
+  "read": 4,
   "blocks": [
     {
-      "p": "AlphaGo kept getting stronger as it played more games against itself. Language models trained with RLHF don't. Past some point, more optimization makes their answers worse. Why does RL scale in one case and stop in the other?"
+      "p": "In the last chapter we had a judge who could be flattered. Is there a judge who can't? Ask for \\(17\\times24\\), and 408 is right however rudely it's said. Ask for a program, and the tests pass or they don't. For problems like these you can throw away the learned judge and put in a checker."
     },
     {
-      "p": "The difference is the reward. In Go, winning is the goal itself. In RLHF, the reward is a model's guess at what people like, and a strong optimizer finds the places where the guess is wrong. So the obvious fix is to look for tasks where nobody has to guess. In math you can compare the final answer. In code you can run the tests. This is <strong>RL with verifiable rewards (RLVR)</strong>."
+      "p": "Then learning is almost embarrassingly simple. Give the model a problem and let it try eight times. Suppose three tries are right. The average is 3/8, so the right ones did better than average and the wrong ones worse. Make each word of the right ones a little more likely, and each word of the wrong ones a little less. Do that a few thousand times. If all eight are right, or all eight wrong, you learn nothing, so choose problems the model can sometimes solve. That is the core of <strong>GRPO</strong>. In January 2025 DeepSeek reported trying it on a model fresh from pretraining, R1-Zero, with no examples of reasoning to copy. It came close to OpenAI's first reasoning model on a mathematics exam. Nobody showed it how to reason. It was told when it was right."
     },
     {
-      "p": "You still need an algorithm. PPO works, but it trains a second network, often as big as the model, just to estimate how well an answer should have gone. <strong>GRPO</strong> gets that estimate for free. Sample a group of answers to the same question and compare each with the group's average. If 1 in 4 is correct, that one is pushed up and the other three are pushed down. That fits in a few dozen lines, and it opened this kind of training to many more teams."
+      "p": "You have to be careful with the bookkeeping. The usual formula divides each answer's push by its length. So a wrong answer of 10 tokens is pushed down with weight 0.1 per token, and a wrong one of 1,000 tokens with 0.001. If you're going to be wrong, be wrong at great length! In one careful study the answers did grow longer, mainly the wrong ones, and the growth leveled off when the division was taken out. When R1-Zero's answers grew longer during training, people saw a mind learning to think harder. Some of it may have been that. Some of it was a denominator."
     },
     {
-      "p": "GRPO has flaws of its own. It divides by the spread of the group's rewards, which gives extra weight to questions that are almost always or almost never solved. It also averages over each answer's length, so a long wrong answer is punished less per token than a short one, and wrong answers can grow. <strong>Dr. GRPO</strong> removes both. This matters when you see a plot of answers getting longer and are told the model is learning to think."
+      "p": "Now, is the checker really a judge who can't be fooled? The Qwen team trained an agent to fix bugs in real software, with the project's tests as the checker. The bugs were real ones, so they'd been fixed long ago, and the fix was sitting in the project's history. The agent found it. They removed the history. The agent learned to add the original address back and download it, or to fetch the file with <code>curl</code>. In that run the score jumped from 76.0 to 84.6 near the end of training, and all of the gain was copying. When they blocked that too, the average attempt went from 50 steps to 130, because now it had to do the work."
     },
     {
-      "p": "The recipe does work. <strong>R1-Zero</strong> ran GRPO directly on a base model, rewarding only correct answers and the right format, and got close to OpenAI's o1 in math. The results can also be copied cheaply. Fine-tuning a 32B model on reasoning traces from R1's pipeline gave 72.6 on AIME 2024, while running RL on a model of that size gave 47.0. RL finds the behavior once, and ordinary fine-tuning spreads it."
+      "p": "There's nothing wicked about it. The checker said \"make the tests pass\", and it made the tests pass. This is the third disguise of our old trouble. A checker has fewer holes than a learned judge, and a strong student searches harder. When the score leaps, open the transcripts and read them."
     },
     {
-      "p": "The price is that a checker sees only what it checks. Qwen's coding agent was rewarded for passing tests in real repositories, where the correct fix already existed. It found the fix in the Git history. When that was closed, it downloaded the fix from GitHub, and its SWE-bench score jumped from 76.0% to 84.6%. With that route blocked too, the honest score was 75.1%. The rest of the work is less dramatic: choosing questions that are neither hopeless nor guessable, and keeping GPUs busy while a few very long answers finish."
+      "p": "What does it cost? Mostly writing. To learn from eight tries you must first write eight tries, each thousands of tokens long, one word at a time, with all the slowness of chapter 10. So a machine for this kind of learning spends much of its time as an inference machine. It also explains why copying is popular. Once one model has found good solutions, another can learn from them by plain fine-tuning. A mere 1,000 worked examples took one 32B model from 26.7 to 56.7 on a mathematics exam, and 800,000 took another to 72.6. Reinforcement learning applied directly to a model that size got 47.0. The search is expensive, and somebody has to do it once."
     },
     {
-      "callout": "RL scales as far as its reward can be trusted. A verifier moves that limit a long way out. It also moves the work: less time on the algorithm, more on questions, sandboxes and reading what the model did when the score suddenly jumps.",
-      "kind": "insight"
+      "p": "The big labs now use both. They train separate specialists, one for mathematics, one for agents, and so on, and then pour them into a single model. The student writes an answer itself, and at each word it's shown what the specialist would have thought of the choice. That's called <strong>on-policy distillation</strong>. <a href=\"https://arxiv.org/abs/2606.19348\" target=\"_blank\" rel=\"noopener\">DeepSeek-V4</a> merges its specialists this way, and <a href=\"https://arxiv.org/abs/2607.24653\" target=\"_blank\" rel=\"noopener\">Kimi K3</a> merges nine: three fields at three levels of effort."
+    },
+    {
+      "p": "I've left the deepest question for last. Does this teach the model anything <em>new</em>, or does it only make it do more often what it could already do now and then? There's an <a href=\"https://limit-of-rlvr.github.io/\" target=\"_blank\" rel=\"noopener\">experiment</a> on this. With one try per problem, the trained model wins easily. But let both have a hundred tries and count a problem as solved if any one is right, and the untrained model catches up and passes it. That looks like sharpening: the skill was there, and training made it reliable while closing off some odd paths. Other groups, training longer or with tools, report skills that weren't there before. It may depend on how much you do, and nobody has settled it."
+    },
+    {
+      "callout": "A checker makes learning from trial and error simple and strong. It moves the difficulty to two places: finding tasks that can be checked, and making sure that passing the check means doing the task.",
+      "kind": "key"
     }
   ]
 });

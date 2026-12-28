@@ -1,28 +1,40 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(11, {
-  "read": 3,
+  "read": 4,
   "blocks": [
     {
-      "p": "Chinchilla tells you how large a model to train and on how many tokens. You still have to choose a learning rate, a batch size, and an optimizer, and you can afford the big run only once. How do you choose settings for a run you can't rehearse?"
+      "p": "Now you know how big your model should be. Somebody asks: what learning rate? How do you find out for a run you can only do once?"
     },
     {
-      "p": "The obvious answer is to tune a small model and copy its settings. That fails because the best settings move with size. With Adam, each weight moves by about the learning rate at every step, and in a layer 16 times wider those moves can add up to a change 16 times larger. A rate that suits the small model can wreck the big one. Even extrapolating a trend can fail. The team behind the Delphi models fitted neat curves up to \\(3\\times10^{20}\\) FLOPs, and the same recipe diverged at \\(10^{23}\\)."
+      "p": "You could find the best setting on a small model and use that. Let's see if that is safe. Take the simplest piece of a network: \\(n\\) inputs, each multiplied by a weight, all added up. The optimizer (Adam, say) moves each weight by about \\(\\eta\\), the learning rate, in whichever direction helps. All the nudges help, so they add up, and the output moves by about"
     },
     {
-      "p": "What works is to run many small experiments, use them to handle the drift, and test the forecast at a larger size before the final run. The first need is cheap experiments. A cosine schedule is planned around its end point, so every token budget needs its own run. <strong>WSD</strong> (warmup–stable–decay) keeps the learning rate constant and lowers it only in the last 10% or so. One long run can then serve every budget: save checkpoints along the way and finish each with a short decay. For five budgets from 20B to 100B tokens, the bill falls from 300B tokens to 120B."
+      "math": "\\Delta \\approx \\eta \\times n"
     },
     {
-      "p": "The second need is a rule for the drift, and there are two. <strong>μP</strong> rescales the initialization and the learning rate of each layer with width, so the best base rate stays put and you tune it once on a small model. The alternative is to let it move and fit the trend, as DeepSeek and StepFun did. μP needs changes to the model code, and its basic form covers only width. Fitted laws need a grid of small runs, and they hold only for the setup they came from. StepFun's law says the learning rate should <em>rise</em> with more data, because its batch size grows too. Another group kept the batch fixed and found that it should <em>fall</em>."
+      "p": "With \\(\\eta=0.001\\) and a width of 256, the output shifts by 0.26. A gentle correction. With the same setting and a width of 4,096, it shifts by 4. That's a kick in the head. Nothing about the learning rate changed; there were simply more hands pushing in the same direction. So for these layers, the learning rate should go down as the width goes up, in proportion. Work that out for every layer and you have a recipe called <strong>μP</strong>. In one test, going from width 128 to 2,048, the best setting under the ordinary recipe fell 16-fold. Under μP it stayed put."
     },
     {
-      "p": "Optimizers need the same caution. <strong>Muon</strong> balances the strong and weak directions of each weight matrix's update, at close to Adam's cost per step. In one careful comparison it needed about 1.4 times fewer tokens than AdamW at 130M parameters, but only about 1.1 times fewer at 1.2B. Kimi K2 later trained a 1T-parameter model with a modified Muon, which shows that it can work at that size. Nobody ran AdamW alongside, so the gain there is unknown."
+      "p": "It would be nice if the story ended there. The other way is to give up on theory, do a few thousand small runs, and fit a formula to how the best setting drifts. When one group in 2026 tried both on mixture-of-experts models, the fitted formula did better. The argument is right about the thing it describes. Real models also have batch sizes, weight decay, and experts that see only part of the data, and the argument didn't mention those."
     },
     {
-      "p": "All these methods aim at the lowest loss for a given training budget, and that may be the wrong goal. If you will serve the model heavily, a smaller model trained for longer costs less overall. Llama 3 8B saw 1,875 tokens per parameter, about 94 times Chinchilla's 20. And if fresh data runs out, about four passes over it are nearly as good as new data, but later passes are worth less and less."
+      "p": "The next knob is the schedule. You start with big steps and must end with small ones. The usual way is to follow a cosine curve down to near zero at the end, which means you have to know when the end is. That's awkward for experiments: to know what you'd get with 10, 20, 30, and 40 billion tokens, you need four separate runs, 100 billion tokens in all. Another schedule holds the rate steady and drops it only in the last tenth. Then you do one long run and branch off a short landing wherever you like: 46 billion tokens for the same four answers. This is called WSD, for warmup, stable, decay, and it made scaling studies much cheaper."
     },
     {
-      "callout": "Settings don't copy from small to large, but their trends can be measured. Sweep cheaply, handle the drift with μP or a fitted law, and test the forecast at a size between your experiments and the real run. The price is that every law carries the schedule, batch rule, data, and goal it was fitted with. Change one of them and you have to check again.",
-      "kind": "insight"
+      "p": "Which one gives the better model? For some years the answer was \"about the same\". Then the Kimi K3 team <a href=\"https://arxiv.org/abs/2607.24653\" target=\"_blank\" rel=\"noopener\">tuned each separately</a>, found that the two want quite different learning rates, and that cosine consistently won. So they went back to cosine. Perhaps some of the older comparisons used a setting that suited one side. It's an easy mistake to make, and you might keep it in mind for the next knob."
+    },
+    {
+      "p": "That one is the optimizer. Adam treats each weight as if it had nothing to do with its neighbors. But the weights form matrices, and a newer method called <strong>Muon</strong> treats the update as a matrix and evens it out, so a few strong directions don't drown the rest. Kimi, GLM, and DeepSeek all now train their largest models with it, and say it converges faster and is more stable. How much faster? In one careful comparison the advantage was 1.4 times on a small model, 1.1 times on one ten times bigger, and a well-tuned relative of Adam did as well. At the giant sizes, no one has published the same run done both ways. I don't blame them, at that price. But you should know that it's missing."
+    },
+    {
+      "p": "The last correction is about what you're trying to minimize. If the model will be used, count the using too: about \\(6ND\\) operations to train and \\(2N\\) for every token served. One small experiment shows the trade. A model with 36 million parameters matched one of 170 million, after about four times as much training compute. It's about five times cheaper to run, and it pays back the extra training once you serve about 11 tokens for each token the larger one trained on. For a popular model that's soon. So the models people actually use tend to be smaller and better read than Chinchilla would advise."
+    },
+    {
+      "p": "And what if you run out of things to read? You can read the same thing again. Up to four times is nearly as good as new. By about the sixteenth, a further pass is worth less than half a fresh one."
+    },
+    {
+      "callout": "An argument from first principles tells you which way a knob should turn. A comparison is only fair if both sides were tuned. If you must choose without either, at least test your guess at a size between the small runs and the big one.",
+      "kind": "key"
     }
   ]
 });

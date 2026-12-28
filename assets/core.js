@@ -6,25 +6,25 @@
   // Numbers and titles follow Spring 2026. Content (overview/sections/quiz) is registered separately
   // by lectures/lecture-XX.js. Lecture 20 is not on the 2026 schedule: `extra` marks it.
   const CATALOG = [
-    { id: 1,  unit: "Basics",       type: "exec",   title: "Overview & Tokenization",            by: "Percy Liang",      topics: ["BPE", "accuracy = efficiency × resources", "6ND"], kicker: "Efficiency is the whole game; the problem of the alphabet." },
-    { id: 2,  unit: "Basics",       type: "exec",   title: "PyTorch & Resource Accounting",      by: "Percy Liang",      topics: ["einops", "FLOPs", "memory", "arithmetic intensity"], kicker: "Get your napkins out: the rule of six." },
-    { id: 3,  unit: "Basics",       type: "slides", title: "Architectures & Hyperparameters",    by: "Tatsu Hashimoto",  topics: ["pre-norm", "RoPE", "SwiGLU", "GQA"], kicker: "The convergent evolution of the Transformer." },
-    { id: 4,  unit: "Basics",       type: "slides", title: "Attention Alternatives & Mixture of Experts", by: "Tatsu Hashimoto", topics: ["linear attention", "Mamba-2", "sparse attention", "MoE routing"], kicker: "Spend less on every token: cheaper attention, and experts that sleep." },
-    { id: 5,  unit: "Systems",      type: "slides", title: "GPUs & TPUs",                        by: "Tatsu Hashimoto",  topics: ["memory hierarchy", "roofline", "systolic arrays"], kicker: "The warehouse and the factory." },
-    { id: 6,  unit: "Systems",      type: "exec",   title: "Kernels & Triton",                   by: "Percy Liang",      topics: ["profiling", "tiling", "fusion", "FlashAttention"], kicker: "Making the magic less magic." },
-    { id: 7,  unit: "Systems",      type: "exec",   title: "Parallelism in Code",                by: "Percy Liang",      topics: ["collectives", "torch.distributed", "data/tensor/pipeline"], kicker: "Same script, different slice." },
-    { id: 8,  unit: "Systems",      type: "slides", title: "Parallelism at Scale",               by: "Tatsu Hashimoto",  topics: ["ZeRO & FSDP", "network topology", "3D parallelism"], kicker: "The datacenter as one computer." },
-    { id: 9,  unit: "Scaling laws", type: "slides", title: "Scaling Laws (Basics)",              by: "Tatsu Hashimoto",  topics: ["power laws", "Chinchilla", "IsoFLOP"], kicker: "Learning small to predict large." },
-    { id: 10, unit: "Systems",      type: "exec",   title: "Inference",                          by: "Percy Liang",      topics: ["prefill/decode", "KV cache", "speculative decoding"], kicker: "It's all about the memory." },
-    { id: 11, unit: "Scaling laws", type: "slides", title: "Scaling Laws (Details)",             by: "Tatsu Hashimoto",  topics: ["WSD", "μP", "Muon", "data-constrained"], kicker: "The recipes the labs actually use." },
-    { id: 12, unit: "Data",         type: "exec",   title: "Evaluation",                         by: "Percy Liang",      topics: ["perplexity", "MMLU", "arenas", "agent benchmarks"], kicker: "There is no one true number." },
-    { id: 13, unit: "Data",         type: "exec",   title: "Data I — Sources & Datasets",        by: "Percy Liang",      topics: ["Common Crawl", "copyright", "corpora"], kicker: "Data does not fall from the sky." },
-    { id: 14, unit: "Data",         type: "exec",   title: "Data II — Filtering, Dedup & Mixing", by: "Percy Liang",     topics: ["quality classifiers", "MinHash", "mixing", "synthetic data"], kicker: "Estimate, score, keep." },
-    { id: 15, unit: "Alignment",    type: "slides", title: "Mid- & Post-Training: SFT and RLHF", by: "Tatsu Hashimoto",  topics: ["mid-training", "SFT", "reward models", "DPO"], kicker: "From raw potential to a useful assistant." },
-    { id: 16, unit: "Alignment",    type: "slides", title: "RL with Verifiable Rewards",         by: "Tatsu Hashimoto",  topics: ["RLVR", "GRPO", "reasoning"], kicker: "When you can check the answer." },
-    { id: 17, unit: "Alignment",    type: "exec",   title: "Multimodal Models",                  by: "Percy Liang",      topics: ["CLIP", "SigLIP", "LLaVA", "Qwen-VL", "Chameleon"], kicker: "Teaching a language model to see." },
-    { id: 20, unit: "Alignment",    type: "exec",   extra: true, title: "Policy Gradients from Scratch", by: "Percy Liang", topics: ["REINFORCE", "baselines", "PPO", "GRPO"], kicker: "Upweight the good, downweight the bad." },
-    { id: 18, unit: "Guest",        type: "guest",  title: "Full-Stack Inference Innovation", by: "Dan Fu", topics: ["megakernels", "Parcae", "serving", "H100/B200"], kicker: "Routing, kernels, and model design as one serving system.", kbHref: "kb.html#doc=lectures%2F18-guest-dan-fu-inference-2026.md" },
+    { id: 1,  unit: "Basics",       type: "exec",   title: "Overview & Tokenization",            by: "Percy Liang",      topics: ["BPE", "accuracy = efficiency × resources", "6ND"], kicker: "A machine reads only numbers. What should get one?" },
+    { id: 2,  unit: "Basics",       type: "exec",   title: "PyTorch & Resource Accounting",      by: "Percy Liang",      topics: ["einops", "FLOPs", "memory", "arithmetic intensity"], kicker: "Six operations per parameter per token, and a napkin." },
+    { id: 3,  unit: "Basics",       type: "slides", title: "Architectures & Hyperparameters",    by: "Tatsu Hashimoto",  topics: ["pre-norm", "RoPE", "SwiGLU", "GQA"], kicker: "How a signal survives eighty layers." },
+    { id: 4,  unit: "Basics",       type: "slides", title: "Attention Alternatives & Mixture of Experts", by: "Tatsu Hashimoto", topics: ["linear attention", "Mamba-2", "sparse attention", "MoE routing"], kicker: "Take notes or keep an index, and ask only a few of the clerks." },
+    { id: 5,  unit: "Systems",      type: "slides", title: "GPUs & TPUs",                        by: "Tatsu Hashimoto",  topics: ["memory hierarchy", "roofline", "systolic arrays"], kicker: "The fastest cook in the world, with a very slow assistant." },
+    { id: 6,  unit: "Systems",      type: "exec",   title: "Kernels & Triton",                   by: "Percy Liang",      topics: ["profiling", "tiling", "fusion", "FlashAttention"], kicker: "The same arithmetic, eleven times slower. Where did the time go?" },
+    { id: 7,  unit: "Systems",      type: "exec",   title: "Parallelism in Code",                by: "Percy Liang",      topics: ["collectives", "torch.distributed", "data/tensor/pipeline"], kicker: "Four people, four cards, and only notes to pass." },
+    { id: 8,  unit: "Systems",      type: "slides", title: "Parallelism at Scale",               by: "Tatsu Hashimoto",  topics: ["ZeRO & FSDP", "network topology", "3D parallelism"], kicker: "Stop keeping copies that nobody needs." },
+    { id: 9,  unit: "Scaling laws", type: "slides", title: "Scaling Laws (Basics)",              by: "Tatsu Hashimoto",  topics: ["power laws", "Chinchilla", "IsoFLOP"], kicker: "10,000 GPUs, one month, one try. How big a model?" },
+    { id: 10, unit: "Systems",      type: "exec",   title: "Inference",                          by: "Percy Liang",      topics: ["prefill/decode", "KV cache", "speculative decoding"], kicker: "First you carry the weights, then you carry the notes." },
+    { id: 11, unit: "Scaling laws", type: "slides", title: "Scaling Laws (Details)",             by: "Tatsu Hashimoto",  topics: ["WSD", "μP", "Muon", "data-constrained"], kicker: "Which way each knob turns, and whether the comparison was fair." },
+    { id: 12, unit: "Data",         type: "exec",   title: "Evaluation",                         by: "Percy Liang",      topics: ["perplexity", "MMLU", "arenas", "agent benchmarks"], kicker: "One model, one exam, three different scores." },
+    { id: 13, unit: "Data",         type: "exec",   title: "Data I — Sources & Datasets",        by: "Percy Liang",      topics: ["Common Crawl", "copyright", "corpora"], kicker: "Follow one recipe from the web into a model." },
+    { id: 14, unit: "Data",         type: "exec",   title: "Data II — Filtering, Dedup & Mixing", by: "Percy Liang",     topics: ["quality classifiers", "MinHash", "mixing", "synthetic data"], kicker: "Write down what “good” means. You'll find you can't." },
+    { id: 15, unit: "Alignment",    type: "slides", title: "Mid- & Post-Training: SFT and RLHF", by: "Tatsu Hashimoto",  topics: ["mid-training", "SFT", "reward models", "DPO"], kicker: "It knows about Paris. It doesn't know you're asking." },
+    { id: 16, unit: "Alignment",    type: "slides", title: "RL with Verifiable Rewards",         by: "Tatsu Hashimoto",  topics: ["RLVR", "GRPO", "reasoning"], kicker: "Looking for a judge who can't be flattered." },
+    { id: 17, unit: "Alignment",    type: "exec",   title: "Multimodal Models",                  by: "Percy Liang",      topics: ["CLIP", "SigLIP", "LLaVA", "Qwen-VL", "Chameleon"], kicker: "How to describe a photograph in 576 cards." },
+    { id: 20, unit: "Alignment",    type: "exec",   extra: true, title: "Policy Gradients from Scratch", by: "Percy Liang", topics: ["REINFORCE", "baselines", "PPO", "GRPO"], kicker: "A unit test has no slope. What do you differentiate?" },
+    { id: 18, unit: "Guest",        type: "guest",  title: "Full-Stack Inference Innovation", by: "Dan Fu", topics: ["megakernels", "Parcae", "serving", "H100/B200"], kicker: "Fix the slowest part, and something else becomes the slowest part.", kbHref: "kb.html#doc=lectures%2F18-guest-dan-fu-inference-2026.md" },
     { id: 19, unit: "Guest",        type: "guest",  title: "Guest Lecture (no public recording)", by: "Daniel Selsam", topics: ["schedule entry only"], kbHref: "kb.html#doc=lectures%2F19-guests-without-recordings.md" },
   ];
 
@@ -105,18 +105,18 @@
   const UNITS = ["Basics", "Systems", "Scaling laws", "Data", "Alignment", "Guest"];
   const UNIT_CLASS = { "Basics": "basics", "Systems": "systems", "Scaling laws": "scaling", "Data": "data", "Alignment": "alignment", "Guest": "guest" };
 
-  // "The Why" narrative companion — parts mirror the source study book.
+  // "The Why" narrative companion — parts group the chapters in reading order.
   const BOOK_PARTS = [
-    { part: "I",   name: "Foundations",            blurb: "Why we tokenize, and why one number governs the cost of everything.", ids: [1, 2, 3] },
-    { part: "II",  name: "The Machine",            blurb: "More parameters per FLOP, and the hardware that actually runs them.", ids: [4, 5, 6] },
-    { part: "III", name: "Scale",                  blurb: "One computer made of thousands, and the laws that let you bet on it.", ids: [7, 8, 9, 10, 11] },
-    { part: "IV",  name: "Knowing Whether It Works", blurb: "There is no one true number.", ids: [12] },
-    { part: "V",   name: "Data",                   blurb: "The wasteland, and how to mine it.", ids: [13, 14] },
-    { part: "VI",  name: "Alignment & Multimodality", blurb: "Turning raw next-token potential into something useful — and teaching it to see.", ids: [15, 16, 17, 20] },
-    { part: "VII", name: "The Frontier",           blurb: "Where inference engineering meets model architecture.", ids: [18] },
+    { part: "I",   name: "Foundations",            blurb: "What a model reads, what it costs to train, and how the block is put together.", ids: [1, 2, 3] },
+    { part: "II",  name: "The Machine",            blurb: "Spending work only where it matters, and the chip that has to do it.", ids: [4, 5, 6] },
+    { part: "III", name: "Scale",                  blurb: "Splitting a job over thousands of chips, choosing a size you can train only once, and serving the result.", ids: [7, 8, 9, 10, 11] },
+    { part: "IV",  name: "Knowing Whether It Works", blurb: "What a score measures, and what it misses.", ids: [12] },
+    { part: "V",   name: "Data",                   blurb: "Where the text comes from, and how someone decides which of it to keep.", ids: [13, 14] },
+    { part: "VI",  name: "Alignment & Multimodality", blurb: "Getting a model to answer you, to solve problems a program can check, and to look at pictures.", ids: [15, 16, 17, 20] },
+    { part: "VII", name: "The Frontier",           blurb: "What happens when a great many people use the model at once.", ids: [18] },
   ];
 
-  // Simplified-Chinese strings for the book view (信达雅 translation; technical terms kept in English).
+  // Simplified-Chinese strings for the book view (technical terms kept in English).
   const BOOK_ZH = {
     titles: {
       1: "概览与分词", 2: "PyTorch 与资源核算", 3: "架构与超参数", 4: "注意力替代方案与混合专家 (MoE)",
@@ -126,26 +126,26 @@
       16: "可验证奖励的强化学习", 17: "多模态模型", 20: "从零实现策略梯度", 18: "全栈推理创新（Dan Fu 特邀）",
     },
     kickers: {
-      1: "效率即一切；字母表的难题。", 2: "拿出草稿纸：六倍定律。", 3: "Transformer 的趋同进化。",
-      4: "每个 token 少花一点：更便宜的注意力，和会睡觉的专家。", 5: "仓库与工厂。", 6: "让魔法不再神秘。",
-      7: "同一份脚本，各算一片。", 8: "把数据中心当作一台计算机。", 9: "以小见大，预测大模型。",
-      10: "一切都关乎内存。", 11: "实验室真正使用的配方。", 12: "没有唯一正确的数字。",
-      13: "数据不会从天而降。", 14: "估计、打分、保留。", 15: "从原始潜能到得力助手。",
-      16: "当你能验证答案时。", 17: "教语言模型看见世界。", 20: "奖优罚劣。", 18: "把路由、算子与模型结构当成同一个推理系统来设计。",
+      1: "机器只认数字。什么东西配得上一个编号？", 2: "每个参数、每个 token 六次运算，再加一张餐巾纸。", 3: "信号怎样活着穿过八十层。",
+      4: "记笔记，或者查索引；馆员也只问几位。", 5: "世界上最快的厨师，配一个慢吞吞的帮工。", 6: "同样的算术，十一倍的时间。时间花到哪儿去了？",
+      7: "四个人，四张卡片，只能传纸条。", 8: "没人需要的抄本，就别留了。", 9: "一万块 GPU，一个月，一次机会。模型该做多大？",
+      10: "先搬权重，再搬笔记。", 11: "旋钮往哪边拧，比较又公不公平。", 12: "一个模型，一份试卷，三个分数。",
+      13: "跟着一份菜谱，从网上走进模型。", 14: "把「好」是什么写下来。你会发现写不出来。", 15: "它知道巴黎，却不知道你在问它。",
+      16: "找一位讨好不了的裁判。", 17: "怎样用 576 张卡片描述一张照片。", 20: "单元测试没有斜率，那对什么求导？", 18: "修好最慢的地方，慢的地方就搬家。",
     },
     parts: {
-      "I":   { name: "基础",            blurb: "为何要分词，以及为何单单一个数字就决定了一切的成本。" },
-      "II":  { name: "机器",            blurb: "用同等算力换来更多参数，以及真正运行它们的硬件。" },
-      "III": { name: "规模",            blurb: "由千卡汇成的一台计算机，以及让你敢于下注的定律。" },
-      "IV":  { name: "如何判断它是否奏效", blurb: "没有唯一正确的数字。" },
-      "V":   { name: "数据",            blurb: "荒原，以及如何从中开采。" },
-      "VI":  { name: "对齐与多模态",    blurb: "把原始的下一词预测潜能，化为真正有用的助手——并教它看见世界。" },
-      "VII": { name: "前沿",            blurb: "当推理系统工程与模型架构深度融合。" },
+      "I":   { name: "基础",            blurb: "模型读的是什么，训练要花多少，一个 block 是怎么搭起来的。" },
+      "II":  { name: "机器",            blurb: "把力气花在用得着的地方，再看看干活的芯片。" },
+      "III": { name: "规模",            blurb: "把一件活分给几千块芯片，为只能训练一次的模型定尺寸，再把它拿出来给人用。" },
+      "IV":  { name: "如何判断它是否奏效", blurb: "一个分数量到了什么，又漏掉了什么。" },
+      "V":   { name: "数据",            blurb: "文本从哪儿来，又由谁决定留下哪些。" },
+      "VI":  { name: "对齐与多模态",    blurb: "让模型回答你，让它去解程序能检查的题，再让它看图。" },
+      "VII": { name: "前沿",            blurb: "许许多多人同时来用这个模型，会发生什么。" },
     },
     ui: {
-      h1a: "语言模型，", h1b: "讲透",
-      intro: "讲义页面讲「是什么」和「怎么做」，这里讲另一半：「为什么」。为什么要分词，为什么矩阵乘法是唯一要紧的运算，为什么千亿参数的模型归根结底是个搬运内存的问题，以及全栈推理创新会把我们带向何方。公式才是点睛之笔。",
-      credit: "改写自 <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures — A Study Book in the Feynman Tradition</b></a>（platers.github.io），谨此致谢。章节脉络沿用原书，文字重写，力求凝练。内容基于斯坦福 CS336（Hashimoto 与 Liang 主讲，另含 2026 年春季 Dan Fu 的特邀讲座）。",
+      h1a: "语言模型", h1b: "为什么是这样",
+      intro: "讲义页面讲的是「是什么」和「怎么做」，这里讲「为什么」。每一章从一个你自己就能琢磨的小情境开始：一位厨师和一间很慢的储藏室，四个传纸条的人，一份从网上走进模型的菜谱。然后跟着它往下走，走到今天的模型怎么做、从前的做法为什么也有道理，以及哪些地方至今没有人知道答案。",
+      credit: "内容依据斯坦福 CS336 2026 年春季学期的讲座（Percy Liang 与 Tatsu Hashimoto 主讲，另有 Dan Fu 的特邀讲座），附加的策略梯度一章依据 2025 年的一讲。文中提到的近期模型与研究，截至 2026 年 12 月。用小情境讲道理的写法，以及本书最初的一稿，得益于 <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures — A Study Book in the Feynman Tradition</b></a>（platers.github.io），谨此致谢；现在的各章已全部重写。",
       openLecture: "讲义与测验",
       kbDeepDive: "知识库笔记",
       watchGuest: "观看讲座视频",

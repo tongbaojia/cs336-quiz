@@ -124,9 +124,9 @@
       h1: `${C.esc(ZH.ui.h1a)}${C.esc(ZH.ui.h1b)}`,
       intro: ZH.ui.intro, credit: ZH.ui.credit,
     } : {
-      h1: "Language modeling, explained",
-      intro: "The lecture pages tell you <em>what</em> and <em>how</em>. This is the other half: short chapters on <em>why</em> a modern language model is built the way it is \u2014 why we tokenize, why the matmul is the only operation that matters, why a 100B-parameter model is mostly a memory-movement problem, and where full-stack inference innovation is taking us next. The equations are the punchlines.",
-      credit: "Adapted with credit from <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures \u2014 A Study Book in the Feynman Tradition</b></a> (platers.github.io). The chapter outline is borrowed and the prose is rewritten to be shorter. Based on Stanford CS336 (Hashimoto and Liang, plus Dan Fu's Spring 2026 guest lecture).",
+      h1: "Why language models are built this way",
+      intro: "The lecture pages tell you <em>what</em> and <em>how</em>. This part is about <em>why</em>. Each chapter starts from something small enough to work out yourself: a cook with a slow pantry, four people passing notes, a recipe on its way from the web into a model. From there it goes on to what today's models do, why the older way made sense at the time, and what nobody knows yet.",
+      credit: "The content follows Stanford CS336, Spring 2026 (Percy Liang and Tatsu Hashimoto, with a guest lecture by Dan Fu). The extra chapter on policy gradients follows a 2025 lecture. Recent models and studies are described as of December 2026. The habit of explaining through small situations, and an early draft of this text, owe a debt to <a href='https://platers.github.io/cs336-feynman/index.html' target='_blank' rel='noopener'><b>The CS336 Lectures \u2014 A Study Book in the Feynman Tradition</b></a> (platers.github.io). The chapters here have since been written afresh.",
     };
 
     const backText = zh ? ZH.ui.back : "Back";

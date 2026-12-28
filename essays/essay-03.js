@@ -3,28 +3,37 @@ registerEssay(3, {
   "read": 3,
   "blocks": [
     {
-      "p": "Dozens of teams train language models with their own data, code and hardware. Open up their models and you find nearly the same block: norms kept off the residual path, <strong>RMSNorm</strong>, a gated feed-forward layer (SwiGLU), rotary positions, and keys and values shared among heads. Why did they all end up there?"
+      "p": "Take a number and multiply it by 0.9, eighty times. You get 0.0002. Now multiply by 1.1 instead, eighty times. You get about 2,000. That small exercise explains more of the modern Transformer than any diagram."
     },
     {
-      "p": "The obvious answer is that somebody worked out the best design. Nobody did. When Noam Shazeer tested gated feed-forward layers in 2020, he measured a small gain, had no explanation for it, and credited “divine benevolence”. Perhaps, then, each team tried every option and kept the one with the lowest loss? For many options the loss hardly moves. A feed-forward layer can be 1 to 10 times as wide as the model and do almost equally well. A loss curve alone can't make everyone agree."
+      "p": "A big model has something like eighty layers, and a learning signal has to come back through all of them. If each layer shrinks it by a tenth, the first layer hears nothing. If each layer grows it by a tenth, it hears a scream. You could try to tune every layer to exactly 1.0, and good luck to you. Or you could do something cleverer: run a straight wire from top to bottom, and let each layer <em>add</em> its contribution to the wire instead of replacing what's on it."
     },
     {
-      "p": "A better question is what breaks when the model grows. Start with depth. The 2017 Transformer normalized the stream after every sublayer (<strong>post-norm</strong>). That kept its size fixed, but it put a norm on the one path that gradients could otherwise travel untouched. In a simple model of training's first step, each norm on that path cuts the gradient to 0.71 of its size, and after the 24 sublayers of a 12-layer model 1/4,096 is left. <strong>Pre-norm</strong> moves the norm onto the branch and leaves the path alone. In one study post-norm gave the better model in 7 of the 8 settings where it trained at all, but in 7 others it diverged. If you can afford only one run, you take the design that finishes."
+      "math": "x_{l+1} = x_l + f(x_l)"
     },
     {
-      "p": "Next comes memory. A GPU multiplies numbers much faster than it can load them, so counting operations misleads. In a profile of BERT training, normalization and softmax did 0.17% of the arithmetic and took 25.5% of the time. RMSNorm loads and computes less than LayerNorm, and the model is just as good. Generating text has the same problem on a larger scale: for each new token the model rereads the keys and values of all earlier ones. With <strong>GQA</strong>, 8 query heads in Llama 2 70B share one key head and one value head. A conversation of 4,096 tokens then takes 1.34 GB of cache instead of 10.7 GB, and in tests quality hardly changes."
+      "p": "Now the signal has a path that multiplies it by exactly 1 every time. This is the residual connection, and it is the backbone of the whole design."
     },
     {
-      "p": "Positions are the one part with a short proof. Adding a position vector to a word's vector makes the attention score depend on where the words stand in the text, when it mostly matters how far apart they are. <strong>RoPE</strong> turns queries and keys by an angle proportional to their position. Turning both by the same extra angle changes nothing, so only the distance is left:"
+      "p": "Once you see the wire, you can judge the rest of the block by asking what it does to the wire. The original Transformer of 2017 put a normalization <em>on</em> it, after every layer. Normalization is a volume control: it sets the numbers back to a standard size. But on the wire it touches the signal at every layer, and we are back to our exercise. In one study of six-layer models, the gradient at the first layer came out under 0.1 while the last layer's was about 1.25. Move the volume control onto the branch, so each layer normalizes only what it reads, and all six layers sit near 0.2. That is pre-norm."
     },
     {
-      "math": "(R_i q)^{\\top}(R_j k) = q^{\\top} R_{j-i} k"
+      "p": "People did not get the first version wrong out of carelessness. In a set of small translation experiments, the old arrangement gave slightly <em>better</em> models in 7 of the 8 cases where it trained at all. The trouble is that it blew up in 7 of 15. If a run costs you an afternoon, you try again. If it costs millions of dollars, you take the one that doesn't blow up."
     },
     {
-      "p": "Every fix has a price. Without a norm on the path, the stream grows with depth, so models need a final norm, and some also normalize what each sublayer writes. RoPE meets angles it never saw once the text is longer than in training, so long-context models have to adjust it. And longer runs exposed a new weak spot, the attention softmax, where one very large score can upset training. The popular fix is again a norm, this time on the queries and keys (<strong>QK-norm</strong>)."
+      "p": "Several other parts turn out to be plumbing of the same sort. RMSNorm is a volume control with fewer moves: normalization was 0.17% of the arithmetic in one profile of an older model and 25% of the time, because it waits on memory. QK-norm puts a volume control inside attention, where two vectors that have grown too large can make the model stare at a single word."
     },
     {
-      "callout": "Read the standard block as a list of repairs. Where a part fixes something that breaks at scale, keep it until you have a better fix. Where the loss is flat, as with exact widths and head counts, the shared value is mostly habit: teams copy a model that is known to train, because testing every choice at full size costs too much.",
+      "p": "One part is worth it for the idea alone. How should the model know where a word is? You could stamp each word with its position. But what matters is usually how far apart two words are, and \"3 and 5\" should look just like \"103 and 105\". So turn each word's vector like the hand of a clock, 30 degrees per position, say. Word 3 is turned to 90° and word 5 to 150°. They are 60° apart. Word 103 and word 105 have gone around many times, and they are 60° apart too. Attention compares vectors by the angle between them, so it sees the distance and never the address. That is RoPE. Real models use many clocks at different speeds, so that far-apart words don't get confused with near ones."
+    },
+    {
+      "p": "How do we know all these choices are the best ones? We don't. Around 2023 one good open model, LLaMA, was published with its recipe, and a great many teams started from it. When ten models agree, some of that is evidence and some of it is copying, and from outside you can't tell which is which."
+    },
+    {
+      "p": "And lately even the wire is up for discussion. If one is good, why not several? DeepSeek-V4 runs <a href=\"https://arxiv.org/abs/2606.19348\" target=\"_blank\" rel=\"noopener\">parallel wires</a> that mix at each layer, with the mixing arranged so that it can never amplify; you will recognize the exercise from the first paragraph. Kimi K3 lets a layer <a href=\"https://arxiv.org/abs/2607.24653\" target=\"_blank\" rel=\"noopener\">choose which earlier layers</a> to listen to. Both report gains. The DeepSeek team also needed two extra tricks to keep training stable, and their report says of them that the \"underlying principles remain insufficiently understood.\" That is what an honest report looks like when a field is still moving."
+    },
+    {
+      "callout": "For each part of the block, ask what it does to a signal that has to survive eighty layers. The parts nearly everyone kept leave the wire alone.",
       "kind": "insight"
     }
   ]

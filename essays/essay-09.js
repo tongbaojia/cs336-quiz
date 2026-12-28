@@ -3,25 +3,34 @@ registerEssay(9, {
   "read": 3,
   "blocks": [
     {
-      "p": "You have 10,000 B200s for a month, enough for one full-size training run. How many parameters should the model have, and how many tokens should it read? The obvious way is to try a few combinations and keep the best. But each try at full size costs the whole month."
+      "p": "You are given 10,000 GPUs for one month. You may train one model. How big should it be?"
     },
     {
-      "p": "So people train small models and look for a pattern, and there is a very regular one. Part of the loss can never be removed, because text is partly unpredictable. The rest shrinks by the same percentage each time you multiply the data, the parameters, or the compute by ten. On log–log axes that is a straight line, and you can extend a straight line to sizes you never trained. You do have to subtract the unavoidable part, the floor \\(L_{\\infty}\\), or the line will promise losses no model can reach."
+      "p": "First, what have you got? B200s at half their promised speed for thirty days give about \\(2.9\\times10^{25}\\) operations. From chapter 2, that is 6 × parameters × tokens. So it's a seesaw. You can have 100 billion parameters and read 48 trillion tokens, or a trillion parameters and read a tenth as much. A model that's too small can't hold what it reads. One that's too big hasn't read enough. Somewhere between them is the best, and you can't look for it by trying, because you have one try."
     },
     {
-      "math": "L(X) = L_{\\infty} + \\left(\\frac{X_0}{X}\\right)^{\\alpha}, \\qquad C \\approx 6ND"
+      "p": "What do you do in engineering when you can't afford to test the real bridge? You test small ones and see how things change with size. So train a lot of little models and plot their loss against their size, or their data, on logarithmic paper. And here nature is very kind: you get straight lines, over many factors of ten."
     },
     {
-      "p": "The second formula is the budget. Compute \\(C\\) is about six times parameters \\(N\\) times tokens \\(D\\), so if you double the model you must halve its reading. In 2022 the <strong>Chinchilla</strong> paper found the balance this way: fix a small budget and train several model sizes that each spend exactly that much. The smallest models lack capacity and the largest barely see any data, so the loss traces a U, and its bottom is the best size. Repeat at a few larger budgets and draw a line through the bottoms. This is the <strong>IsoFLOP</strong> method. Its answer was to grow model and data together, at about 20 tokens per parameter."
+      "p": "Why should that be? One case is easy. Average \\(n\\) noisy measurements and the squared error goes down as \\(1/n\\): ten times the data, a tenth of the error. That is a straight line on log paper, with slope −1. But for language models the slope is more like −0.1. Ten times the data lowers the loss about 20%. By the same line, cutting the loss in <em>half</em> would take over a thousand times the data. Why so slow?"
     },
     {
-      "p": "Two years earlier, <strong>Kaplan et al.</strong> had also fit lines to small runs and concluded that most new compute should go into a bigger model. GPT-3, from the same year, read fewer than 2 tokens per parameter. What went wrong? In 2024, <strong>Porian et al.</strong> repeated the experiment and found that the small runs had been slightly unfair. The output layer's compute was left out. The learning-rate warmup was too long for the shortest runs. Batch size and learning rate were not tuned for each size. Each error tilts the line a little. But the line was being extended by more than four orders of magnitude, and at that distance the tilt decides whether you build a model with 3 trillion parameters or one with 77 billion."
+      "p": "Here's one way to think about it. Suppose you're mapping an unknown country, and you can only find out about a spot by going there. If the country is a line, a few visits will do. If it's a square, you need many more to get the same detail, and in ten dimensions the visits are spread so thin that you need about a thousand times as many just to see twice as finely. A slope of −0.1 is what you'd get from about ten dimensions. That is a story that fits, and nobody has derived the number for language from it."
     },
     {
-      "p": "There is a second price: a fit answers only the question you asked. Chinchilla asked for the lowest loss per unit of <em>training</em> compute, as if serving were free. A popular model answers users for months, and a smaller one is cheaper on every token. So labs choose a smaller model and train it far past the Chinchilla point. Llama 3 70B read about 214 tokens per parameter, over ten times Chinchilla's ratio. The line also belongs to the recipe you measured. If you repeat data many times, change the architecture, or care about a benchmark score instead of loss, you have to measure again."
+      "p": "Now draw a line and extend it. In 2020 a team at OpenAI did, and concluded that with ten times the compute you should make the model 5.4 times bigger and give it only 1.9 times more data. Two years later DeepMind did it again and got 3.2 and 3.2: grow both together, and use about 20 tokens for every parameter. How could two good groups disagree?"
     },
     {
-      "callout": "A scaling law does not make the big run any cheaper. It lets you make your mistakes on small runs, as long as you set those up as carefully as the big one.",
+      "p": "It took years to clear up, and the answer is wonderful, because it's so ordinary. The small runs had been treated a little unfairly. Some computation in the last layer hadn't been counted, which matters only when the model is small. The warmup was too long for short runs. Each mistake tilted the line by a hair. But the line was then extended by a factor of ten thousand! At the budget DeepMind had used, the tilted line asks for 3 trillion parameters. With the same kind of experiment done carefully, it asks for 77 billion. (DeepMind had a slip of its own. One of its three fits missed its own data points.)"
+    },
+    {
+      "p": "So let's use the 20 and answer the question. With \\(20\\) tokens per parameter, compute is \\(6\\times20\\times N^2\\), and \\(N\\) comes to about 490 billion parameters, reading 9.8 trillion tokens. There's your model."
+    },
+    {
+      "p": "Would anybody build it? Probably not. The 20 answers one question: what gives the lowest loss for this much <em>training</em>? If millions of people are going to use the model, you'd rather have a smaller one that has read more, because you pay for its size every time somebody asks it something. Llama 3 70B read 214 tokens per parameter, and the 8B version read 1,875. And 20 belongs to a particular recipe. The team behind Kimi K3 changed the architecture and the optimizer, and so <a href=\"https://arxiv.org/abs/2607.24653\" target=\"_blank\" rel=\"noopener\">ran the whole study again</a> before choosing its size."
+    },
+    {
+      "callout": "A small experiment can tell you about a big one if the line stays straight. Before you extend it, make sure the little models had a fair chance, because a tiny tilt gets multiplied by the distance.",
       "kind": "insight"
     }
   ]

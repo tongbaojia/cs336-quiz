@@ -1,31 +1,37 @@
 /* CS336 Companion essay (math: \(..\)/\[..\]; $ is literal). */
 registerEssay(14, {
-  "read": 3,
+  "read": 4,
   "blocks": [
     {
-      "p": "A crawl gives you far more text than you can afford to train on. Much of it is menus, spam and copies. So which pages should the model read, and how often?"
+      "p": "You have a mountain of web pages, and you'd like to keep the good ones. Fine. Write down what \"good\" means."
     },
     {
-      "p": "The obvious answer is to keep only the best pages. It runs into trouble at once, because nobody can say what “best” means for trillions of tokens. The first attempts were hand-written rules about line length, punctuation and bad words. They are fast, but they miss dull or empty prose, and they break things: C4's rule against curly braces threw out most code."
+      "p": "You'll find you can't. You can tell a good page when you see one, but every rule you write lets in some rubbish and throws out something lovely. So people do what you'd do with a new assistant: show examples. Here is a pile of good pages, here is a pile of random ones, learn to tell them apart. Then the assistant goes through the mountain and gives every page a score."
     },
     {
-      "p": "What works is to point instead of define. Collect a small set of pages you like, take a random sample of the web, and train a tiny classifier to tell them apart. It is a poor judge of any single page, but it is cheap enough to score the whole crawl. If no such set exists, let a strong language model rate a few hundred thousand pages, and train the small classifier to imitate it. Both versions only measure resemblance. Whatever your examples leave out, the filter throws out."
+      "p": "Now ask yourself what the assistant learned. It has no idea what quality is. It learned to say how much a page <em>looks like your pile</em>. The LLaMA team used pages that Wikipedia links to, so good meant the sort of thing Wikipedia cites. The team behind DCLM used answers to instructions, so good meant sounding like a helpful explanation. FineWeb-Edu had a large model mark 460,000 pages for how educational they were, and trained a small one to copy the marks. Training on what such filters keep usually gives a better model than training on everything. But each of them is blind wherever its pile is blind, and a poet or a person who writes in dialect will probably do badly in all three. This is the first disguise of the trouble from chapter 12. You wanted quality, you could only measure resemblance, and resemblance is what you get."
     },
     {
-      "p": "Copies are a different problem, because no single page looks wrong. One 61-word blurb appears 61,036 times in C4, and a model that keeps seeing the same text learns to recite it. You can't compare a billion pages with each other: that is about \\(5 \\times 10^{17}\\) pairs. Hashing avoids the comparison. For exact duplicates, a hash or a <strong>Bloom filter</strong> checks membership in linear time: Dolma uses a \\(10^{-6}\\) false-positive rate (saving \\(10^{-15}\\) for test-data removal) to fit each paragraph in under 4 bytes. For near-duplicates there is <strong>MinHash</strong>, built so two pages agree about as often as they overlap. If they share 80% of their phrases, about 80% of their MinHashes match, and <strong>LSH</strong> compares only pages that match on several at once."
+      "p": "How strict should you be? You might think that's a matter of taste, but there's arithmetic in it. Say the strict setting leaves 10 billion tokens. If you're training on 10 billion, you read each once, and strict is wonderful. If you're training on 200 billion, you read the same pages 20 times, and by then a new page of ordinary quality would teach you more. A longer run wants a looser filter. There's no best cutoff until you say how much you're going to read."
     },
     {
-      "p": "Now you have a small, clean pile, and it hides the least obvious trap. Say your best source has 10B tokens. You give it half of a run of 1T tokens, which sounds reasonable, and the model reads it <strong>50 times</strong>. Up to about four passes, repeated text is nearly as good as new text. Far beyond that, the model memorizes and stops learning. So the best filter depends on how long you train. A strict one wins a short experiment and then starves the real run."
+      "p": "Next, the copies. One advertising blurb of 61 words turned up 61,036 times in a single cleaned-up collection. A model that sees something sixty thousand times will learn it by heart, and you've paid for sixty thousand readings. Exact copies are easy to find. But most differ a little: another date, another city in the same template. To find <em>near</em> copies you'd compare every page with every other, and with a billion pages that's \\(5\\times10^{17}\\) pairs. Forget it."
     },
     {
-      "p": "The fix is to count passes, not percentages. Put a cap on how often each source is read. If small test runs choose the mixture, shrink every source by the same factor as the run, so that the test suffers the same repetition as the real thing. Then a mixture that looks good in the small run has a fair chance of holding up in the large one."
+      "p": "There's a beautiful way around this, and you can do it by hand. Say page A contains the phrases 1, 2, 3, 4 and page B contains 1, 2, 3, 5. Five phrases in all, and they share three, so call them 3/5 alike. Now shuffle the five phrases like cards and ask of each page: which of <em>your</em> phrases came first? When do A and B give the same answer? Just when the top card of the deck is one they share. And the chance of that is 3 in 5!"
     },
     {
-      "p": "Some text barely exists on the web, such as long worked reasoning or an agent fixing a bug step by step. For that, a stronger model writes the examples. This moves the problem: the student picks up its teacher's mistakes, and checking the work needs software that installs and tests that run, which most repositories don't offer."
+      "p": "So one shuffle turns \"how alike are these pages?\" into a coin that comes up \"same\" exactly that often. Each page can work out its answer without ever seeing the other. Do 112 different shuffles, keep the 112 answers as the page's fingerprint, and put them in 14 groups of 8. If two pages agree on a whole group, look at them more closely. Pages that are half alike get caught 5% of the time, and pages 80% alike, 92%. Pages that agree land in the same bin, so you never have to go through the pairs. This is called MinHash with locality-sensitive hashing, and it's a good deal easier than its name."
     },
     {
-      "callout": "Every step here swaps a question nobody can answer (is this page good?) for one a computer can answer cheaply: does it resemble my examples, have I seen it before, how many times will I read it? The price is that you inherit the gaps in those questions, so you still have to read samples of what you kept and what you threw away.",
-      "kind": "insight"
+      "p": "Last, the mixing, where there's a trap that looks perfectly innocent. You have 10 trillion tokens of so-so text and 10 billion of excellent text. \"Let's be fair, half and half,\" you say, and train on a trillion tokens. Work out what you've ordered. Half a trillion tokens from a pile of 10 billion means reading it 50 times. Meanwhile you've seen a twentieth of the other pile. The percentages looked balanced and hid the one number that mattered. Always turn a mixture into <em>how many times do I read each pile</em>, and if the answer is more than a handful, stop."
+    },
+    {
+      "p": "What do people do when the good pile is too small? Look in places that were skipped as too much trouble: PDFs are well under 1% of Common Crawl's files, and one team got over 3 trillion tokens out of them. Or have a model write more. Much of the material for teaching reasoning and tool use is now made this way, with a strong model solving problems and a program checking the answers where it can. One open set stretched about 75,000 questions into 1.2 million worked examples. It works well. But the student picks up the teacher's mistakes along with its methods, and you're back to asking what's in the pile."
+    },
+    {
+      "callout": "A filter copies the taste of its examples, and a mixture hides how often you repeat yourself. Before you train, read a hundred pages your filter kept and a hundred it threw away.",
+      "kind": "key"
     }
   ]
 });
