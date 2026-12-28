@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* Check the quiz bank for give-away answers.
+/* Check the quiz bank for give-away answers and broken questions.
 
    node scripts/check_quiz.js            all lectures; exits 1 if any limit is broken
    node scripts/check_quiz.js 5 6        only these lectures, listing each offending question
@@ -31,6 +31,8 @@ for (const f of fs.readdirSync(DIR).sort()) {
   const m = f.match(/^lecture-(\d+)\.js$/);
   if (m && (!ids.length || ids.includes(+m[1]))) require(path.join(DIR, f));
 }
+const missing = ids.filter(id => !picked.some(L => L.id === id));
+if (missing.length) { console.error(`No lecture ${missing.join(", ")}`); process.exit(1); }
 
 const visible = s => s
   .replace(/<[^>]+>/g, "")
@@ -71,6 +73,7 @@ for (const L of picked) {
     if (q.options.length !== 4) bad(`${q.options.length} options`);
     if (!(q.answer >= 0 && q.answer < q.options.length)) bad(`answer index ${q.answer} is out of range`);
     if (new Set(q.options.map(visible)).size !== q.options.length) bad("duplicate options");
+    if (!q.explain) bad("no explanation");
     if (seen.has(q.id)) bad("duplicate question id");
     seen.add(q.id);
     // The page shuffles options, so nothing may refer to them by letter or position.

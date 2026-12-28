@@ -103,7 +103,7 @@ Evaluating what LMs **do** (tool use, multi-turn iteration) always scores the mo
   3. *Fresh evals* — LiveCodeBench, UncheatableEval (timestamps are imperfect because new pages can copy old content).
   4. *Private evals* — internal codebases, personal writings (easiest for perplexity).
   - *Empirical check (companion supplement):* on freshly written **GSM1k** ([arXiv:2405.00332](https://arxiv.org/abs/2405.00332)), some model families dropped up to 8% relative to GSM8K while many frontier models barely moved.
-- **Dataset and harness quality (`lecture_12.py:362–368`):** SWE-Bench Verified, **Platinum benchmarks** ([arXiv:2502.03461](https://arxiv.org/abs/2502.03461)), weak agent test suites letting trivial agents pass ([arXiv:2507.02825](https://arxiv.org/abs/2507.02825)), and **Docent** (LLM-assisted auditing of agent execution traces).
+- **Dataset and harness quality (`lecture_12.py:362–368`):** SWE-Bench Verified (500 tasks kept from 1,699 checked by hand; OpenAI [stopped reporting it](https://openai.com/index/why-we-no-longer-evaluate-swe-bench-verified/) in February 2026, after finding at least 59% of 138 audited hard tasks faulty and signs that leading models had seen some of the fixes), **Platinum benchmarks** ([arXiv:2502.03461](https://arxiv.org/abs/2502.03461)), weak agent test suites letting trivial agents pass ([arXiv:2507.02825](https://arxiv.org/abs/2507.02825)), and **Docent** (LLM-assisted auditing of agent execution traces).
 
 ### 3.8 Methods vs. Models / Systems
 Pre-foundation-model benchmarks evaluated **methods** on standardized train–test splits (ImageNet, SQuAD). Modern leaderboards mostly evaluate **models/systems** ("anything goes" on training data and compute). Rare modern method-evals (`lecture_12.py:379–390`):

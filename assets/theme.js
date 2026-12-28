@@ -4,7 +4,6 @@
    theme goes on <html data-theme>, and "cs-theme" fires on document when it changes. */
 (function () {
   "use strict";
-  const C = window.CS336 = window.CS336 || {};
   const KEY = "cs336_theme";
   const CHOICES = ["auto", "light", "dark"];
   const LABEL = { auto: "Auto", light: "Light", dark: "Dark" };
@@ -36,13 +35,11 @@
   }
 
   function setTheme(t) {
-    if (!CHOICES.includes(t)) return;
     choice = t;
     try { localStorage.setItem(KEY, t); } catch (e) {}
     apply();
   }
 
-  C.setTheme = setTheme;
   system.addEventListener("change", apply);
   window.addEventListener("storage", e => { if (e.key === KEY) { choice = stored(); apply(); } });
   document.addEventListener("DOMContentLoaded", () => {

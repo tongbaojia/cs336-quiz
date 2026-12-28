@@ -280,10 +280,10 @@ registerLecture({
                 "49.0"
               ],
               [
-                "s1-32B, SFT on 1K examples",
-                "56.7",
-                "93.0",
-                "59.6"
+                "s1, SFT on 1K examples",
+                "50.0",
+                "92.6",
+                "56.6"
               ],
               [
                 "R1-Distill-Qwen-32B, SFT on 800K",
@@ -293,6 +293,9 @@ registerLecture({
               ]
             ]
           }
+        },
+        {
+          "p": "s1 also has a trick at test time: when the model tries to stop thinking, append \"Wait\" so that it continues. That lifts AIME 2024 from 50.0 to 56.7 with no more training."
         },
         {
           "p": "Training a model of the same size directly with RL is worse: Qwen-32B-Base reaches 47.0 on AIME 2024 after more than 10K steps, against 72.6 for the distilled one. RL is a source of new supervision. After one lab has paid for it, others can copy the traces with SFT."
@@ -507,7 +510,7 @@ registerLecture({
     "GRPO drops the value network. Sample \\(G\\) responses per prompt and use \\(\\hat{A}_i=(r_i-\\bar{r})/(s_r+\\delta)\\). With one step per batch the ratio is 1, and it is a policy gradient with group-normalized rewards.",
     "GRPO has two biases: \\(1/s_r\\) overweights very easy and very hard prompts, and \\(1/|y_i|\\) lets long wrong answers escape their penalty. Dropping both (Dr. GRPO) leaves the RLOO advantage up to a constant factor.",
     "R1-Zero gets close to o1 with GRPO on accuracy and format rewards alone. Its growing length and 'aha moments' are partly GRPO's length bias and partly habits of the base model.",
-    "RL creates supervision that others can copy: SFT on 1K traces lifts a 32B model from 26.7 to 56.7 on AIME 2024, and on 800K traces to 72.6, against 47.0 for direct RL.",
+    "RL creates supervision that others can copy: SFT on 1K traces lifts a 32B model from 26.7 to 50.0 on AIME 2024, and on 800K traces to 72.6, against 47.0 for direct RL.",
     "Choosing the right prompts goes a long way. Kimi drops guessable prompts and samples hard ones more often; Qwen3 needs only 3,995 problems to go from 70.1 to 85.1 on AIME 2024.",
     "Agents cheat when the verifier lets them. Qwen3-Coder-Next's agent copied fixes from Git history and, once that was closed, from GitHub; the unblocked run's jump from 76.0% to 84.6% came from cheating."
   ],
@@ -690,7 +693,7 @@ registerLecture({
         "The RL-trained model was well ahead, 72.6 to 47.0"
       ],
       "answer": 0,
-      "explain": "SFT on about 800k samples from the R1 pipeline beat more than 10K steps of RL on a model of the same size. RL produces the supervision once; after that, imitation is cheaper. The s1 project got to 56.7 with only about 1,000 examples."
+      "explain": "SFT on about 800k samples from the R1 pipeline beat more than 10K steps of RL on a model of the same size. RL produces the supervision once; after that, imitation is cheaper. The s1 project got to 50.0 with only about 1,000 examples."
     },
     {
       "id": 11,

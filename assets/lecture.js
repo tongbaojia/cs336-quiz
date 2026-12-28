@@ -23,8 +23,8 @@
     }
     document.title = `${C.lecName(id)}: ${cat.title} · CS336 Companion`;
 
-    const sections = L.sections || [];
-    const comic = (C.COMICS || []).find(b => b.id === id);
+    const sections = L.sections;
+    const comic = C.COMICS.find(b => b.id === id);
     const comicLinks = sec => {
       const ps = comic ? comic.pages.filter(p => p.section === sec) : [];
       return ps.length ? `<p class="sec-comic">Cartoon: ${ps.map(p => `<a href="comics.html?book=${id}#${p.name}">${C.esc(p.title)}</a>`).join(", ")}</p>` : "";
@@ -33,7 +33,7 @@
       + `<a href="#quiz" data-sec="quiz">Check yourself</a>`;
 
     const sectionsHtml = sections.map(s =>
-      `<section class="section" id="${s.id}"><h2><a class="hanchor" href="#${s.id}" data-anchor="${s.id}" aria-label="Copy link to this section">#</a>${C.esc(s.title)}</h2>${C.renderBlocks(s.blocks)}${comicLinks(s.id)}</section>`
+      `<section class="section" id="${s.id}"><h2><a class="hanchor" href="#${s.id}" aria-label="Copy link to this section">#</a>${C.esc(s.title)}</h2>${C.renderBlocks(s.blocks)}${comicLinks(s.id)}</section>`
     ).join("");
 
     const takeaways = (L.takeaways && L.takeaways.length)
@@ -49,24 +49,24 @@
         }).join("")
       + `</select>`;
 
-    const meta = C.lectureMeta ? C.lectureMeta(id) : null;
-    const resPills = [];
-    if (meta && meta.kb) resPills.push(`<a href="kb.html#doc=${encodeURIComponent(meta.kb)}">Knowledge Base notes</a>`);
-    resPills.push(`<a href="book.html#l-${id}">Essay</a>`);
+    const meta = C.lectureMeta(id);
+    const resPills = [
+      `<a href="kb.html#doc=${encodeURIComponent(meta.kb)}">Knowledge Base notes</a>`,
+      `<a href="book.html#l-${id}">Essay</a>`,
+    ];
     if (comic) resPills.push(`<a href="comics.html?book=${id}">Cartoon book</a>`);
-    if (meta && meta.v26) resPills.push(`<a href="${meta.v26}" target="_blank" rel="noopener">Video</a>`);
-    else if (meta && meta.v25) resPills.push(`<a href="${meta.v25}" target="_blank" rel="noopener">2025 video</a>`);
-    if (meta && meta.src) resPills.push(`<a href="${meta.src}" target="_blank" rel="noopener">${cat.type === "exec" ? "Source code" : "Slides (PDF)"}</a>`);
-    if (meta && meta.asnUrl) resPills.push(`<a href="${meta.asnUrl}" target="_blank" rel="noopener">${C.esc(meta.asn.split(":")[0])}</a>`);
-    const resourcesBar = resPills.length ? `<div class="res-bar" aria-label="Quick resources">${resPills.join("")}</div>` : "";
+    if (meta.v26) resPills.push(`<a href="${meta.v26}" target="_blank" rel="noopener">Video</a>`);
+    else if (meta.v25) resPills.push(`<a href="${meta.v25}" target="_blank" rel="noopener">2025 video</a>`);
+    if (meta.src) resPills.push(`<a href="${meta.src}" target="_blank" rel="noopener">${cat.type === "exec" ? "Source code" : "Slides (PDF)"}</a>`);
+    if (meta.asnUrl) resPills.push(`<a href="${meta.asnUrl}" target="_blank" rel="noopener">${C.esc(meta.asn.split(":")[0])}</a>`);
 
     const connChip = (n, kind) => {
       const cls = kind === "prereq" ? "kb-pill prereq" : "kb-pill next";
       if (n === 18) return `<a class="${cls}" href="kb.html#doc=lectures%2F18-guest-dan-fu-inference-2026.md">L18 \u00b7 Dan Fu</a>`;
       const cc = C.catalogEntry(n);
-      return cc ? `<a class="${cls}" href="lecture.html?id=${n}">${C.lecCode(n)} \u00b7 ${C.esc(cc.title)}</a>` : "";
+      return `<a class="${cls}" href="lecture.html?id=${n}">${C.lecCode(n)} \u00b7 ${C.esc(cc.title)}</a>`;
     };
-    const connBox = meta ? `
+    const connBox = `
       <div class="kb-graph-box lec-conn">
         <div class="kb-gb-head">
           <h3>Where this lecture fits</h3>
@@ -84,12 +84,12 @@
             <div class="kb-pills">${meta.next.length ? meta.next.map(n => connChip(n, "next")).join("") : `<span class="kb-muted">Last stop on this path</span>`}</div>
           </div>
         </div>
-      </div>` : "";
+      </div>`;
 
     root.innerHTML = `
       <aside class="toc">
         <div class="tlabel">On this page</div>
-        <nav id="tocnav">${tocItems}</nav>
+        <nav id="tocnav" aria-label="On this page">${tocItems}</nav>
         <div class="progress-mini">
           <button type="button" class="btn" id="readBtn">Mark as read</button>
         </div>
@@ -104,7 +104,7 @@
             ${L.estMinutes ? `<span>${L.estMinutes} min read</span>` : ""}
             ${C.quizTotal(id) ? `<span>${C.quizTotal(id)}-question quiz</span>` : ""}
           </div>
-          ${resourcesBar}
+          <div class="res-bar">${resPills.join("")}</div>
           ${L.overview ? `<div class="overview">${L.overview}</div>` : ""}
         </div>
         ${sectionsHtml}
@@ -121,19 +121,19 @@
     C.renderMath(root);
     C.mountCharts(root);
     C.mountAnims(root);
-    if (C.enhanceCode) C.enhanceCode(root);
+    C.enhanceCode(root);
     setupNav(id);
 
     // quiz
     if (L.quiz && L.quiz.length) {
-      C.mountQuiz(document.getElementById("quizmount"), id, L.quiz, refreshReadUI);
+      C.mountQuiz(document.getElementById("quizmount"), id, L.quiz);
     } else {
       document.getElementById("quiz").innerHTML = `<div class="qbhead"><h2>Check yourself</h2></div><p class="b-p">No quiz for this lecture yet.</p>`;
     }
 
     setupReadTracking(id);
-    setupScrollSpy();
-    if (C.updateReadProgress) C.updateReadProgress();
+    C.scrollSpy(Array.from(document.querySelectorAll("#tocnav a")), a => a.dataset.sec);
+    C.updateReadProgress();
   }
 
   // ---- mark-as-read + reading progress ----
@@ -144,11 +144,10 @@
       btn.textContent = read ? "Marked as read" : "Mark as read";
       btn.setAttribute("aria-pressed", !!read);
     }
-    btn.onclick = () => { const read = !C.getLec(id).read; C.setLec(id, { read }); paint(); };
-    paint();
-
-    // auto-mark when user scrolls past ~85% of the article
+    // Scrolling past ~85% of the article marks it once; after that, or a click, the button decides.
     let autoMarked = false;
+    btn.onclick = () => { autoMarked = true; C.setLec(id, { read: !C.getLec(id).read }); paint(); };
+    paint();
     function onScroll() {
       const doc = document.documentElement;
       const scrolled = (window.scrollY + window.innerHeight) / Math.max(1, doc.scrollHeight);
@@ -159,7 +158,6 @@
     window.addEventListener("scroll", onScroll, { passive: true });
     onScroll();
   }
-  function refreshReadUI() { /* hook for quiz->progress; homepage reads on next load */ }
 
   function goLec(n) {
     const c = C.catalogEntry(n);
@@ -169,51 +167,23 @@
   // ---- nav QoL: lecture switcher, heading anchor-copy, [ / ] keyboard ----
   function setupNav(id) {
     const sw = document.getElementById("lecSwitch");
-    if (sw) sw.onchange = () => goLec(parseInt(sw.value, 10));
+    sw.onchange = () => {
+      const to = parseInt(sw.value, 10);
+      sw.value = id; // so that Back finds the switcher on this lecture again
+      goLec(to);
+    };
 
     document.querySelectorAll(".hanchor").forEach(a => {
-      a.onclick = (e) => {
+      a.onclick = async (e) => {
         e.preventDefault();
-        const sec = a.dataset.anchor;
-        const url = location.origin + location.pathname + location.search + "#" + sec;
-        history.replaceState(null, "", location.pathname + location.search + "#" + sec);
-        const t = document.getElementById(sec);
-        if (t) t.scrollIntoView({ behavior: "smooth" });
-        if (C.copyText) C.copyText(url);
-        if (C.toast) C.toast("Section link copied");
+        const sec = document.getElementById(a.hash.slice(1));
+        history.replaceState(null, "", a.hash);
+        sec.scrollIntoView();
+        C.toast(await C.copyText(location.href) ? "Section link copied" : "Copy failed");
       };
     });
 
-    if (!window.__lecKeys) {
-      window.__lecKeys = true;
-      document.addEventListener("keydown", (e) => {
-        if (C.isPaletteOpen && C.isPaletteOpen()) return;
-        const tag = (e.target.tagName || "").toLowerCase();
-        if (tag === "input" || tag === "select" || tag === "textarea" || e.target.isContentEditable) return;
-        if (e.metaKey || e.ctrlKey || e.altKey) return;
-        const cur = parseInt(new URLSearchParams(location.search).get("id"), 10);
-        if (e.key === "[") { goLec(C.lecStep(cur, -1)); e.preventDefault(); }
-        else if (e.key === "]") { goLec(C.lecStep(cur, 1)); e.preventDefault(); }
-      });
-    }
-  }
-
-  // ---- TOC scrollspy ----
-  function setupScrollSpy() {
-    const links = Array.from(document.querySelectorAll("#tocnav a"));
-    const map = {};
-    links.forEach(a => map[a.dataset.sec] = a);
-    const targets = links.map(a => document.getElementById(a.dataset.sec)).filter(Boolean);
-    if (!("IntersectionObserver" in window) || !targets.length) return;
-    const obs = new IntersectionObserver((entries) => {
-      entries.forEach(e => {
-        if (e.isIntersecting) {
-          links.forEach(a => a.classList.remove("active"));
-          if (map[e.target.id]) map[e.target.id].classList.add("active");
-        }
-      });
-    }, { rootMargin: "-15% 0px -70% 0px", threshold: 0 });
-    targets.forEach(t => obs.observe(t));
+    C.onStepKeys(by => goLec(C.lecStep(id, by)));
   }
 
   document.addEventListener("DOMContentLoaded", render);

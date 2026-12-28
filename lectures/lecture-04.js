@@ -46,7 +46,7 @@ registerLecture({
           "p": "Expanding gives \\(y_t = \\sum_{i=1}^{t} (q_t^\\top k_i) v_i^\\top\\): all past pairs live in one fixed matrix instead of a growing KV cache. This gives a <strong>parallel/recurrent duality</strong>: training runs in parallel via causally masked or chunkwise matmuls on GPUs, while decoding updates \\(S_t\\) in \\(O(1)\\) time and constant memory per token. Multiplying \\(S_{t-1}\\) by a fixed scalar decay \\(\\gamma\\) gives RetNet."
         },
         {
-          "p": "<strong>MiniMax M1</strong> tested this at scale with a <strong>7:1 hybrid</strong> (7 linear 'Lightning' layers per full softmax layer) plus MoE, using ~25% of DeepSeek-R1's FLOPs at 100K–128K generation length. Its successor, MiniMax M2, returned to full attention."
+          "p": "<strong>MiniMax M1</strong> tested this at scale with a <strong>7:1 hybrid</strong> (7 linear 'Lightning' layers per full softmax layer) plus MoE, using ~25% of DeepSeek-R1's FLOPs at 100K–128K generation length. MiniMax M2 then returned to full attention, and M3 (June 2026) moved to sparse attention, covered in the next section."
         },
         {
           "callout": "Dropping softmax is the lossy step: linear attention does <strong>not</strong> compute the same function as softmax attention. Once softmax is removed, nothing else is lost: the causally masked parallel training form and the recurrent form \\(S_t = S_{t-1} + k_t v_t^\\top\\) produce identical outputs.",
@@ -268,7 +268,7 @@ registerLecture({
           "kind": "note"
         },
         {
-          "callout": "The name 'expert' suggests human domains like medicine or law, yet routing is often shallower. Mixtral's authors observed specialization mainly around syntax such as code indentation and punctuation. OLMoE did find experts aligned with distinctive domains like arXiv papers, and suggests Mixtral's weaker domain specialization may reflect initialization from a single dense checkpoint.",
+          "callout": "The name 'expert' suggests human domains like medicine or law, yet routing is often shallower. Mixtral's authors saw no obvious pattern by topic, while code indentation always went to the same experts. OLMoE did find experts aligned with distinctive domains like arXiv papers, and suggests Mixtral's weaker domain specialization may reflect initialization from a single dense checkpoint.",
           "kind": "insight"
         }
       ]
@@ -579,7 +579,7 @@ registerLecture({
   "takeaways": [
     "Without softmax, \\((QK^\\top)V\\) rewrites as \\(Q(K^\\top V)\\), cutting multiply-adds from \\(n^2(d_k+d_v)\\) to \\(2 n d_k d_v\\) (\\(n/d\\) speedup) and giving a parallel-training / fixed-state-decoding duality.",
     "Mamba-2 fades state with an input gate \\(\\gamma_t = f(x_t)\\); Gated DeltaNet adds \\(\\beta_t\\) to erase along \\(k_t\\) before writing \\(v_t\\). Both gates depend only on \\(x_t\\), keeping training parallel.",
-    "Fixed states lose exact recall as keys pile up. Models either use hybrids (MiniMax M1 7:1, Qwen 3.5 3:1, Nemotron 3 Nano) or DSA (cheap FP8 indexer + top-\\(k\\) exact attention); MiniMax M2 returned to full attention.",
+    "Fixed states lose exact recall as keys pile up. Models either use hybrids (MiniMax M1 7:1, Qwen 3.5 3:1, Nemotron 3 Nano) or DSA (cheap FP8 indexer + top-\\(k\\) exact attention); MiniMax M2 returned to full attention, and M3 went sparse.",
     "MoE replaces the dense FFN with \\(N\\) experts and a top-\\(k\\) router, decoupling capacity (\\(\\propto N\\)) from FLOPs (\\(\\propto k\\)), while weight VRAM still scales with all \\(N\\) stored experts.",
     "Token-choice top-\\(k\\) dominates and collapses without balancing. Switch's loss \\(\\alpha N\\sum_i f_i P_i\\) pushes busy experts down via \\(\\frac{\\alpha N}{T} f_i\\); DeepSeek-V3 shifts selection with online biases \\(b_i\\) instead.",
     "Expert parallelism pays two bandwidth-bound all-to-all exchanges per layer. MegaBlocks removes capacity drops, LatentMoE compresses sent activations, and an fp32 router plus z-loss stabilizes training.",
@@ -621,6 +621,10 @@ registerLecture({
     {
       "label": "MiniMax 2025 — Why Did MiniMax M2 End Up as a Full Attention Model?",
       "url": "https://www.minimax.io/news/why-did-m2-end-up-as-a-full-attention-model"
+    },
+    {
+      "label": "MiniMax 2026 — MiniMax M3 (sparse attention)",
+      "url": "https://www.minimax.io/blog/minimax-m3"
     },
     {
       "label": "Shazeer et al. 2017 — Outrageously Large Neural Networks (sparsely-gated MoE)",

@@ -61,7 +61,7 @@ registerLecture({
           ]
         },
         {
-          "p": "Websites are also withdrawing consent. The <strong>Consent in Crisis</strong> study (Longpre et al., 2024) checked the sites behind C4, RefinedWeb, and Dolma. In about one year, up to April 2024, new <code>robots.txt</code> rules fully closed off about 5% of all tokens in C4, and 28% of the tokens from its most important, actively maintained sites. There is a practical reason besides copyright: aggressive crawlers slow a site down and raise its hosting bill."
+          "p": "Websites are also withdrawing consent. The <strong>Consent in Crisis</strong> study (Longpre et al., 2024) checked the sites behind C4, RefinedWeb, and Dolma. In about one year, up to April 2024, new <code>robots.txt</code> rules fully closed off, to at least one major AI crawler, about 5% of all tokens in C4 and 28% of the tokens from its most important, actively maintained sites. There is a practical reason besides copyright: aggressive crawlers slow a site down and raise its hosting bill."
         },
         {
           "callout": "<strong>Shadow libraries</strong> such as Library Genesis (~4M books in 2019), Sci-Hub (~88M papers in 2022), Z-Library, and Anna's Archive offer copyrighted books and papers without permission. They are one download away, which made them tempting for training. They are also where the largest legal bill so far came from, as the next section shows.",

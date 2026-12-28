@@ -50,7 +50,7 @@ Three more ideas support either route. **WSD (warmup–stable–decay)** schedul
 Because cosine schedules tie the entire curve to a fixed terminal horizon $T$, early checkpoints from a long cosine run are not valid scaling-law data points. **WSD** breaks the schedule into three phases:
 1. **Warmup:** Linear ramp to peak LR over a fixed step count.
 2. **Stable:** Long plateau at constant peak LR.
-3. **Decay:** Short drop in LR. MiniCPM found 10% of the tokens sufficient and 2.5% too short. MiniCPM and DeepSeek both report matching cosine's final loss.
+3. **Decay:** Short drop in LR. MiniCPM found 10% of the tokens sufficient and 2.5% too short. MiniCPM and DeepSeek both report matching cosine's final loss. Kimi K3 (2026, [arXiv:2607.24653](https://arxiv.org/abs/2607.24653)) tuned each schedule separately, found cosine consistently better, and returned to it. GLM-4.5 ([arXiv:2508.06471](https://arxiv.org/abs/2508.06471)) also chose cosine.
 
 **Why it cuts sweep cost from $O(n^2)$ toward $O(n)$:** Train *one* long warmup+stable trunk, save checkpoints along the plateau, and branch short decay tails at each target token budget $D_i$. *Worked check:* five budgets of 20–100B tokens cost 300B with cosine and 90B + 30B = 120B with WSD. The decay is also a natural place for higher-quality data. **Costs:** checkpoints must be decayed before they can be compared, and the decay's length and shape are extra choices.
 

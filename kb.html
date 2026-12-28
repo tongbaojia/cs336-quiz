@@ -11,7 +11,6 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 </head>
 <body data-progress="1">
 <header class="sitebar-wrap">
@@ -43,12 +42,12 @@
     <nav id="kbNav" aria-label="Knowledge Base documents"></nav>
   </aside>
   <main class="kb-main">
-    <div class="kb-mobile-bar" id="kbMobileBar">
+    <div class="kb-mobile-bar">
       <label class="kb-mobile-lbl" for="kbMobileSelect">Doc</label>
       <select class="kb-mobile-select" id="kbMobileSelect" aria-label="Select Knowledge Base document"></select>
-      <button type="button" class="btn kb-mobile-filter-btn" id="kbMobileToggle" aria-expanded="false">Search</button>
+      <button type="button" class="btn" id="kbMobileToggle" aria-expanded="false" aria-controls="kbSide">Search</button>
     </div>
-    <div id="kbView"></div>
+    <div id="kbView" tabindex="-1"></div>
   </main>
   <aside class="kb-toc" id="kbToc" aria-label="On this page"></aside>
 </div>

@@ -44,7 +44,7 @@ You cannot train directly on live servers (`curl https://cs336.stanford.edu/`). 
 - **Authentication / walled gardens:** login or paywalls (Facebook, X, LinkedIn, NYTimes).
 - **Technical restrictions:** voluntary `robots.txt`, Cloudflare/CAPTCHA bot blocking, IP/country blocks, rate limits.
 - **Legal restrictions:** Terms of Service (ToS) and copyright.
-- **Decline of consent** ([Longpre et al., 2024](https://arxiv.org/abs/2407.14933)): in about one year, up to April 2024, new `robots.txt` rules fully restricted about 5% of all C4 tokens and 28% of the tokens from its most critical, actively maintained sites.
+- **Decline of consent** ([Longpre et al., 2024](https://arxiv.org/abs/2407.14933)): in about one year, up to April 2024, new `robots.txt` rules fully restricted about 5% of all C4 tokens and 28% of the tokens from its most critical, actively maintained sites. "Fully restricted" means closed to at least one of the main AI crawlers.
 - **Crawler load:** impolite crawlers degrade service and raise hosting costs independent of copyright.
 - **Shadow libraries:** LibGen (~4M books, 2019), Sci-Hub (~88M papers, 2022), Z-Library, Anna's Archive. They offer copyrighted works without permission. In *Bartz v. Anthropic* the court held that building a permanent library from such copies was not fair use.
 

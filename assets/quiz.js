@@ -1,5 +1,5 @@
 /* CS336 Companion — embedded quiz engine.
-   mountQuiz(rootEl, lectureId, questions, onChange): renders a self-contained quiz that
+   mountQuiz(rootEl, lectureId, questions): renders a self-contained quiz that
    persists the attempt + latest score to progress, with Exam/Practice modes.
    Options are shuffled per attempt; saved answers always hold the original option index. */
 (function () {
@@ -26,7 +26,7 @@
   }
   const newSeed = () => Math.floor(Math.random() * 4294967296);
 
-  function mountQuiz(root, lecId, questions, onChange) {
+  function mountQuiz(root, lecId, questions) {
     const TOTAL = questions.length;
     const sig = C.quizSig(questions);
     const prevQuiz = (C.getLec(lecId).quiz) || {};
@@ -52,7 +52,6 @@
       });
       delete quiz.best;
       C.setLec(lecId, { quiz });
-      if (onChange) onChange();
     }
     function countAnswered() { return questions.filter(q => state.answers[q.id] !== undefined).length; }
     function countCorrect() { return questions.filter(q => state.answers[q.id] === q.answer).length; }
@@ -197,5 +196,5 @@
     render();
   }
 
-  window.CS336.mountQuiz = mountQuiz;
+  C.mountQuiz = mountQuiz;
 })();

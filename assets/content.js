@@ -8,8 +8,8 @@
      { math: "block tex (no $$)" }
      { table: { head: ["A","B"], rows: [["1","2"], ...] } }
      { quote: "html", cite?: "source" }
-     { chart: "name" }   an interactive graph from charts.js, drawn by mountCharts()
-     { anim: "name" }    a step-by-step animation from anims.js, drawn by mountAnims()
+     { chart: "name" }   an interactive graph from charts/, drawn by mountCharts()
+     { anim: "name" }    a step-by-step animation from anims/, drawn by mountAnims()
 */
 (function () {
   "use strict";

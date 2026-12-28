@@ -532,10 +532,10 @@ registerLecture({
         "the network card at each end",
         "the CPU's copies and packet handling",
         "the switches between the two nodes",
-        "the need for both ranks to take part"
+        "the PCIe link from GPU to network card"
       ],
       "answer": 1,
-      "explain": "With RDMA the network card reads and writes GPU memory directly. With ordinary Ethernet the CPU copies the data to a kernel buffer, builds TCP packets and copies those to the card."
+      "explain": "With RDMA the network card reads and writes GPU memory directly. With ordinary Ethernet the CPU copies the data to a kernel buffer, builds TCP packets and copies those to the card. The data still crosses PCIe, both network cards and the switches."
     },
     {
       "id": 7,

@@ -43,7 +43,7 @@ Context windows expanded from 512 (GPT-1) and 2K (GPT-3) to 1M+ (Gemini 1.5) and
 - **Linear attention via associativity** (Shen et al. 2018; Katharopoulos et al. 2020 for kernel feature maps): write $\mathrm{Attn}(Q, K, V) = \rho(QK^\top)V$ with $Q, K \in \mathbb{R}^{n\times d_k}$, $V \in \mathbb{R}^{n\times d_v}$. Dropping row-wise softmax ($\rho = \mathrm{id}$) allows reordering $(QK^\top)V = Q(K^\top V)$, reducing multiply-adds from $n^2 d_k + n^2 d_v$ to $2 n d_k d_v$ (an $n/d$ speedup when $d_k = d_v = d$, e.g., $1{,}000\times$ at $n=128\text{K}, d=128$).
 - **Parallel/recurrent duality:** Causally accumulating $S_t = S_{t-1} + k_t v_t^\top$ with readout $y_t = q_t^\top S_t$ gives a fixed $d_k \times d_v$ fast-weight memory. Training uses the causally masked or chunkwise parallel matrix form on GPUs; autoregressive decoding updates $S_t$ in $O(1)$ per token with constant state size. Adding a fixed scalar decay $\gamma S_{t-1}$ gives **RetNet**.
 - **Critical qualification:** Dropping softmax is the lossy architectural change; once dropped, the causal parallel form and recurrent form are exact duals.
-- **Example — MiniMax M1** (and MiniMax-Text-01): 7:1 hybrid (7 Lightning/linear layers per 1 full softmax layer) + MoE; generation FLOPs scale nearly linearly, using ~25% of DeepSeek-R1's FLOPs at 100K–128K generation length. MiniMax later returned to full attention in **MiniMax M2** after finding multi-hop reasoning deficits at large scale and less mature linear-attention software.
+- **Example — MiniMax M1** (and MiniMax-Text-01): 7:1 hybrid (7 Lightning/linear layers per 1 full softmax layer) + MoE; generation FLOPs scale nearly linearly, using ~25% of DeepSeek-R1's FLOPs at 100K–128K generation length. MiniMax later returned to full attention in **MiniMax M2** after finding multi-hop reasoning deficits at large scale and less mature linear-attention software; [M3](https://www.minimax.io/blog/minimax-m3) (June 2026) moved to block-sparse attention.
 
 ### 3.2 Gated Recurrences, Hybrids & DeepSeek Sparse Attention (DSA)
 Plain linear attention only adds to $S_t$, so old entries never decay or get overwritten.
@@ -65,7 +65,7 @@ Plain linear attention only adds to $S_t$, so old entries never decay or get ove
 | **DSA (sparse)** | Cheap $O(n^2)$ index + $O(n k d)$ | Full KV cache | Post-hoc adaptable; DeepSeek-V3.2, GLM-5 |
 
 ### 3.3 MoE Anatomy & Routing Variants
-Almost all production MoEs replace the **FFN/MLP** sublayer (routing attention heads, as in ModuleFormer/JetMoE, is rare and harder to stabilize). Observed expert specialization varies: Mixtral's routing aligned mainly with syntax (indentation, punctuation), whereas OLMoE found domain-specialized experts (e.g., arXiv) and notes Mixtral's weaker domain specialization may reflect sparse upcycling from a single dense model.
+Almost all production MoEs replace the **FFN/MLP** sublayer (routing attention heads, as in ModuleFormer/JetMoE, is rare and harder to stabilize). Observed expert specialization varies: Mixtral's routing showed no obvious pattern by topic but some by syntax (code indentation always went to the same experts), whereas OLMoE found domain-specialized experts (e.g., arXiv) and notes Mixtral's weaker domain specialization may reflect sparse upcycling from a single dense model.
 
 Three axes vary across MoE designs: **routing function**, **expert size/count**, and **training objective**.
 

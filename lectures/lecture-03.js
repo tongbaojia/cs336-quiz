@@ -85,14 +85,14 @@ registerLecture({
           "anim": "prepost"
         },
         {
-          "p": "Real gradients show the same picture. Xiong et al. (2020) measured 6-layer models at initialization. With post-norm, the FFN gradient is below 0.1 in layer 1 and about 1.25 in layer 6; with pre-norm, all layers sit near 0.2. Salazar and Nguyen (2019) also saw more gradient spikes with post-norm during training. Pre-norm was first sold as a way to drop learning-rate warmup. Today it is used for stability and larger learning rates, and large runs still warm up."
+          "p": "Real gradients show the same picture. Xiong et al. (2020) measured 6-layer models at initialization. With post-norm, the FFN gradient is below 0.1 in layer 1 and about 1.25 in layer 6; with pre-norm, all layers sit near 0.2. Nguyen and Salazar (2019) also saw more gradient spikes with post-norm during training. Pre-norm was first sold as a way to drop learning-rate warmup. Today it is used for stability and larger learning rates, and large runs still warm up."
         },
         {
           "callout": "Keeping the norm off the residual path is the one thing almost everyone agrees on. BERT was post-norm, and OPT-350M is the odd exception among later models.",
           "kind": "insight"
         },
         {
-          "callout": "<strong>What pre-norm costs.</strong> Nothing rescales the stream, so it grows with depth and needs one final norm before the output head. Each new sublayer also changes it by a smaller fraction. Liu et al. (2020) blame this weak reliance on the sublayers for slightly worse final models: post-norm won 7 of the 8 translation settings where it converged. It diverged in the other 7 of 15, though, and a large run that diverges is worth nothing.",
+          "callout": "<strong>What pre-norm costs.</strong> Nothing rescales the stream, so it grows with depth and needs one final norm before the output head. Each new sublayer also changes it by a smaller fraction. Liu et al. (2020) blame this weak reliance on the sublayers for slightly worse final models: post-norm won 7 of the 8 translation settings where it converged. It diverged in the other 7 of 15, though, and a large run that diverges is worth nothing. Vanishing gradients are not the whole reason. Post-norm still diverged after the authors fixed them. They blame its heavy reliance on each sublayer, which amplifies small changes in the weights.",
           "kind": "pitfall"
         },
         {

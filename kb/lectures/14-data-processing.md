@@ -195,7 +195,7 @@ def get_prob_collision(sim, b, r):
 
 ## 9. Errata in the Official Materials
 
-- `lecture_14.py:371`: the UniMax cap omits the denominator; epochs are $p(s) \cdot \text{num\_training\_tokens} / \text{num\_tokens}(s) \le C$.
+- `lecture_14.py:371`: the UniMax cap omits the denominator; epochs are `p(s) * num_training_tokens / num_tokens(s) <= C`.
 - `lecture_14.py:401`: the comment "More mass on high quality data" was carried over from the earlier example; the line puts 0.7 on the low-quality source.
 - `lecture_14.py:126` (`phi-1`): the HumanEval comparison (12.19% vs. 17.68%) is for the paper's **350M**-parameter models, not 1.3B.
 - Dolma's Bloom rate in the 2025 version: the script gives $10^{-15}$ for paragraph dedup. Dolma's [published configs](https://github.com/allenai/dolma/tree/main/configs) use $10^{-6}$ for paragraph and document dedup and $10^{-15}$ for removing test data.

@@ -420,7 +420,7 @@ registerLecture({
           "chart": "evalmargin"
         },
         {
-          "p": "The test itself can also be broken. Audits for wrong labels and unclear task descriptions led to cleaned-up versions such as <strong>SWE-bench Verified</strong> and the <strong>Platinum</strong> benchmarks. Agent benchmarks are harder to check: with weak unit tests, an agent can pass without solving the task. Tools such as <strong>Docent</strong> have a language model read the agent's logs to find broken tests and shortcuts."
+          "p": "The test itself can also be broken. Audits for wrong labels and unclear task descriptions led to cleaned-up versions such as <strong>SWE-bench Verified</strong> and the <strong>Platinum</strong> benchmarks. Cleaning helps, but it is never finished: in February 2026 OpenAI stopped reporting SWE-bench Verified, because at least 59% of 138 hard problems it audited were faulty and leading models could recall some of the original fixes. Agent benchmarks are harder to check: with weak unit tests, an agent can pass without solving the task. Tools such as <strong>Docent</strong> have a language model read the agent's logs to find broken tests and shortcuts."
         },
         {
           "h": "Test-time compute and the rules of the game"
@@ -436,7 +436,7 @@ registerLecture({
           "chart": "voting"
         },
         {
-          "p": "<strong>What works today:</strong> serious evaluations combine three things: agent tasks with checkable results (SWE-bench Verified, Terminal-Bench), tasks from real work or kept fresh or private (GDPval, LiveCodeBench, internal repositories), and a review of the agent logs to catch broken tests. Before trusting any score, ask what it is for and what exactly was scored."
+          "p": "<strong>What works today:</strong> serious evaluations combine three things: agent tasks with checkable results (Terminal-Bench, bug fixes graded by unit tests), tasks from real work or kept fresh or private (GDPval, LiveCodeBench, internal repositories), and a review of the agent logs to catch broken tests. Before trusting any score, ask what it is for and what exactly was scored."
         },
         {
           "p": "It can serve a purchase, a research claim about capability, a policy judgment about benefits and harms, or feedback for the next model. What was scored can be a method, a model, or a whole agent:"
@@ -462,7 +462,7 @@ registerLecture({
               [
                 "<strong>Agent (+ scaffold)</strong>",
                 "Container, tools, and time or token budget",
-                "SWE-bench Verified, Terminal-Bench, CyBench, MLE-bench. Shows whether the whole system finishes the task"
+                "SWE-bench, Terminal-Bench, CyBench, MLE-bench. Shows whether the whole system finishes the task"
               ]
             ]
           }
@@ -737,7 +737,7 @@ registerLecture({
         "Majority voting cannot be applied to numeric answers",
         "Forty samples are too noisy to form a stable majority",
         "The two scores used different test-time compute budgets",
-        "Method comparisons have to use the same pretraining corpus",
+        "Method comparisons have to use the same pretraining corpus"
       ],
       "answer": 2,
       "explain": "Majority voting buys accuracy with extra compute: 40 samples cost about 40 times as much as one. The rival might do as well with the same budget. Sharing a pretraining corpus matters when comparing training methods, but this is a claim about two finished models."

@@ -15,7 +15,7 @@
     { id: 7,  unit: "Systems",      type: "exec",   title: "Parallelism in Code",                by: "Percy Liang",      topics: ["collectives", "torch.distributed", "data/tensor/pipeline"], kicker: "Four people, four cards, and only notes to pass." },
     { id: 8,  unit: "Systems",      type: "slides", title: "Parallelism at Scale",               by: "Tatsu Hashimoto",  topics: ["ZeRO & FSDP", "network topology", "3D parallelism"], kicker: "Stop keeping copies that nobody needs." },
     { id: 9,  unit: "Scaling laws", type: "slides", title: "Scaling Laws (Basics)",              by: "Tatsu Hashimoto",  topics: ["power laws", "Chinchilla", "IsoFLOP"], kicker: "10,000 GPUs, one month, one try. How big a model?" },
-    { id: 10, unit: "Systems",      type: "exec",   title: "Inference",                          by: "Percy Liang",      topics: ["prefill/decode", "KV cache", "speculative decoding"], kicker: "First you carry the weights, then you carry the notes." },
+    { id: 10, unit: "Systems",      type: "exec",   title: "Inference",                          by: "Percy Liang",      topics: ["prefill/decode", "KV cache", "speculative decoding"], kicker: "First you carry the weights, then you carry the luggage." },
     { id: 11, unit: "Scaling laws", type: "slides", title: "Scaling Laws (Details)",             by: "Tatsu Hashimoto",  topics: ["WSD", "μP", "Muon", "data-constrained"], kicker: "Which way each knob turns, and whether the comparison was fair." },
     { id: 12, unit: "Data",         type: "exec",   title: "Evaluation",                         by: "Percy Liang",      topics: ["perplexity", "MMLU", "arenas", "agent benchmarks"], kicker: "One model, one exam, three different scores." },
     { id: 13, unit: "Data",         type: "exec",   title: "Data I — Sources & Datasets",        by: "Percy Liang",      topics: ["Common Crawl", "copyright", "corpora"], kicker: "Follow one recipe from the web into a model." },
@@ -65,8 +65,8 @@
 
   function lectureMeta(id) { return LECTURE_META[id] || null; }
 
-  // Lightweight index of all Knowledge Base documents so Command Palette (⌘K)
-  // works across every page even when assets/kb-data.js is not loaded.
+  // Every Knowledge Base document, in reading order: the notes page builds its sidebar from this, and the
+  // command palette searches it on pages that don't load assets/kb-data.js.
   const KB_CATALOG = [
     { path: "big-picture.md",                         label: "Big Picture",                  group: "Overview & Maps", keywords: "whole stack map themes overview architecture" },
     { path: "dependency-graph.md",                    label: "Dependency Graph",             group: "Overview & Maps", keywords: "dag prerequisites connections graph" },
@@ -119,9 +119,9 @@
   // Simplified-Chinese strings for the book view (technical terms kept in English).
   const BOOK_ZH = {
     titles: {
-      1: "概览与分词", 2: "PyTorch 与资源核算", 3: "架构与超参数", 4: "注意力替代方案与混合专家 (MoE)",
+      1: "概览与分词", 2: "PyTorch 与资源核算", 3: "架构与超参数", 4: "注意力替代方案与混合专家（MoE）",
       5: "GPU 与 TPU", 6: "Kernel 与 Triton", 7: "并行 · 代码篇", 8: "并行 · 规模篇",
-      9: "Scaling Laws · 基础", 10: "推理", 11: "Scaling Laws · 细节", 12: "评估",
+      9: "Scaling Laws · 基础", 10: "推理服务", 11: "Scaling Laws · 细节", 12: "评估",
       13: "数据 I · 来源与数据集", 14: "数据 II · 过滤、去重与混合", 15: "中期训练与后训练 · SFT 与 RLHF",
       16: "可验证奖励的强化学习", 17: "多模态模型", 20: "从零实现策略梯度", 18: "全栈推理创新（Dan Fu 特邀）",
     },
@@ -129,7 +129,7 @@
       1: "机器只认数字。什么东西配得上一个编号？", 2: "每个参数、每个 token 六次运算，再加一张餐巾纸。", 3: "信号怎样活着穿过八十层。",
       4: "记笔记，或者查索引；馆员也只问几位。", 5: "世界上最快的厨师，配一个慢吞吞的帮工。", 6: "同样的算术，十一倍的时间。时间花到哪儿去了？",
       7: "四个人，四张卡片，只能传纸条。", 8: "没人需要的抄本，就别留了。", 9: "一万块 GPU，一个月，一次机会。模型该做多大？",
-      10: "先搬权重，再搬笔记。", 11: "旋钮往哪边拧，比较又公不公平。", 12: "一个模型，一份试卷，三个分数。",
+      10: "先搬权重，再搬行李。", 11: "旋钮往哪边拧，比较又公不公平。", 12: "一个模型，一份试卷，三个分数。",
       13: "跟着一份菜谱，从网上走进模型。", 14: "把「好」是什么写下来。你会发现写不出来。", 15: "它知道巴黎，却不知道你在问它。",
       16: "找一位讨好不了的裁判。", 17: "怎样用 576 张卡片描述一张照片。", 20: "单元测试没有斜率，那对什么求导？", 18: "修好最慢的地方，慢的地方就搬家。",
     },
@@ -137,8 +137,8 @@
       "I":   { name: "基础",            blurb: "模型读的是什么，训练要花多少，一个 block 是怎么搭起来的。" },
       "II":  { name: "机器",            blurb: "把力气花在用得着的地方，再看看干活的芯片。" },
       "III": { name: "规模",            blurb: "把一件活分给几千块芯片，为只能训练一次的模型定尺寸，再把它拿出来给人用。" },
-      "IV":  { name: "如何判断它是否奏效", blurb: "一个分数量到了什么，又漏掉了什么。" },
-      "V":   { name: "数据",            blurb: "文本从哪儿来，又由谁决定留下哪些。" },
+      "IV":  { name: "怎么知道它管不管用", blurb: "一个分数量到了什么，又漏掉了什么。" },
+      "V":   { name: "数据",            blurb: "文本从哪儿来，又凭什么决定留下哪些。" },
       "VI":  { name: "对齐与多模态",    blurb: "让模型回答你，让它去解程序能检查的题，再让它看图。" },
       "VII": { name: "前沿",            blurb: "许许多多人同时来用这个模型，会发生什么。" },
     },
@@ -176,7 +176,6 @@
   }
   function getEssay(id) { return window.ESSAYS[id] || null; }
   function getEssayZh(id) { return window.ESSAYS_ZH[id] || null; }
-  function hasEssay(id) { return !!window.ESSAYS[id]; }
 
   function catalogEntry(id) { return CATALOG.find(c => c.id === id) || null; }
   function hasContent(id) { return !!window.LECTURES[id]; }
@@ -194,9 +193,10 @@
   // ---- progress (localStorage) ----
   const PKEY = "cs336_companion_v1";
   const LEC_2025 = { 7: 8, 8: 7, 17: 20 };
+  let unsaved = null; // progress that storage refused, kept until the page closes
   function loadProgress() {
-    let p = null;
-    try { p = JSON.parse(localStorage.getItem(PKEY)); } catch (e) {}
+    let p = unsaved;
+    try { p = p || JSON.parse(localStorage.getItem(PKEY)); } catch (e) {}
     if (!p || !p.lectures) return { lectures: {}, edition: 2026 };
     // Saves from before the site moved to 2026 numbering: carry each record to the lecture's new number.
     if (p.edition !== 2026) {
@@ -206,7 +206,7 @@
     }
     return p;
   }
-  function saveProgress(p) { try { localStorage.setItem(PKEY, JSON.stringify(p)); } catch (e) {} }
+  function saveProgress(p) { try { localStorage.setItem(PKEY, JSON.stringify(p)); unsaved = null; } catch (e) { unsaved = p; } }
   function getLec(id) {
     const p = loadProgress();
     return p.lectures[id] || { read: false, quiz: null };
@@ -247,7 +247,7 @@
   }
 
   // small util: escape + math render hook
-  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   function renderMath(el) {
     if (window.renderMathInElement) {
       try {
@@ -265,10 +265,10 @@
   }
 
   Object.assign(window.CS336, {
-    CATALOG, UNITS, UNIT_CLASS, UNIT_KB, LECTURE_META, KB_CATALOG, BOOK_PARTS, BOOK_ZH,
-    registerLecture, registerEssay, registerEssayZh, getEssay, getEssayZh, hasEssay, catalogEntry, lectureMeta, hasContent,
+    CATALOG, UNITS, UNIT_CLASS, UNIT_KB, KB_CATALOG, BOOK_PARTS, BOOK_ZH,
+    registerLecture, registerEssay, registerEssayZh, getEssay, getEssayZh, catalogEntry, lectureMeta, hasContent,
     lecNum, lecCode, lecName, lecStep,
-    loadProgress, saveProgress, getLec, setLec, resetProgress,
+    getLec, setLec, resetProgress,
     hash, quizSig, quizLast, quizTotal, esc, renderMath,
   });
   // convenience globals for data files

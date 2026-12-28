@@ -182,10 +182,13 @@ registerLecture({
           "lang": "python"
         },
         {
-          "math": "\\text{latency} = \\frac{\\text{weight bytes} + B \\cdot \\text{KV bytes}}{\\text{memory bandwidth}}, \\qquad \\text{throughput} = \\frac{B}{\\text{latency}}"
+          "math": "\\text{latency} = \\frac{\\text{weight bytes} + B \\cdot \\text{KV bytes}}{\\text{memory bandwidth}}"
         },
         {
-          "p": "Instantiate this on <strong>Llama 2 13B</strong> (\\(S{=}1024, D{=}5120, F{=}13824, N{=}K{=}40, H{=}128, L{=}40, V{=}32000\\)) on one H100 (80 GB HBM, 3.35 TB/s). Parameters are 13.015B (26.03 GB in BF16), and each 1,024-token sequence adds 0.84 GB of KV cache (819,200 bytes per token):"
+          "math": "\\text{throughput} = \\frac{B}{\\text{latency}}"
+        },
+        {
+          "p": "Instantiate this on <strong>Llama 2 13B</strong> (\\(S{=}1024\\), \\(D{=}5120\\), \\(F{=}13824\\), \\(N{=}K{=}40\\), \\(H{=}128\\), \\(L{=}40\\), \\(V{=}32000\\)) on one H100 (80 GB HBM, 3.35 TB/s). Parameters are 13.015B (26.03 GB in BF16), and each 1,024-token sequence adds 0.84 GB of KV cache (819,200 bytes per token):"
         },
         {
           "table": {

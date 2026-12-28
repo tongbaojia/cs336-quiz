@@ -3,10 +3,10 @@ registerEssay(8, {
   "read": 3,
   "blocks": [
     {
-      "p": "Sixty-four people work on the same calculation, and each keeps a complete copy of the same notebook. The copies are identical by design. Doesn't that seem a waste of notebooks?"
+      "p": "Sixty-four people share the work of one long calculation, and each keeps a complete copy of the same notebook. The copies are identical by design. Doesn't that seem a waste of notebooks?"
     },
     {
-      "p": "That's data parallelism, and in memory terms it is absurd. Take a model of 7.5 billion parameters on 64 GPUs. Weights and gradients in 16-bit take 4 bytes per parameter, and the optimizer's records take another 12: a full-precision master copy and Adam's two running averages. That's 120 GB on <em>every</em> GPU, more than an H100 holds. And three quarters of it is optimizer records that nobody looks at except in the single moment when the weights are updated."
+      "p": "That's data parallelism, and in memory terms it is absurd. Take a model of 7.5 billion parameters on 64 GPUs. Weights and gradients in 16-bit take 4 bytes per parameter, and the optimizer's records take another 12: a full-precision master copy and Adam's two running averages. (These are the 16 bytes of chapter 2, split differently.) That's 120 GB on <em>every</em> GPU, more than an H100 holds. And three quarters of it is optimizer records that nobody looks at except in the single moment when the weights are updated."
     },
     {
       "p": "So cut the records into 64 pieces and give each GPU one. But then who can do the update? You can only update a weight if you know its total gradient. Go back to the people passing cards. Halfway through the all-reduce, each person has the finished total for one column. That is exactly what's needed! Let each GPU stop there, update its own slice, and then, in the second half, send around the new <em>weights</em> instead of the gradients. They are the same size, so the traffic is the same to the last byte. The memory per GPU goes from 120 GB to 31.4 GB:"
@@ -36,7 +36,7 @@ registerEssay(8, {
       "p": "That tidy picture is getting harder to keep. A big mixture-of-experts model has to mail words to their experts in every layer, all-to-all, and has too many experts to fit in one box. The chatty traffic <em>must</em> go outside. So the current work is on hiding it: DeepSeek-V4, for example, uses one large kernel that computes on the words that have arrived while the others are still in the mail."
     },
     {
-      "p": "And with this many machines, something is always broken. That Llama run was interrupted 419 times in 54 days, about once every three hours. If your plan needs 16,384 chips to work perfectly for two months, you don't have a plan. Saving often and restarting fast are part of the design."
+      "p": "And with this many machines, something is always broken. Over one stretch of 54 days, that Llama run was unexpectedly interrupted 419 times, about once every three hours. If your plan needs 16,384 chips to work perfectly for two months, you don't have a plan. Saving often and restarting fast are part of the design."
     },
     {
       "callout": "Look for the copies nobody needs, and for the waits that could be spent working. When you can't avoid talking, talk over the fastest wire you have.",

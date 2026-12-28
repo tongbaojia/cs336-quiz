@@ -115,7 +115,7 @@ registerLecture({
           "chart": "wsdsweep"
         },
         {
-          "p": "During the stable phase WSD looks worse than cosine; after the decay it matches it. DeepSeek uses steps in place of a smooth decay: constant LR for 80% of the tokens, 31.6% of the peak until 90%, and 10% of the peak after that. It also reports a final loss on par with cosine."
+          "p": "During the stable phase WSD looks worse than cosine; in MiniCPM's tests, it catches up after the decay. DeepSeek uses steps in place of a smooth decay: constant LR for 80% of the tokens, 31.6% of the peak until 90%, and 10% of the peak after that. It also reports a final loss on par with cosine. Later reports favor cosine for the final run. GLM-4.5 (2025) chose it after early WSD models scored lower on benchmarks. Kimi K3 (2026) tuned the learning rate and batch size separately for each schedule, and cosine's final loss was consistently lower."
         },
         {
           "table": {
@@ -133,7 +133,7 @@ registerLecture({
               [
                 "<strong>WSD</strong> (MiniCPM, Kimi K2; stepped in DeepSeek)",
                 "One shared run serves every budget. Training can continue from any checkpoint before the decay.",
-                "Checkpoints must be decayed before they can be compared. Decay length and shape are extra choices. LR rules fitted with cosine may not carry over."
+                "Checkpoints must be decayed before they can be compared. Decay length and shape are extra choices. Lost to cosine in Kimi K3's tests. LR rules fitted with cosine may not carry over."
               ]
             ]
           }
@@ -473,7 +473,7 @@ registerLecture({
   ],
   "takeaways": [
     "<strong>The problem:</strong> learning rate, batch size, and optimizer choice drift with scale. Labs either remove the drift across width with μP (Cerebras-GPT, MiniCPM) or measure it on small runs and extrapolate (DeepSeek, Qwen, StepFun).",
-    "<strong>WSD:</strong> one constant-LR run with a ~10% decay branched off for each budget replaces one cosine run per budget, at about the same final loss. Checkpoints can be compared only after a decay.",
+    "<strong>WSD:</strong> one constant-LR run with a ~10% decay branched off for each budget replaces one cosine run per budget. MiniCPM and DeepSeek matched cosine's final loss; Kimi K3 found cosine better once each was tuned. Checkpoints can be compared only after a decay.",
     "<strong>Batch size:</strong> training at \\(B_{\\mathrm{crit}} = E_{\\min}/S_{\\min}\\) costs twice the minimum steps and twice the minimum examples. \\(B_{\\mathrm{crit}}\\) grows as the loss falls.",
     "<strong>Step Law:</strong> \\(B^*(D) = 0.58\\,D^{0.571}\\) and \\(\\eta^*(N,D) = 1.79\\,N^{-0.713}D^{0.307}\\). The learning rate rises with \\(D\\) when the batch grows too; at a fixed batch size, longer runs need a lower one.",
     "<strong>Optimizer claims:</strong> tune each optimizer separately and test at more than one size. The lead of Muon and SOAP over tuned AdamW shrank from ~1.4&times; at 130M to ~1.1&times; at 1.2B. Delphi's first recipe fitted small runs well and diverged at \\(10^{23}\\) FLOPs.",
@@ -513,6 +513,14 @@ registerLecture({
     {
       "label": "Kimi Team 2025 — Kimi K2 (MuonClip & MoE sparsity scaling)",
       "url": "https://arxiv.org/abs/2507.20534"
+    },
+    {
+      "label": "Kimi Team 2026 — Kimi K3 (cosine vs. WSD, each tuned separately)",
+      "url": "https://arxiv.org/abs/2607.24653"
+    },
+    {
+      "label": "GLM-4.5 Team 2025 — GLM-4.5 (Muon with cosine decay)",
+      "url": "https://arxiv.org/abs/2508.06471"
     },
     {
       "label": "Held 2026 — Scaling laws that extrapolate 300× past the fit (Marin / Delphi)",

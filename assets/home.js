@@ -78,12 +78,13 @@
       const cs = C.CATALOG.filter(c => c.unit === u);
       if (!cs.length) return "";
       const cards = cs.map(lectureRow).join("");
-      const unitKb = C.UNIT_KB && C.UNIT_KB[u]
+      const unitKb = C.UNIT_KB[u]
         ? `<a class="unit-kb-link" href="kb.html#doc=${encodeURIComponent(C.UNIT_KB[u])}">Unit synthesis</a>`
         : "";
       return `<section class="unit-block" data-unit-block="${C.esc(u)}"><div class="unit"><span class="unit-dot ${C.UNIT_CLASS[u]}"></span><h2>${C.esc(u)}</h2><span class="ucount">${cs.length} lecture${cs.length > 1 ? "s" : ""}</span>${unitKb}</div>${cards}</section>`;
     }).join("");
 
+    const typed = document.getElementById("lecSearch") ? document.getElementById("lecSearch").value : "";
     document.getElementById("units").innerHTML = `
       <div class="home-controls">
         <div class="unit-tabs" role="group" aria-label="Filter by unit">${unitTabs}</div>
@@ -96,15 +97,14 @@
     if (rb) rb.onclick = () => { if (confirm("Clear all reading + quiz progress?")) { C.resetProgress(); render(); } };
 
     const search = document.getElementById("lecSearch");
-    if (search) {
-      search.oninput = () => filter(search.value.trim().toLowerCase());
-      search.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && search.value) {
-          search.value = "";
-          filter("");
-        }
-      });
-    }
+    search.value = typed;
+    search.oninput = filter;
+    search.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !e.isComposing) {
+        search.value = "";
+        filter();
+      }
+    });
 
     document.querySelectorAll(".unit-tab").forEach(btn => {
       btn.onclick = () => {
@@ -114,13 +114,14 @@
           b.classList.toggle("active", isAct);
           b.setAttribute("aria-pressed", isAct);
         });
-        filter(search ? search.value.trim().toLowerCase() : "");
+        filter();
       };
     });
-    filter("");
+    filter();
   }
 
-  function filter(q) {
+  function filter() {
+    const q = document.getElementById("lecSearch").value.trim().toLowerCase();
     let visible = 0;
     document.querySelectorAll(".lcard").forEach(card => {
       const uMatch = activeUnit === "All" || card.getAttribute("data-unit") === activeUnit;
@@ -133,9 +134,10 @@
       const any = Array.from(block.querySelectorAll(".lcard")).some(c => !c.hidden);
       block.hidden = !any;
     });
-    const nr = document.getElementById("noResults");
-    if (nr) nr.hidden = visible > 0;
+    document.getElementById("noResults").hidden = visible > 0;
   }
 
   document.addEventListener("DOMContentLoaded", render);
+  // Back from a lecture can bring this page back as it was left, before the new progress.
+  window.addEventListener("pageshow", (e) => { if (e.persisted) render(); });
 })();

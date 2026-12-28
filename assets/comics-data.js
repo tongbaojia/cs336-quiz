@@ -129,8 +129,8 @@ window.CS336.COMICS = [
         "name": "04-linear",
         "title": "Keep one summary instead of every note",
         "section": "linear-attention",
-        "alt": "Left: under FULL ATTENTION, a worker holding card 4 draws arrows back to all four past cards on a long shelf. Right: under FIXED STATE, a worker drops card 4 into one wooden box labeled STATE and reads the answer from that single box.",
-        "caption": "Cards are past tokens. Standard softmax attention rereads every earlier token for each new one, so the shelf and the work grow with length. <strong>Linear attention and state-space models</strong> (such as Mamba-2 and Gated DeltaNet) fold each token into one fixed-size state box instead, trading sharp long-range lookup for constant memory per step."
+        "alt": "Left: under FULL ATTENTION, a worker holding card 4 has arrows to all four cards on a shelf. Right: under FIXED STATE, a worker drops card 4 into one wooden box labeled STATE and reads the answer from that single box.",
+        "caption": "Cards are past tokens. Standard softmax attention rereads every earlier token for each new one, so the shelf and the work grow with length. <strong>Linear attention and state-space models</strong> (such as Mamba-2 and Gated DeltaNet) fold each token into one fixed-size state box instead. Memory per step stays constant, but the box holds a blend, so an old card can't be taken back out whole."
       },
       {
         "name": "moe",
@@ -186,7 +186,7 @@ window.CS336.COMICS = [
         "title": "Fusion saves trips, not work",
         "section": "kernel-tricks",
         "alt": "Left: three workers at separate benches cut, paint and glue, and arrows show a trip from the HBM shed and back for every step. Right: the three share one bench and pass the block along, with one trip in and one trip out.",
-        "caption": "Both halves cut, paint and glue the same block. On the left each step is its own <strong>kernel</strong>, so the half-finished block goes back to HBM every time. On the right the three steps are <strong>fused</strong> into one kernel, and it stays on the bench until it is done."
+        "caption": "Both halves cut, paint and glue the same block. On the left each step is its own <strong>kernel</strong>, so the half-finished block goes back to HBM every time. On the right the three steps are <strong>fused</strong> into one kernel, and it stays on the bench until it is done. A real tensor is too big for the bench, so it passes through in small pieces."
       }
     ]
   },
@@ -249,7 +249,7 @@ window.CS336.COMICS = [
         "title": "Averaging keeps the copies identical",
         "section": "data-parallel-impl",
         "alt": "Three children start with equal towers of three gray bricks, and their data asks for 1, 2 and 3 more. Left, each adds its own amount and the towers end at 4, 5 and 6. Right, the requests are averaged to 2 and every tower ends at 5.",
-        "caption": "Each tower is one GPU's copy of the same weight, and +1, +2, +3 are the changes asked for by three slices of the batch. DDP averages the gradients with an all-reduce just before the optimizer step, so every copy makes the same move instead of drifting apart. Real gradients can also push a weight down, and the optimizer decides how far it moves."
+        "caption": "Each tower is one GPU's copy of the same weight, and +1, +2, +3 are the changes asked for by three slices of the batch. DDP averages the gradients with an all-reduce before the optimizer step, so every copy makes the same move instead of drifting apart. Real gradients can also push a weight down, and the optimizer decides how far it moves."
       },
       {
         "name": "08-strips",
@@ -277,7 +277,7 @@ window.CS336.COMICS = [
         "title": "Split the model, mind the talking",
         "section": null,
         "alt": "Three panels. A child cannot fit a big four-piece block into one small memory cubby. Four children each store one piece. Pairs of children share rooms, with thick fast arrows inside each room and one thin slow arrow between the rooms.",
-        "caption": "The big block is a model with its training state, a cubby is one GPU's memory, and a room is one machine. Links inside a machine are about 9 times faster than links between machines, so the splits that talk most stay in one room. Not every method cuts the model: plain data parallelism cuts the batch instead."
+        "caption": "The big block is a model with its training state, a cubby is one GPU's memory, and a room is one machine. On H100 machines the links inside are about 9 times faster than the links between, so the splits that talk most stay in one room. Not every method cuts the model: plain data parallelism cuts the batch instead."
       },
       {
         "name": "allreduce",
@@ -319,7 +319,7 @@ window.CS336.COMICS = [
         "title": "Every halving multiplies the data",
         "section": "data-scaling",
         "alt": "Four identical robots with stacks of 8, 4, 2 and 1 red bricks on a stone floor. Below them the data grows from 1 book to 10, 100 and 1,000 books.",
-        "caption": "Books are training data, and red bricks are the error that more data can still remove. Every halving costs the same <em>multiple</em> of data, never the same amount, and nothing gets below the stone floor. The ×10 matches an early speech model; language models improve more slowly, and ten times the data removes only about 20% of their extra error."
+        "caption": "Books are training data, and red bricks are the error that more data can still remove. Every halving costs the same <em>multiple</em> of data, never the same amount, and nothing gets below the stone floor. The ×10 matches an early speech model; language models improve more slowly, and ten times the data cuts their loss by only about 20%."
       },
       {
         "name": "09-budget",
@@ -452,7 +452,7 @@ window.CS336.COMICS = [
         "title": "Overlap sets the odds of a match",
         "section": "minhash-lsh",
         "alt": "Two children share three of five toys. Two conveyor belts show the toys in different random orders, and each child takes the first toy they own. In shuffle 1 both take the car, a match. In shuffle 2 one takes the boat and the other the kite, no match.",
-        "caption": "Each hash function is one random order of all the toys. Both children pick the same toy exactly when the first toy that either of them owns is one they both own, which happens with probability 3/5, their <strong>Jaccard similarity</strong>."
+        "caption": "A child is a document and the toys are the short word runs in it. Each hash function is one random order of all the toys. Both children pick the same toy exactly when the first toy that either of them owns is one they both own, which happens with probability 3/5, their <strong>Jaccard similarity</strong>. Two shuffles prove little; real systems use many."
       }
     ]
   },
@@ -501,28 +501,28 @@ window.CS336.COMICS = [
         "title": "Pictures become tokens too",
         "section": null,
         "alt": "Three panels. Left: a framed mountain picture is sliced into four square patch tiles. Middle: a wooden projector box turns the four picture tiles into four blue bricks beside two yellow word cards. Right: the blue robot reads the single row of bricks and cards and answers MOUNTAIN.",
-        "caption": "A language model only reads a sequence of vectors. A <strong>vision-language model</strong> slices an image into patches, projects each patch into the same vector width as a word, and hands the combined sequence to the same Transformer. Real encoders slice a 336×336 image into 576 patches, not 4."
+        "caption": "A language model only reads a sequence of vectors. A <strong>vision-language model</strong> slices an image into patches, projects each one to the same vector width as a word, and hands the combined sequence to the language model. Not drawn: a pretrained vision encoder reads the patches before the projector does. CLIP's encoder cuts a 336×336 image into 576 patches, not 4."
       },
       {
         "name": "m17-siglip",
         "title": "Grade each pair on its own",
         "section": "siglip",
-        "alt": "Left: under CLIP, a 3 by 3 grid of image-caption pairs is tied together by one rope labeled 1 BIG SOFTMAX while one worker strains to hold it all. Right: under SIGLIP, the same 3 rows sit on three separate trays held by three cheerful workers, each cell marked YES or NO on its own.",
-        "caption": "Each square is one image paired with one caption: green checks on the diagonal are matches, red crosses are mismatches. <strong>CLIP</strong> runs a softmax across every row and column, coupling the whole batch together; <strong>SigLIP</strong> grades every pair with an independent yes-or-no sigmoid, so batches split cleanly across devices and work well even when small."
+        "alt": "Left: under CLIP, a 3 by 3 grid of image-caption pairs is tied together by one rope labeled 1 BIG SOFTMAX while one worker strains to hold it all. Right: under SIGLIP, the same 3 rows are separate, each with its own cheerful worker, and every cell is marked YES or NO on its own.",
+        "caption": "Each square is one image paired with one caption: green checks on the diagonal are matches, red crosses are mismatches. <strong>CLIP</strong> runs a softmax along every row and every column (the rope stands for all of them), so no score can be settled without the rest of the batch. <strong>SigLIP</strong> grades each pair with its own yes-or-no sigmoid, so the work splits across devices and smaller batches do well. The workers still have to pass captions around, because each image is checked against every caption."
       },
       {
         "name": "m17-tiling",
-        "title": "Crops cost far more tokens than native merging",
+        "title": "Merging needs fewer tokens than crops",
         "section": "resolution",
         "alt": "Left: under ANYRES, a large picture is cut into 4 square crops plus 1 overview (5 views), producing 5 stacks of 3 blue token bricks (15 bricks). Right: under NATIVE + MERGE, the same picture keeps its shape and a 2 by 2 merge shrinks it into 4 blue token bricks.",
-        "caption": "Blue bricks stand for the visual tokens sent to the language model. <strong>AnyRes</strong> keeps a fixed-size encoder by cutting a big image into crops plus an overview, multiplying token count; <strong>native resolution with 2×2 patch merging</strong> (Qwen3-VL) keeps the image intact and compresses neighboring patches, cutting a 768×768 image from 3,645 tokens down to 578."
+        "caption": "Blue bricks stand for the visual tokens sent to the language model. <strong>AnyRes</strong> keeps a fixed-size encoder and cuts a big image into crops plus an overview, and every view costs a full set of tokens. <strong>Native resolution with 2×2 patch merging</strong> (Qwen3-VL) encodes the image whole and packs four neighboring patches into one token. A 768×768 image takes 3,645 tokens the first way and 578 the second, a wider gap than the bricks show, and packing can lose some fine detail."
       },
       {
         "name": "m17-mrope",
         "title": "Give every patch a row and column",
         "section": "qwen-vl",
-        "alt": "Left: under 1D POSITIONS, a 2 by 3 image grid is flattened into one line 1 to 6, pulling tile 1 and tile 4 far apart even though 4 sat right below 1. Right: under M-ROPE, tiles keep row and column tags (1,1) through (2,3) so vertical neighbors stay next to each other, and the next word resumes at 4.",
-        "caption": "Standard 1D RoPE numbers image patches left to right like a sentence, so vertically adjacent patches end up far apart. <strong>M-RoPE</strong> (Qwen2-VL and Qwen3-VL) gives every token three coordinates—time, row, and column—so 2D neighbors stay close while plain text resumes at the largest coordinate plus one."
+        "alt": "Left: under 1D POSITIONS, a 2 by 3 image grid is flattened into one line 1 to 6, so tiles 1 and 4 end up three places apart even though 4 sat right below 1. Right: under M-ROPE, tiles keep row and column tags (1,1) through (2,3), so vertical neighbors stay next to each other, and the next word gets position 4.",
+        "caption": "Standard 1D RoPE numbers image patches left to right like a sentence, so vertically adjacent patches end up far apart. <strong>M-RoPE</strong> (Qwen2-VL and Qwen3-VL) gives every token three coordinates: time, row and column. Neighbors stay close in both directions, and the text after the image resumes at the largest coordinate plus one, here 3 + 1 = 4. Time is not drawn, because all patches of a still image share the same value."
       }
     ]
   },

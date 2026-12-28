@@ -74,7 +74,7 @@ By RL theory (Sutton & Barto §13.4), subtracting any **state-dependent** baseli
 |---|---|---|---|
 | **DeepSeek R1-Zero** | GRPO (base V3, no SFT, no PRM) | Rule-based **accuracy** + **format** (`<think>` tags) | **71.0%** AIME 2024 pass@1 in the paper's first version, as on the slides (77.9% in the revised paper; o1-0912 74.4%), **95.9%** MATH-500 (vs. 94.8%), Codeforces 1,444 (vs. 1,843). Growing length is partly GRPO's length bias; "aha" phrasing already existed in V3-Base and more of it did not imply higher accuracy. |
 | **DeepSeek R1** | GRPO (outcome only) | Long-CoT SFT cold start → reasoning RL (+ **language-consistency** reward) → Stage-2 SFT (`600k` reasoning, rule-checked or V3-judged, + `200k` general, 2 epochs) → final RL (verifiable + general RMs, GRPO) | Matches o1: **79.8** vs. 79.2 AIME 2024; **71.5** vs. 75.7 GPQA Diamond. Failed attempts: **PRMs** (steps hard to define and label; a learned scorer can be hacked) and **MCTS** (search space too large; value model hard to train). |
-| **Kimi k1.5** | DPO-derived baselined PG (mean baseline + log-ratio reg; no std or $1/|y_i|$) | Drop MCQ/T-F/proofs; drop prompts solved within **8 tries without CoT**; easy→hard curriculum sampling $\propto (1 - \text{pass rate})$; generated code test cases; **800k-sample** math equivalence RM (classic RM 84.4% vs. CoT RM **98.5%**) | Delayed **length reward** $\lambda = 0.5 - \frac{\ell_i - \ell_{\min}}{\ell_{\max} - \ell_{\min}}$: correct gets $\lambda$, wrong gets $\min(0, \lambda)$ (never rewards short wrong answers). Expert iteration ablation lost to RL (learns only from positives) but is a stable fallback. |
+| **Kimi k1.5** | DPO-derived baselined PG (mean baseline + log-ratio reg; no std or $1/\lvert y_i\rvert$) | Drop MCQ/T-F/proofs; drop prompts solved within **8 tries without CoT**; easy→hard curriculum sampling $\propto (1 - \text{pass rate})$; generated code test cases; **800k-sample** math equivalence RM (classic RM 84.4% vs. CoT RM **98.5%**) | Delayed **length reward** $\lambda = 0.5 - \frac{\ell_i - \ell_{\min}}{\ell_{\max} - \ell_{\min}}$: correct gets $\lambda$, wrong gets $\min(0, \lambda)$ (never rewards short wrong answers). Expert iteration ablation lost to RL (learns only from positives) but is a stable fallback. |
 | **Qwen3** | GRPO | Cold-start SFT → reasoning RL on **only 3,995** hard, learnable, non-val problems (235B-A22B: AIME'24 **70.1 → 85.1** in 170 steps) → thinking-mode fusion (`/think` & `/no_think`) → general RL → distillation | Budget cutoff inserts a fixed stop sentence and degrades gracefully without budget training. Later stages impose a small STEM tax; later Qwen releases ship separate thinking models. |
 
 - **Distillation vs. direct RL (32B models):** RL creates new supervision once; after that, SFT copies it cheaply.
@@ -82,7 +82,8 @@ By RL theory (Sutton & Barto §13.4), subtracting any **state-dependent** baseli
 | Model (32B) | AIME 2024 | MATH-500 | GPQA Diamond |
 |---|---:|---:|---:|
 | Qwen2.5-32B-Instruct | 26.7 | 84.0 | 49.0 |
-| **s1-32B** (SFT on 1K Gemini traces) | 56.7 | 93.0 | 59.6 |
+| **s1** (SFT on 1K Gemini traces) | 50.0 | 92.6 | 56.6 |
+| **s1-32B** (same model + budget forcing: append "Wait" at test time) | 56.7 | 93.0 | 59.6 |
 | **R1-Distill-Qwen-32B** (SFT on ~800K traces) | **72.6** | **94.3** | **62.1** |
 | Qwen-32B-Base + direct RL (>10K steps) | 47.0 | — | — |
 

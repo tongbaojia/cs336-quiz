@@ -48,7 +48,7 @@ Every GPU runs one process executing the *same* program, distinguished only by i
 | **HBM (B200)** | Single GPU | **8 TB/s** | Fast local floor |
 | **NVLink 5.0 / NVSwitch (B200)** | Intra-node (8 GPUs) or NVL72 (72 GPUs) | **1.8 TB/s** bidirectional (**900 GB/s** each way) | 4.4× slower than HBM |
 | **InfiniBand (400 Gb/s)** | Inter-node (256 nodes / pod) | **50 GB/s** each way per port | **18×** slower than B200 NVLink each way |
-| **PCIe** | Classic intra-node bus | 242 GB/s cited (PCIe 7.0 x16); PCIe 5.0 x16 is ~64 GB/s each way | Shared bus |
+| **PCIe** | Classic intra-node bus | 242 GB/s cited (PCIe 7.0 x16); PCIe 5.0 x16 is ~64 GB/s each way | Also links each GPU to its NIC |
 | **Ethernet** | Classic inter-node / multi-pod | ~200 MB/s cited for standard Ethernet | CPU copies into kernel socket buffers and builds TCP packets |
 
 - **RDMA (Remote Direct Memory Access):** Lets the NIC read/write remote GPU memory directly without CPU copies. Supported natively by InfiniBand and by **RoCE** (RDMA over Converged Ethernet, cheaper than InfiniBand; used by Meta to train Llama 3 405B on 400 Gb/s RoCE).
