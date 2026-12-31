@@ -204,20 +204,34 @@
       p.edition = 2026;
       saveProgress(p);
     }
+    // Saves from when answers were only counted: { question: [right, wrong] } becomes undated log entries.
+    if (p.tally) {
+      const from = `0-${Math.random().toString(36).slice(2, 8)}-`, old = [];
+      Object.entries(p.tally).forEach(([q, n]) => [1, 0].forEach(right => {
+        for (let i = n[right ? 0 : 1]; i > 0; i--) old.push([from + old.length, q, right]);
+      }));
+      p.log = old.concat(p.log || []);
+      delete p.tally;
+      saveProgress(p);
+    }
     return p;
   }
-  function saveProgress(p) { try { localStorage.setItem(PKEY, JSON.stringify(p)); unsaved = null; } catch (e) { unsaved = p; } }
+  function saveProgress(p) {
+    try { localStorage.setItem(PKEY, JSON.stringify(p)); unsaved = null; } catch (e) { unsaved = p; }
+    document.dispatchEvent(new Event("cs336:saved"));
+  }
   function getLec(id) {
     const p = loadProgress();
     return p.lectures[id] || { read: false, quiz: null };
   }
+  // "at" and "readAt" say when a record changed, so that syncing can keep the newer one.
   function setLec(id, patch) {
-    const p = loadProgress();
-    p.lectures[id] = Object.assign({ read: false, quiz: null }, p.lectures[id] || {}, patch);
+    const p = loadProgress(), stamp = { ["read" in patch ? "readAt" : "at"]: new Date().toISOString() };
+    p.lectures[id] = Object.assign({ read: false, quiz: null }, p.lectures[id] || {}, stamp, patch);
     saveProgress(p);
     return p.lectures[id];
   }
-  function resetProgress() { saveProgress({ lectures: {}, edition: 2026 }); }
+  function resetProgress() { saveProgress({ lectures: {}, edition: 2026, reset: new Date().toISOString() }); }
 
   // ---- quiz scores ----
   function hash(str, h) {
@@ -246,22 +260,27 @@
     return (window.LECTURES[id] && window.LECTURES[id].quiz) ? window.LECTURES[id].quiz.length : 0;
   }
 
-  // How often each question was answered right and wrong, in lecture quizzes and the daily quiz together:
-  // { "lecture-question": [right, wrong] }. The daily quiz already uses such ids.
+  // Every marked answer, from lecture quizzes and the daily quiz, is logged as [when, "lecture-question", 1 or 0].
+  // The daily quiz already uses such ids.
   const tallyKey = (id, q) => id === "daily" ? q.id : `${id}-${q.id}`;
-  function getTally() { return loadProgress().tally || {}; }
-  // Count the answers that have been marked: all of them in a finished quiz, each one at once in practice.
-  // An answer counts once per attempt, and a skipped question not at all.
+  // How often each question was answered right and wrong: { "lecture-question": [right, wrong] }.
+  function getTally() {
+    const tally = {};
+    (loadProgress().log || []).forEach(([, q, right]) => { (tally[q] = tally[q] || [0, 0])[right ? 0 : 1]++; });
+    return tally;
+  }
+  // Log the answers that have been marked: all of them in a finished quiz, each one at once in practice.
+  // An answer is logged once per attempt, and a skipped question not at all.
   function countAnswers(id, questions) {
     const p = loadProgress(), quiz = (p.lectures[id] || {}).quiz;
     if (!quiz || !quiz.answers || quiz.sig !== quizSig(questions)) return;
     const answered = questions.filter(q => quiz.answers[q.id] !== undefined);
     const counted = (quiz.counted || []).filter(qid => answered.some(q => q.id === qid)); // a retry starts over
-    p.tally = p.tally || {};
+    const now = new Date().toISOString();
+    p.log = p.log || [];
     if (quiz.submitted || quiz.mode === "practice") {
       answered.filter(q => !counted.includes(q.id)).forEach(q => {
-        const n = p.tally[tallyKey(id, q)] = p.tally[tallyKey(id, q)] || [0, 0];
-        n[quiz.answers[q.id] === q.answer ? 0 : 1]++;
+        p.log.push([now, tallyKey(id, q), quiz.answers[q.id] === q.answer ? 1 : 0]);
         counted.push(q.id);
       });
     }
@@ -291,7 +310,7 @@
     CATALOG, UNITS, UNIT_CLASS, UNIT_KB, KB_CATALOG, BOOK_PARTS, BOOK_ZH,
     registerLecture, registerEssay, registerEssayZh, getEssay, getEssayZh, catalogEntry, lectureMeta, hasContent,
     lecNum, lecCode, lecName, lecStep,
-    getLec, setLec, resetProgress,
+    loadProgress, saveProgress, getLec, setLec, resetProgress,
     hash, quizSig, quizLast, quizTotal, tallyKey, getTally, countAnswers, esc, renderMath,
   });
   // convenience globals for data files

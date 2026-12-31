@@ -29,7 +29,7 @@
   }
 
   // Lectures seen least go first, and a question comes back only after the rest of its lecture has been seen.
-  function draw() {
+  function draw(at = new Date().toISOString()) {
     const { ids: old, seen: before = [], quiz } = C.getLec("daily");
     const done = quiz && quiz.submitted ? old : [], seen = new Set(before.concat(done)), ids = [];
     const share = lec => lecIds[lec].filter(id => seen.has(id)).length / lecIds[lec].length;
@@ -45,7 +45,7 @@
       });
     }
     // The old attempt goes; its score stays until this one is finished.
-    C.setLec("daily", { date: new Date().toDateString(), ids: shuffle(ids), seen: [...seen], quiz: quiz && { mode: quiz.mode, last: quiz.last } });
+    C.setLec("daily", { at, date: new Date().toDateString(), ids: shuffle(ids), seen: [...seen], quiz: quiz && { mode: quiz.mode, last: quiz.last } });
   }
 
   // A new day brings new questions, unless a quiz is still half done.
@@ -54,6 +54,12 @@
     if (!ids || !ids.every(id => bank[id])) return false;
     const halfDone = quiz && !quiz.submitted && Object.keys(quiz.answers || {}).length > 0;
     return date === new Date().toDateString() || !!halfDone;
+  }
+
+  // A quiz drawn just by opening the page is dated midnight, so syncing prefers one already started today elsewhere.
+  function midnight() {
+    const day = new Date(new Date().setHours(0, 0, 0, 0)), last = new Date(C.getLec("daily").at || 0);
+    return new Date(Math.max(day, +last + 1)).toISOString();
   }
 
   function mount() {
@@ -111,8 +117,9 @@
         </div>
         <div class="quizblock" id="dailyquiz"></div>
         <section class="record" id="record"></section>
+        <section class="sync" id="sync"></section>
       </div>`;
-    if (!isCurrent()) draw();
+    if (!isCurrent()) draw(midnight());
     mount();
     // Finished quizzes from before answers were counted.
     Object.keys(lecIds).forEach(id => C.countAnswers(id, window.LECTURES[id].quiz));

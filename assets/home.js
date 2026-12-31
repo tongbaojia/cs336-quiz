@@ -96,7 +96,7 @@
       <div class="no-results" id="noResults" hidden>No lectures match that filter.</div>`;
 
     const rb = document.getElementById("resetBtn");
-    if (rb) rb.onclick = () => { if (confirm("Clear all reading + quiz progress?")) { C.resetProgress(); render(); } };
+    if (rb) rb.onclick = () => { if (confirm(`Clear all reading + quiz progress${C.synced() ? ", on every synced device" : ""}?`)) { C.resetProgress(); render(); } };
 
     const search = document.getElementById("lecSearch");
     search.value = typed;
