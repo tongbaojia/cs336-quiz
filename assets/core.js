@@ -246,6 +246,29 @@
     return (window.LECTURES[id] && window.LECTURES[id].quiz) ? window.LECTURES[id].quiz.length : 0;
   }
 
+  // How often each question was answered right and wrong, in lecture quizzes and the daily quiz together:
+  // { "lecture-question": [right, wrong] }. The daily quiz already uses such ids.
+  const tallyKey = (id, q) => id === "daily" ? q.id : `${id}-${q.id}`;
+  function getTally() { return loadProgress().tally || {}; }
+  // Count the answers that have been marked: all of them in a finished quiz, each one at once in practice.
+  // An answer counts once per attempt, and a skipped question not at all.
+  function countAnswers(id, questions) {
+    const p = loadProgress(), quiz = (p.lectures[id] || {}).quiz;
+    if (!quiz || !quiz.answers || quiz.sig !== quizSig(questions)) return;
+    const answered = questions.filter(q => quiz.answers[q.id] !== undefined);
+    const counted = (quiz.counted || []).filter(qid => answered.some(q => q.id === qid)); // a retry starts over
+    p.tally = p.tally || {};
+    if (quiz.submitted || quiz.mode === "practice") {
+      answered.filter(q => !counted.includes(q.id)).forEach(q => {
+        const n = p.tally[tallyKey(id, q)] = p.tally[tallyKey(id, q)] || [0, 0];
+        n[quiz.answers[q.id] === q.answer ? 0 : 1]++;
+        counted.push(q.id);
+      });
+    }
+    quiz.counted = counted;
+    saveProgress(p);
+  }
+
   // small util: escape + math render hook
   function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
   function renderMath(el) {
@@ -269,7 +292,7 @@
     registerLecture, registerEssay, registerEssayZh, getEssay, getEssayZh, catalogEntry, lectureMeta, hasContent,
     lecNum, lecCode, lecName, lecStep,
     getLec, setLec, resetProgress,
-    hash, quizSig, quizLast, quizTotal, esc, renderMath,
+    hash, quizSig, quizLast, quizTotal, tallyKey, getTally, countAnswers, esc, renderMath,
   });
   // convenience globals for data files
   window.registerLecture = registerLecture;

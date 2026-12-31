@@ -44,6 +44,7 @@
     const content = C.CATALOG.filter(c => c.type !== "guest");
     const readCount = content.filter(c => C.getLec(c.id).read).length;
     const scores = content.map(c => C.quizLast(c.id)).filter(Boolean);
+    const daily = C.quizLast("daily");
     let avg = null;
     if (scores.length) {
       avg = Math.round(scores.reduce((a, s) => a + s.score / s.total, 0) / scores.length * 100);
@@ -61,9 +62,10 @@
           <span><b>${readCount}</b> of ${content.length} lectures read</span>
           <span><b>${scores.length}</b> ${scores.length === 1 ? "quiz" : "quizzes"} finished</span>
           ${avg == null ? "" : `<span><b>${avg}%</b> average latest score</span>`}
+          ${daily ? `<span><b>${daily.score} / ${daily.total}</b> latest daily quiz</span>` : ""}
         </div>
         <div class="dash-actions">
-          ${readCount || scores.length ? `<button type="button" class="btn ghost" id="resetBtn">Reset progress</button>` : ""}
+          ${readCount || scores.length || daily ? `<button type="button" class="btn ghost" id="resetBtn">Reset progress</button>` : ""}
           ${continueBtn}
         </div>
       </div>

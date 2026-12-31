@@ -1,6 +1,8 @@
 /* CS336 Companion — embedded quiz engine.
    mountQuiz(rootEl, lectureId, questions): renders a self-contained quiz that
    persists the attempt + latest score to progress, with Exam/Practice modes.
+   The daily quiz passes "daily" as the id, its own title, what its retry button says and does,
+   and onSave, called after every change.
    Options are shuffled per attempt; saved answers always hold the original option index. */
 (function () {
   "use strict";
@@ -26,9 +28,10 @@
   }
   const newSeed = () => Math.floor(Math.random() * 4294967296);
 
-  function mountQuiz(root, lecId, questions) {
+  function mountQuiz(root, lecId, questions, { title = "Check yourself", retryLabel = "Retry quiz", onRetry, onSave } = {}) {
     const TOTAL = questions.length;
     const sig = C.quizSig(questions);
+    C.countAnswers(lecId, questions); // an attempt saved before answers were counted
     const prevQuiz = (C.getLec(lecId).quiz) || {};
     const saved = prevQuiz.sig === sig ? prevQuiz : {};
     const state = {
@@ -49,9 +52,12 @@
       const last = state.submitted ? { score: countCorrect(), total: TOTAL } : C.quizLast(lecId);
       const quiz = Object.assign({}, prev, {
         sig, answers: state.answers, seed: state.seed, mode: state.mode, submitted: state.submitted, total: TOTAL, last,
+        counted: prev.sig === sig ? prev.counted : [],
       });
       delete quiz.best;
       C.setLec(lecId, { quiz });
+      C.countAnswers(lecId, questions);
+      if (onSave) onSave();
     }
     function countAnswered() { return questions.filter(q => state.answers[q.id] !== undefined).length; }
     function countCorrect() { return questions.filter(q => state.answers[q.id] === q.answer).length; }
@@ -95,6 +101,8 @@
         const lbl = chosen === undefined ? "Skipped" : (right ? "Correct" : "Not quite");
         explain = `<div class="qexplain ${cls}" role="status"><div class="lbl">${lbl}. The answer is ${letterOf(q, q.answer)}.</div>${q.explain}</div>`;
       }
+      const [right, wrong] = (fb && C.getTally()[C.tallyKey(lecId, q)]) || [0, 0];
+      const record = right + wrong ? `<span>So far: ${right} right, ${wrong} wrong</span>` : "";
       const isLast = state.idx === TOTAL - 1;
       const forward = !isLast ? `<button type="button" class="btn" data-act="next">Next</button>`
         : state.submitted ? `<button type="button" class="btn primary" data-act="results">See results</button>`
@@ -102,7 +110,7 @@
 
       return head() + palette() + `
         <div class="qcard" tabindex="-1">
-          <div class="qmeta"><span>Question ${state.idx + 1} of ${TOTAL}</span><span>${C.esc(q.section || "")}</span></div>
+          <div class="qmeta"><span>Question ${state.idx + 1} of ${TOTAL}</span><span>${C.esc(q.section || "")}</span>${record}</div>
           <p class="qtext">${q.q}</p>
           <div class="qopts">${opts}</div>
           ${explain}
@@ -129,7 +137,7 @@
           <div class="vsub">${wrong.length ? `${wrong.length} to review below.` : "Every question correct."}</div>
           <div class="qnav">
             <button type="button" class="btn" data-act="back">Back to questions</button>
-            <button type="button" class="btn primary" data-act="retry">Retry quiz</button>
+            <button type="button" class="btn primary" data-act="retry">${retryLabel}</button>
           </div>
           <div class="review-list">${review}</div>
         </div>`;
@@ -137,7 +145,7 @@
 
     function head() {
       const btn = (m, label, tip) => `<button type="button" data-mode="${m}" title="${tip}" class="${state.mode === m ? "active" : ""}" aria-pressed="${state.mode === m}">${label}</button>`;
-      return `<div class="qbhead"><h2>Check yourself</h2>${state.submitted ? "" : `
+      return `<div class="qbhead"><h2>${title}</h2>${state.submitted ? "" : `
         <div class="seg" role="group" aria-label="Quiz mode">
           ${btn("exam", "Exam", "Answers are revealed when you finish")}${btn("practice", "Practice", "Each answer is revealed as you go")}
         </div>`}</div>`;
@@ -170,6 +178,7 @@
       render(`[data-opt="${i}"]`);
     }
     function act(a) {
+      if (a === "retry" && onRetry) return onRetry();
       if (a === "prev") return goTo(state.idx - 1);
       if (a === "next") return goTo(state.idx + 1);
       if (a === "back") return goTo(Math.max(0, questions.findIndex(q => state.answers[q.id] !== q.answer)));

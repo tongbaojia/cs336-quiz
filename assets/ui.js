@@ -207,6 +207,16 @@
       });
     }
 
+    items.push({
+      kind: "quiz",
+      group: "Daily Quiz",
+      badge: "Quiz",
+      title: "Daily Quiz",
+      sub: "Ten questions from all five units",
+      href: "daily.html",
+      search: "daily quiz test yourself questions practice exam",
+    });
+
     C.COMICS.forEach(b => {
       b.pages.forEach((p, i) => items.push({
         kind: "comic",
@@ -316,7 +326,7 @@
           const kbTop = pool.filter(i => i.kind === "kb").slice(0, 6);
           const lecTop = pool.filter(i => i.kind === "lecture").slice(0, 8);
           const bookTop = pool.filter(i => i.kind === "book").slice(0, 4);
-          filteredItems = kbTop.concat(lecTop, bookTop);
+          filteredItems = kbTop.concat(pool.filter(i => i.kind === "quiz"), lecTop, bookTop);
         } else {
           filteredItems = pool.slice(0, 24);
         }

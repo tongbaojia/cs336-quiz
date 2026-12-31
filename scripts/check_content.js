@@ -22,7 +22,7 @@ load("assets/core.js");
 const C = window.CS336;
 Object.assign(global, { registerLecture: C.registerLecture, registerEssay: C.registerEssay, registerEssayZh: C.registerEssayZh });
 load("assets/comics-data.js");
-const pages = { essays: ["book.html"], lectures: ["lecture.html", "index.html"] };
+const pages = { essays: ["book.html"], lectures: ["lecture.html", "index.html", "daily.html"] };
 for (const dir in pages) for (const f of list(dir, ".js")) {
   load(`${dir}/${f}`);
   pages[dir].forEach(p => { if (!read(p).includes(`"${dir}/${f}"`)) say(`${dir}/${f} is not loaded by ${p}`); });
