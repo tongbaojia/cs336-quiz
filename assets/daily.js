@@ -117,7 +117,7 @@
         </div>
         <div class="quizblock" id="dailyquiz"></div>
         <section class="record" id="record"></section>
-        <section class="sync" id="sync"></section>
+        <section class="sync" id="sync" hidden></section>
       </div>`;
     if (!isCurrent()) draw(midnight());
     mount();

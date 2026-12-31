@@ -1,17 +1,15 @@
 /* CS336 Companion — optional sync.
-   Keeps progress as progress.json in a private GitHub repository the reader owns, so several browsers share it.
-   Off until a repository and token are entered on the Daily Quiz page. Both stay in this browser. */
+   Shares progress between browsers through a small helper on the reader's own computer, which keeps it in a private
+   git repository. Off, and nothing is contacted, until daily.html#sync is opened once in this browser. */
 (function () {
   "use strict";
   const C = window.CS336;
-  const SKEY = "cs336_sync", FILE = "progress.json", API = "https://api.github.com/repos/";
+  const SKEY = "cs336_sync", HELPER = "http://127.0.0.1:8336/";
   const SAVE_DELAY = 4000, STALE = 60000; // ms
 
-  function settings() { try { return JSON.parse(localStorage.getItem(SKEY)); } catch (e) { return null; } }
-  function setSettings(s) {
-    try { s ? localStorage.setItem(SKEY, JSON.stringify(s)) : localStorage.removeItem(SKEY); } catch (e) {}
-  }
-  C.synced = () => !!settings();
+  const isOn = () => { try { return localStorage.getItem(SKEY) === "on"; } catch (e) { return false; } };
+  function turn(on) { try { on ? localStorage.setItem(SKEY, "on") : localStorage.removeItem(SKEY); } catch (e) {} }
+  C.synced = isOn;
 
   // ---- merge ----
   const later = (a, b) => ((a || "") > (b || "") ? a : b);
@@ -48,54 +46,47 @@
   const text = p => JSON.stringify(merge(p, p), (k, v) =>
     v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1))) : v);
 
-  // ---- GitHub ----
-  async function github(s, path, options = {}) {
+  // ---- helper ----
+  async function helper(options) {
     let res;
-    try {
-      res = await fetch(API + s.repo + path, Object.assign({
-        cache: "no-store", headers: { Authorization: `Bearer ${s.token}`, Accept: "application/vnd.github+json" },
-      }, options));
-    } catch (e) { throw new Error("GitHub can't be reached. Your answers are saved here and will sync later."); }
-    if (res.status === 401) throw new Error("GitHub refused the token. It may have expired.");
-    return res;
+    try { res = await fetch(HELPER, Object.assign({ cache: "no-store" }, options)); }
+    catch (e) { throw new Error("The sync helper isn't answering. It may not be running, or this browser may be blocking it. Your answers are saved here and will sync later."); }
+    if (res.status === 409) return null;
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`The sync helper reported a problem: ${body.error || res.status}`);
+    return body;
   }
-  const encode = str => btoa(unescape(encodeURIComponent(str)));
-  const decode = b64 => decodeURIComponent(escape(atob(b64)));
 
-  // One round: fetch, merge, save here, then save there if there is anything new. Returns whether this browser got something new.
-  async function round(s) {
+  // One round: read, merge, save here, then save there if there is anything new. Returns whether this browser got something new.
+  async function round() {
     let changed = false;
     for (let tries = 0; tries < 4; tries++) {
-      const got = await github(s, `/contents/${FILE}`);
-      if (!got.ok && got.status !== 404) throw new Error(`GitHub answered with error ${got.status}.`);
-      const file = got.ok ? await got.json() : null;
-      const remote = file ? JSON.parse(decode(file.content)) : null;
+      // Two copies when this computer and another both saved while apart.
+      const { copies, split, base, pushed: sent } = await helper();
+      const remote = copies.length ? copies.reduce(merge) : null;
       const local = C.loadProgress(), merged = remote ? merge(local, remote) : local;
       if (text(merged) !== text(local)) { quiet = true; C.saveProgress(merged); quiet = false; changed = true; }
-      if (remote && text(merged) === text(remote)) return changed;
-      const right = (merged.log || []).filter(e => e[2]).length;
-      const put = await github(s, `/contents/${FILE}`, {
-        method: "PUT",
-        body: JSON.stringify({ message: `${(merged.log || []).length} answers, ${right} right`, content: encode(text(merged) + "\n"), sha: file ? file.sha : undefined }),
+      if (remote && !split && text(merged) === text(remote)) { pushed = sent; return changed; }
+      const log = merged.log || [];
+      const saved = await helper({
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ base, message: `${log.length} answers, ${log.filter(e => e[2]).length} right`, progress: JSON.parse(text(merged)) }),
       });
-      if (put.ok) return changed;
-      if (put.status === 403 || put.status === 404) throw new Error("The token can't write to this repository. It needs read and write access to Contents.");
-      if (put.status !== 409 && put.status !== 422) throw new Error(`GitHub answered with error ${put.status}.`);
+      if (saved) { pushed = saved.pushed; return changed; }
       // Another browser saved in between: start over from its copy.
     }
     throw new Error("Another browser is saving at the same time. Try again in a moment.");
   }
 
-  let quiet = false, timer = 0, running = null, lastSync = 0, error = "";
+  let quiet = false, pushed = false, timer = 0, running = null, lastSync = 0, error = "";
   // show: reload the page if another browser had something new.
   async function sync(show) {
     clearTimeout(timer); timer = 0;
     while (running) await running;
-    const s = settings();
-    if (!s) return;
+    if (!isOn()) return;
     let changed = false;
     running = (async () => {
-      try { changed = await round(s); error = ""; lastSync = Date.now(); }
+      try { changed = await round(); error = ""; lastSync = Date.now(); }
       catch (e) { error = e.message; }
     })();
     await running;
@@ -104,57 +95,39 @@
     else paint();
   }
   document.addEventListener("cs336:saved", () => {
-    if (quiet || !settings()) return;
+    if (quiet || !isOn()) return;
     clearTimeout(timer);
     timer = setTimeout(sync, SAVE_DELAY);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { if (timer) sync(); }
-    else if (settings() && Date.now() - lastSync > STALE) sync(true);
+    else if (isOn() && Date.now() - lastSync > STALE) sync(true);
   });
 
-  // ---- settings, on the Daily Quiz page ----
+  // ---- status, on the Daily Quiz page ----
   function paint() {
-    const el = document.getElementById("sync"), s = settings();
+    const el = document.getElementById("sync");
     if (!el) return;
-    const problem = error ? `<p class="bad" role="alert">${C.esc(error)}</p>` : "";
-    if (s) {
-      const when = lastSync ? `Synced at ${new Date(lastSync).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : error ? "Not synced" : "Syncing";
-      el.innerHTML = `
-        <p role="status">${when} with <a href="https://github.com/${C.esc(s.repo)}">${C.esc(s.repo)}</a>.</p>${problem}
-        <button type="button" class="btn" data-sync="now">Sync now</button>
-        <button type="button" class="btn ghost" data-sync="off">Disconnect</button>`;
-      el.querySelector('[data-sync="now"]').onclick = () => sync(true);
-      el.querySelector('[data-sync="off"]').onclick = () => { setSettings(null); error = ""; paint(); };
-      return;
-    }
+    el.hidden = !isOn();
+    if (el.hidden) return;
+    const time = new Date(lastSync).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const status = error ? "Not synced." : !lastSync ? "Syncing." : pushed ? `Synced at ${time}.` : `Saved on this computer at ${time}. GitHub can't be reached, so it will go there later.`;
     el.innerHTML = `
-      <details><summary>Sync between devices</summary>
-        <p>Progress normally stays in this browser. To share it between your own devices, keep it in a private GitHub repository.
-          You need a <a href="https://github.com/settings/personal-access-tokens/new?name=CS336+sync&expires_in=366&contents=write">fine-grained token</a>
-          for that one repository, with read and write access to Contents. The token is stored in this browser and sent only to GitHub.</p>
-        <form>
-          <label>Repository<input name="repo" placeholder="owner/name" required pattern="[\\w.\\-]+/[\\w.\\-]+" autocapitalize="off" autocomplete="off" spellcheck="false" /></label>
-          <label>Token<input name="token" type="password" required autocomplete="off" /></label>
-          <button class="btn">Connect</button>
-        </form>
-        <div data-problem></div>
-      </details>`;
-    const form = el.querySelector("form");
-    form.onsubmit = async e => {
-      e.preventDefault();
-      const next = { repo: form.repo.value.trim(), token: form.token.value.trim() };
-      const button = form.querySelector("button"), fail = msg => { el.querySelector("[data-problem]").innerHTML = `<p class="bad" role="alert">${C.esc(msg)}</p>`; };
-      button.disabled = true;
-      try {
-        const res = await github(next, "");
-        if (!res.ok) fail("The token can't see this repository. Check the name and which repositories the token covers.");
-        else if (!(await res.json()).private) fail("This repository is public. Use a private one.");
-        else { setSettings(next); error = ""; paint(); await sync(true); }
-      } catch (err) { fail(err.message); }
-      button.disabled = false;
-    };
+      <p role="status">${status}</p>${error ? `<p class="bad" role="alert">${C.esc(error)}</p>` : ""}
+      <button type="button" class="btn" data-sync="now">Sync now</button>
+      <button type="button" class="btn ghost" data-sync="off">Stop syncing this browser</button>`;
+    el.querySelector('[data-sync="now"]').onclick = () => sync(true);
+    el.querySelector('[data-sync="off"]').onclick = () => { turn(false); error = ""; paint(); };
   }
 
-  document.addEventListener("DOMContentLoaded", () => { paint(); sync(true); });
+  function start() {
+    if (document.getElementById("sync") && location.hash === "#sync") {
+      turn(true);
+      history.replaceState(null, "", location.pathname);
+    }
+    paint();
+    sync(true);
+  }
+  document.addEventListener("DOMContentLoaded", start);
+  window.addEventListener("hashchange", start);
 })();
